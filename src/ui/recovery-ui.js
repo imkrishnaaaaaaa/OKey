@@ -49,7 +49,7 @@ export function recoveryReveal(mnemonic, { onConfirmed, confirmLabel = 'I saved 
   });
 
   // Blur/Show words toggle
-  const copyBtn = h('button', { class: 'nb-btn nb-btn-glass nb-spacer', type: 'button', 'aria-label': 'Copy recovery words', disabled: true, onclick: () => copyValue(mnemonic, 'Recovery key copied') },
+  const copyBtn = h('button', { class: 'nb-btn nb-btn-glass nb-spacer', type: 'button', 'aria-label': 'Copy recovery words', disabled: true, onclick: () => copyValue(mnemonic, 'Recovery key copied', { clearAfter: false }) },
     h('span', { html: I.copy, style: { width: '15px', height: '15px', display: 'inline-flex' } }), 'Copy');
   const saveBtn = h('button', { class: 'nb-btn nb-btn-glass nb-spacer', type: 'button', 'aria-label': 'Save recovery words', disabled: true, onclick: () => downloadWords(mnemonic) },
     h('span', { html: I.exportIcon, style: { width: '15px', height: '15px', display: 'inline-flex' } }), 'Save file');

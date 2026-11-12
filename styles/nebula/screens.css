@@ -82,12 +82,19 @@
 .ok-fullscreen {
   margin: -4px -16px 0;
   padding: 24px 26px 28px;
-  min-height: 100%;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
   display: flex;
   flex-direction: column;
-  justify-content: center;
+  justify-content: flex-start;
   align-items: center;
 }
+
+/* Short screens centre their content. Tall ones (the 24 words, restore) start
+   at the top and scroll, so nothing is cut off above the scroll area. */
+.ok-fullscreen > :first-child { margin-top: auto; }
+.ok-fullscreen > :last-child { margin-bottom: auto; }
 
 /* ---- search well ---- */
 .ok-search { position: relative; margin: 6px 0 10px; }
@@ -242,6 +249,13 @@
   box-shadow: var(--shadow-1);
   color: var(--accent-strong);
   font-weight: 700;
+}
+.ok-len-num {
+  width: 72px;
+  flex: 0 0 auto;
+  text-align: center;
+  font-weight: 700;
+  padding: 6px 8px;
 }
 
 /* settings rows/groups */
@@ -475,7 +489,7 @@ input[type='file']::file-selector-button:hover { background: var(--accent-soft);
   .ok-pane-list { width: 100%; }
   .ok-pane-main { width: 100%; }
   .ok-pane-main .ok-footer { display: none; }
-  /* Pre-vault screens stay centered */
+  /* Pre-vault screens: scrollable, centered horizontally */
   .ok-fullscreen {
     margin: 0 auto;
     max-width: 100%;
@@ -483,8 +497,12 @@ input[type='file']::file-selector-button:hover { background: var(--accent-soft);
     padding-right: var(--sp-4);
     display: flex;
     flex-direction: column;
-    justify-content: center;
+    justify-content: flex-start;
     align-items: center;
+    overflow-y: auto;
+    min-height: 100%;
+    padding-top: max(24px, env(safe-area-inset-top));
+    padding-bottom: max(28px, env(safe-area-inset-bottom));
   }
   /* Form fields capped at full width on mobile */
   .nb-input,
@@ -503,7 +521,7 @@ input[type='file']::file-selector-button:hover { background: var(--accent-soft);
   .ok-pane-list { width: 100%; }
   .ok-pane-main { width: 100%; }
   .ok-pane-main .ok-footer { display: none; }
-  /* Center content and cap forms */
+  /* Center content and cap forms, allow scroll */
   .ok-fullscreen {
     width: 100%;
     margin: 0 auto;
@@ -512,8 +530,12 @@ input[type='file']::file-selector-button:hover { background: var(--accent-soft);
     padding-right: var(--sp-6);
     display: flex;
     flex-direction: column;
-    justify-content: center;
+    justify-content: flex-start;
     align-items: center;
+    overflow-y: auto;
+    min-height: 100%;
+    padding-top: max(24px, env(safe-area-inset-top));
+    padding-bottom: max(28px, env(safe-area-inset-bottom));
   }
   .ok-body {
     width: 100%;
@@ -637,3 +659,7 @@ input[type='file']::file-selector-button:hover { background: var(--accent-soft);
 @media (min-width: 1000px) {
   .okey-frame { width: 420px; height: 600px; }
 }
+
+/* The media blocks above set `justify-content: center`; this wins for tall
+   screens so the top of a scrolling full screen is never cut off. */
+.ok-fullscreen { justify-content: flex-start; }

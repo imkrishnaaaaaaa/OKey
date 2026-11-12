@@ -80,7 +80,7 @@ export function installFakeDom() {
   class El {
     constructor(tag) {
       this.tag = tag; this.nodeType = 1; this.children = []; this.parent = null;
-      this.handlers = {}; this.style = {}; this.attrs = {}; this.dataset = {}; this._className = ''; this.textContent = '';
+      this.handlers = {}; this.style = { setProperty(k, v) { this[k] = v; }, getPropertyValue(k) { return this[k] ?? ''; } }; this.attrs = {}; this.dataset = {}; this._className = ''; this.textContent = '';
       const set = new Set();
       this.classList = { add: (c) => set.add(c), remove: (c) => set.delete(c), contains: (c) => set.has(c), toggle: (c, on) => (on ?? !set.has(c) ? set.add(c) : set.delete(c)) };
       Object.defineProperty(this, 'className', {

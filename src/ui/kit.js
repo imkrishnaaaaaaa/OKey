@@ -69,12 +69,17 @@ function scheduleClipboardClear(text) {
   }, secs * 1000);
 }
 
-export async function copyValue(text, label = 'Copied') {
+/**
+ * Copy text, then clear it after the set time.
+ * `clearAfter: false` is for the recovery words: they are a backup, and a
+ * timed clear can wipe the only copy before the user pastes it.
+ */
+export async function copyValue(text, label = 'Copied', { clearAfter = true } = {}) {
   try {
     await navigator.clipboard.writeText(text);
     buzz(12);
     toast(label, 'success');
-    scheduleClipboardClear(text);
+    if (clearAfter) scheduleClipboardClear(text);
   } catch {
     toast('Copy failed', 'error');
   }

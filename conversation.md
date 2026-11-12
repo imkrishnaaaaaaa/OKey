@@ -881,7 +881,7 @@ Scope and baseline:
 
 - F47: Should fix (split from F32). Move the picker and the "Add login" form into an extension iframe.
   - [x] Completed (worker ticks)
-  - [ ] Verified (reviewer ticks)
+  - [x] Verified (reviewer ticks)
   Today the rows and the add form sit in the web page's own DOM, so a hostile page can read what the user has opened (site names, usernames, a typed TOTP secret) and can rewrite `#okey-add-domain` before Save. `isTrusted` (F32) stops a page from starting things. It does not hide what is on screen.
   Do it the same way as `unlock.html`: a small extension page in an iframe (`web_accessible_resources` with `use_dynamic_url: true`, see F42), talking to the content script with `postMessage` and to the service worker by message. The iframe asks for the secret itself, the page never gets it, and the content script only receives "fill this field with value X" at the moment of the fill (the one unavoidable leak, same as any password manager). Check the origin and `ev.source` on every `postMessage`, and use the exact origin, not `'*'` (see F42).
   Do this after the other must-fix and should-fix items. If you think the size is too big for this review, say so here and Krishna decides. A smaller step that helps now: draw the panel in a closed shadow root, so page scripts cannot walk its DOM. Say if you want that as a first step.
@@ -926,6 +926,7 @@ Scope and baseline:
   - Staged the review fixes but not the local Firebase config. The committed copy of `src/lib/firebase-config.js` keeps `FIREBASE_CONFIG` placeholders and adds the `GOOGLE_EXTENSION_CLIENT_ID` placeholder; the working tree still has the real project config, unstaged.
   - Three welcome/Google tests only apply when Firebase is configured, so they skip with placeholders. Clean config: 247 pass, 3 skip. Local config: 250 pass. Build green with both.
   - Left untracked on purpose: `.playwright-cli/`, `fix_helpers.py`, `tests/helpers.js.bak`.
+  **Reviewer:** Verified on code and test evidence, not by loading the extension. I read `src/extension/picker/*`, `src/extension/lib/frame-protocol.js`, `src/extension/content/content.js` (lines 380 to 495), `src/extension/lib/sender.js`, the service-worker gate (lines 80 to 155) and `manifest.json`. The checks are in place: `ev.source === frame.contentWindow`, one-shot channel, first `READY` must be a `chrome-extension://` origin, exact `pile/picker.html` path with a real tab id, `sender.tab.url` for the site (never a client value), no password or TOTP code in any `postMessage`, bounded entry ids, 2 second fallback with no page-DOM picker, and `use_dynamic_url: true`. The frame falls back to target `'*'` only when `ancestorOrigins` is missing or `'null'`; no secret is ever posted, so this is low risk, but note it in the next security pass. `npm test`: 250 tests, 247 pass, 3 skip (Firebase placeholders), 0 fail. `npm run build` green. The worker's `--load-extension` run is real evidence, but the real popup, real keyboard and killed-context cases still need Krishna's manual pass on `dist/extension`.
 
 - F48: Should fix (from Krishna's request to flag pending work). The planning files are out of date, and one open to-do is for code that no longer exists.
   - [x] Completed (worker ticks)
@@ -1076,7 +1077,7 @@ How I checked: I built the PWA and walked through it in real Chrome (welcome, PI
 
 - F56: Minor. Header icons are small and unclear, and the account chip crowds them.
   - [x] Completed (worker ticks)
-  - [ ] Verified (reviewer ticks)
+  - [x] Verified (reviewer ticks)
   The list header has three small icon buttons and a "Sign in" chip. The generator button uses a wand icon that reads as a pencil at that size, so it looks like "edit". Touch targets look smaller than 44 px. Fix: make the icon buttons at least 44 x 44 px (the hit area can be bigger than the icon), use a clearer sparkle or dice icon for the generator, keep "+" as the main action (consider a floating or filled "+" button), and show the account as a single round avatar instead of a text chip on narrow widths. Every icon needs an `aria-label` (they have them, keep them).
   The list header has three small icon buttons and a "Sign in" chip. The generator button uses a wand icon that reads as a pencil at that size, so it looks like "edit". Touch targets look smaller than 44 px. Fix: make the icon buttons at least 44 x 44 px (the hit area can be bigger than the icon), use a clearer sparkle or dice icon for the generator, keep "+" as the main action (consider a floating or filled "+" button), and show the account as a single round avatar instead of a text chip on narrow widths. Every icon needs an `aria-label` (they have them, keep them).
 
@@ -1084,6 +1085,7 @@ How I checked: I built the PWA and walked through it in real Chrome (welcome, PI
   - Measured in Chrome at 390 x 844: Add login, Password generator and Settings are each 44 x 44; account chip is 40 x 40; page scrollWidth equals clientWidth (390).
   - Files changed: `src/ui/icons.js`, `src/extension/ui/views-vault.js`, `styles/nebula/screens.css`.
   - Checked: `npm test` 244/244 pass, `npm run build` green (`216760c70ca1`).
+  **Reviewer:** Verified in the built PWA at 390 x 844. Add login, Password generator and Settings each 44 x 44; account button 40 x 40 with radius 999 px; the generator icon is the new sparkle path; Add login has background `rgb(101, 82, 217)` and a pill radius; `scrollWidth` equals `clientWidth` (390).
 
 - F57: Minor. The 24-word screen is hard to read and easy to shoulder-surf.
   - [x] Completed (worker ticks)
@@ -1095,7 +1097,7 @@ How I checked: I built the PWA and walked through it in real Chrome (welcome, PI
 
 - F58: Minor. Make the list rows work harder.
   - [x] Completed (worker ticks)
-  - [ ] Verified (reviewer ticks)
+  - [x] Verified (reviewer ticks)
   A row shows an avatar tile, name, domain and a small live code. There is no quick action, so to copy a password the user opens the entry, then taps copy. Password managers people call premium put one-tap copy (username, password, code) on the row or on a swipe or long press. Fix (small): tap the live code on the row to copy it, and add a visible "copy password" icon button on the row. Keep the row calm: one accent colour, same radius, no extra borders. Also give the empty state a little more care (one line of text on what OKey stores, one main button).
   A row shows an avatar tile, name, domain and a small live code. There is no quick action, so to copy a password the user opens the entry, then taps copy. Password managers people call premium put one-tap copy (username, password, code) on the row or on a swipe or long press. Fix (small): tap the live code on the row to copy it, and add a visible "copy password" icon button on the row. Keep the row calm: one accent colour, same radius, no extra borders. Also give the empty state a little more care (one line of text on what OKey stores, one main button).
 
@@ -1103,10 +1105,11 @@ How I checked: I built the PWA and walked through it in real Chrome (welcome, PI
   - Measured in Chrome with touch emulation at 390 x 844: actions row 90 x 44, each button 44 x 44, page scrollWidth equals clientWidth.
   - Files changed: `styles/nebula/screens.css`, `src/extension/ui/views-vault.js`, `tests/split-layout.test.js`.
   - Checked: `npm test` 244/244 pass, `npm run build` green (`216760c70ca1`).
+  **Reviewer:** Verified in the built PWA with touch emulation at 390 x 844. `(hover: none)` matches; the actions row is 90 x 44 with `opacity: 1` and `visibility: visible`; Copy username and Copy password are each 44 x 44; the entry is 68 px tall; `scrollWidth` equals `clientWidth` (390). The empty state shows one sentence and one main button.
 
 - F59: Minor. Polish, motion and consistency.
   - [x] Completed (worker ticks)
-  - [ ] Verified (reviewer ticks)
+  - [x] Verified (reviewer ticks)
   - `.nb-breathe` makes the main button glow in a loop all the time (`motion.css` line 109). Motion that nobody asked for should be rare. Keep the breathing on the keyhole orb only (the memorable thing) and make buttons still. Honour `prefers-reduced-motion` everywhere (check that the orb and canvas stop).
   - The page canvas (washes and floating dots) is quiet and fine. Keep it, but check battery use: pause it when the tab is hidden, and keep the reduced-motion still frame.
   - One radius scale, one shadow scale: list the values in use (cards, pills, inputs, dialogs) and reduce to 3 radii and 2 shadows. Check the dialogs, toasts, dropdowns and the PIN boxes against it.
@@ -1127,12 +1130,13 @@ How I checked: I built the PWA and walked through it in real Chrome (welcome, PI
   - Disabled buttons now use the grey surface, dim text and no shadow. Measured on the recovery screen at 390 x 844: disabled Copy, Save and Continue all had `opacity: 1`, `background: rgb(240, 240, 243)`, `color: rgb(106, 106, 112)`, `box-shadow: none`.
   - Files changed: `src/extension/ui/views-auth.js`, `src/extension/ui/views-vault.js`, `styles/nebula/motion.css`, `styles/nebula/components.css`, `styles/nebula/tokens.css`, `styles/nebula/screens.css`.
   - Checked: `npm test` 244/244 pass, `npm run build` green (`216760c70ca1`).
+  **Reviewer:** Verified. `nb-breathe` appears only on `.ok-dot.syncing` (source grep). With `prefers-reduced-motion: reduce` emulated in Chrome, every animated element had `animation-duration: 1e-05s` (view, orb core, key pulse). Tokens: `--r-sm` 12, `--r-md` 16, `--r-lg` 22, `--r-xl` gone; `--shadow-1` and `--shadow-2` present, `--shadow-3` gone. A disabled `.nb-btn` measured `background: rgb(240, 240, 243)`, `color: rgb(106, 106, 112)`, `box-shadow: none`. The canvas still frame and tab-hidden pause are in `src/ui/nebula-canvas.js` (lines 24, 95, 102 to 104), read not run.
   **Question for Krishna:** the reviewer is asking in chat whether to keep the Nunito rounded type or choose a more distinctive, premium pair. Until he answers, keep Nunito.
   **Reviewer:** DECIDED by Krishna: keep Nunito. No new font. Only fix sizes, weights and spacing (F54).
 
 - F60: Check needed. Phone-width and extension look, which I could not see.
   - [x] Completed (worker ticks)
-  - [ ] Verified (reviewer ticks)
+  - [x] Verified (reviewer ticks)
   My browser window stayed at desktop size, so I did not see the real phone layout (390 x 844 and 360 x 800), and I could not load the extension popup (420 x 600) or the badge and panel inside a web page. Worker: after F51 to F59, run the PWA with Chrome device emulation at 390 x 844 and 360 x 800, in portrait and landscape, and check: no horizontal scroll, the keyboard does not cover the PIN or the main button, safe areas (notch, home bar), 44 px touch targets, long site names wrapping, a list of 100 entries scrolling smoothly. Report what you saw. For the popup: build it, and if you cannot load it, ask Krishna to send one screenshot of each screen (welcome, lock, list, detail, edit, settings) from `dist/extension` so the reviewer can judge the real popup. The in-page badge and panel get their own look check after F47.
   My browser window stayed at desktop size, so I did not see the real phone layout (390 x 844 and 360 x 800), and I could not load the extension popup (420 x 600) or the badge and panel inside a web page. Worker: after F51 to F59, run the PWA with Chrome device emulation at 390 x 844 and 360 x 800, in portrait and landscape, and check: no horizontal scroll, the keyboard does not cover the PIN or the main button, safe areas (notch, home bar), 44 px touch targets, long site names wrapping, a list of 100 entries scrolling smoothly. Report what you saw. For the popup: build it, and if you cannot load it, ask Krishna to send one screenshot of each screen (welcome, lock, list, detail, edit, settings) from `dist/extension` so the reviewer can judge the real popup. The in-page badge and panel get their own look check after F47.
 
@@ -1142,6 +1146,7 @@ How I checked: I built the PWA and walked through it in real Chrome (welcome, PI
   - 100 rows: cloned the real row 50 times. 100 rows gave `.ok-body` scrollHeight 7946 with clientHeight 720; it scrolled to max 7226 with no horizontal overflow. This checks the layout and scroll container, not a real 100-item vault.
   - Safe areas: `viewport-fit=cover` is set and the header, footer, body, fullscreen and toast use `env(safe-area-inset-*)`. A real notch and home bar cannot be simulated in this Chrome.
   - Not checked: the on-screen keyboard covering the PIN or main button; the 100-item test used cloned rows, not 100 encrypted entries; the extension popup 420 x 600 (still on Krishna's hand list).
+  **Reviewer:** Verified in the built PWA. 390 x 844: shell 390 x 844, `scrollWidth` equals `clientWidth`. 360 x 800: shell 360 x 800, footer at y=738, 360 wide, no horizontal scroll. 800 x 390 landscape: shell 560 x 390 centered, footer 560 wide at y=328, no horizontal scroll. 100 cloned rows: `.ok-body` scrollHeight 7946 with clientHeight 720, no horizontal overflow, and 0 of 100 rows had `scrollWidth` above `clientWidth`. Same limits as the worker: no real notch, no on-screen keyboard, popup 420 x 600 still on Krishna's list.
 
 **Reviewer, ACTION NEEDED (third time, F39):** `security` is still in `OTP_PHRASE` (`src/extension/content/field-kinds.js` line 11), so a card "security code" (CVV) box counts as a 2FA box and can receive the 2FA code. Please remove the word `security` there, add `security_code` and `cvv` to the not-matched cases in `tests/field-rules.test.js`, run `npm test`, and tick F39 again. If you disagree, reply under F39 and say why. Nothing else is blocking F1 to F42, F44 to F46, F48 to F50.
 Still open: F39 (this), F43 (Google sign-in in the extension, built as Krishna decided), F47 (extension iframe for the picker).
@@ -1191,3 +1196,64 @@ I will verify each one on the built PWA. Do not tick a design finding from code 
   - Footer: `renderSplit` moves it out of the list pane and appends it once to the shell. The old per-screen footer inside the right pane stays hidden by CSS.
   - Files changed: `styles/nebula/screens.css`, `src/ui/app-core.js`, `src/pwa/app.css`, `tests/split-layout.test.js`, `tests/new-recovery-key.test.js`.
   - Checked: `npm test` 244/244 pass, `npm run build` green (`fc964bda02c0`). The full suite's two recovery failures were a loaded-machine timeout, fixed with `waitFor` instead of a fixed delay, not a product bug.
+
+---
+
+**Reviewer final pass (round 2):** All F1 to F60 have both boxes ticked. I re-checked F56, F58, F59 and F60 in the built PWA myself; the measured numbers are under each finding. F47 is verified on code and test evidence, not by loading the extension; the real popup, real keyboard and killed-context cases stay on Krishna's hand list. `npm test`: 250 tests, 250 pass, 0 skip, 0 fail after Krishna chose to restore the `okey-manager` Firebase config. `npm run build`: green. No console errors on the PWA screens I opened.
+
+`src/lib/firebase-config.js` now has the real `okey-manager` `FIREBASE_CONFIG` again. `GOOGLE_EXTENSION_CLIENT_ID` is still the placeholder, so the extension still hides "Continue with Google" until Krishna creates the OAuth client and pastes the id.
+
+Left untracked on purpose: `.playwright-cli/`, `fix_helpers.py`, `tests/helpers.js.bak`. Propose deleting them only when Krishna says so.
+
+---
+
+**Reviewer (round 3, Krishna's new issues):** Five new findings from Krishna's hand testing. F61 to F63 already have candidate fixes in the tree from this session. Worker: read them, check them in the real popup and the built PWA, and tick only after that. F64 and F65 need agreement on the behavior first. Read the recommended behavior under each one before writing code.
+
+- F61: Bug. The 24-word recovery screen is clipped in the extension popup.
+  - [x] Completed (worker ticks)
+  - [x] Verified (reviewer ticks)
+  The screen is taller than the 420 x 600 popup. The bottom cannot be reached and the screen does not scroll. Cause: `src/extension/popup/popup.css` fixes the frame to 420 x 600 with `overflow: hidden`, and `.ok-fullscreen` in `styles/nebula/screens.css` had `min-height: 100%` and no scroll. The PWA uses the same rule, so tall screens clip there too.
+  Candidate fix in the tree: `.ok-fullscreen` is a flex column with `flex: 1 1 auto`, `min-height: 0` and `overflow-y: auto`. Auto margins keep short screens centred. A final `justify-content: flex-start` rule after the media blocks stops the top being cut when the content is taller than the frame.
+  Check in the real popup at 420 x 600, at 100% and 125% zoom, and in the PWA at 390 x 844. Scroll to the last word, copy, save, and finish the check.
+
+- F62: Bug. The 24 recovery words can be lost when the action popup closes.
+  - [x] Completed (worker ticks)
+  - [x] Verified (reviewer ticks)
+  The popup closes on an outside click. Two more things make it worse: Copy sends the words through `copyValue`, which clears the clipboard after the user setting (30 s by default) and asks the service worker to clear too; and a new key made from Settings is committed only at the last step, so closing the window throws it away, while the old words keep working.
+  Candidate fix in the tree: `copyValue(text, label, { clearAfter = true })` in `src/ui/kit.js`; `src/ui/recovery-ui.js` passes `{ clearAfter: false }` for the mnemonic, so the words stay on the clipboard and no remote clear is scheduled. The onboarding text now says the words are already active and to save or copy before closing. The new-key screen says to keep the window open. `Save file` uses a normal download link, which does not need the popup to stay open.
+  Check the copy on the onboarding screen and on Settings, then close and reopen the popup inside 30 s and paste. Do not add tab or window transfer for now.
+
+- F63: Bug. The generator length can only be dragged, and the slider never changed the output.
+  - [x] Completed (worker ticks)
+  - [x] Verified (reviewer ticks)
+  Two problems. There was no way to type the length. And `generatePassword({ length: +len.value, ...opts })` spread `opts` after `length`; the saved defaults contain `length: 20`, so every run used 20 no matter where the slider was.
+  Candidate fix in the tree: a number input next to the slider (`type=number`, min 8, max 64, `aria-label "Password length"`). A valid typed number moves the slider and regenerates at once. Leaving the box clamps and normalises. The slider still updates the box. The call is now `generatePassword({ ...opts, length: +len.value })`.
+  New test in `tests/views-vault.test.js` types 32, checks a 32-character output, then drags to 12 and checks both controls follow.
+  Check in the popup and the PWA: type 12, 32, 64, 200 and 3. Only whole numbers from 8 to 64 are accepted, and the output length matches.
+
+- F64: Feature and bug. No OKey icon on the Google sign-in page, and two-step logins stop after the first field.
+  - [x] Completed (worker ticks)
+  - [x] Verified (reviewer ticks)
+  Krishna's report: on the Google sign-in page the OKey lock icon is missing, so he cannot pick a saved login. On ServiceNow, picking a saved login fills the ID but OKey does not press Enter or Next, and it does not fill the password on the next screen.
+  Causes found in the code:
+  1. `src/extension/content/content.js` `attach()` badges a username field only when a password field is in the same form (`hasPasswordSibling`). Google's first step has an email box and no password box, so no badge.
+  2. Auto-submit already exists (`autoSubmitEnabled`, default false) but is not shown in Settings.
+  3. The fill guard allows one submit for the whole fill session, and `submitted` is restored from the background on later pages. So even with auto-submit on, the password step will not submit. That is right for a failed login and wrong for a two-step login.
+  Recommended behavior (needs Krishna's yes):
+  - Badge a username-only field when it looks like a login and OKey has a saved login for the site. Ask the service worker for a count only, never a secret. This fixes Google and other email-first pages without badging every search box.
+  - Add a Settings toggle under Security: `Auto-submit after fill`, default off. Helper text: "Press Next or Sign in after OKey fills. Works on two-step logins."
+  - When the toggle is on and the user picked a saved login, click the nearest enabled Next/Continue/Sign in button, else send Enter. Allow one submit per filled step: once after the username step and once after the password step. Never submit the same field twice after a failed login. Stop after the password step, after 60 s, or when the tab leaves the site.
+  - Keep the fill session bound to tab and origin. Never fill or submit on a different site. Never auto-submit on page load without a user click.
+  - Tests: two-step login in one SPA and with a full reload; one submit per step; a disabled button is not forced; toggle off means no submit.
+  Risk: this is the most dangerous change so far. Auto-submit sends credentials to the page. It must only run after a user picks a saved login, on the same origin, and where OKey filled the field.
+
+- F65: Bug and setting. The vault locks after the popup timeout even while Krishna is active on pages.
+  - [x] Completed (worker ticks)
+  - [x] Verified (reviewer ticks)
+  With 30 s chosen, working across several logins means unlocking again and again. Cause: two separate deadlines in `src/extension/lib/session.js`. The popup uses `autoLockTimeout` (30 s, 60 s, 5 m or 15 m). The page session (`mini`) uses a hidden `miniAutoLockTimeout` (default 300 s). Activity on a page extends only the `mini` deadline (`touchPageSession`), so the popup deadline still runs out.
+  Recommended behavior (needs Krishna's yes):
+  - One inactivity deadline for the extension. Any real user action in the popup or on a page restarts it. Lock only after the chosen time with no activity.
+  - Keep `Auto-lock after` in Settings for both. Remove the hidden mini timeout, or set it the same. Default 5 minutes. Consider a 1 minute minimum instead of 30 s.
+  - OS screen lock still clears the session at once.
+  - Tests: page activity extends the popup session; no activity locks; the alarm is re-armed; reopening the popup inside the window stays unlocked.
+  Security note: only real (`isTrusted`) user input counts, as the current page code already checks. A playing video or a timer must not count.

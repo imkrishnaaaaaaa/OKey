@@ -586,20 +586,20 @@ export function renderGenerator(c, root) {
   let mode = 'password';
   const out = h('div', { class: 'ok-gen-output glass nb-mono' });
   const meter = strengthMeter();
-  const len = h('input', { type: 'range', class: 'nb-range', min: '8', max: '64', value: String(settings().passwordGeneratorDefaults.length || 20) });
-  const lenVal = h('span', { class: 'nb-mono', style: { color: 'var(--nb-cyan)', fontWeight: '700' }, text: len.value });
+  const startingLength = Math.min(64, Math.max(8, Number(settings().passwordGeneratorDefaults.length) || 20));
+  const len = h('input', { type: 'range', class: 'nb-range', min: '8', max: '64', value: String(startingLength) });
+  const lenNum = h('input', { type: 'number', class: 'nb-input ok-len-num', min: '8', max: '64', step: '1', inputmode: 'numeric', 'aria-label': 'Password length', value: String(startingLength) });
   const opts = { ...{ uppercase: true, lowercase: true, numbers: true, symbols: true }, ...(settings().passwordGeneratorDefaults || {}) };
 
   function paintFill() {
     const pct = ((len.value - len.min) / (len.max - len.min)) * 100;
     len.style.setProperty('--fill', pct + '%');
-    lenVal.textContent = len.value;
   }
   function words() { return Math.max(3, Math.round(+len.value / 4)); }
   function regen() {
     paintFill();
     if (mode === 'password') {
-      out.textContent = generatePassword({ length: +len.value, ...opts });
+      out.textContent = generatePassword({ ...opts, length: +len.value });
       meter.update(out.textContent);
     } else {
       out.textContent = generatePassphrase({ words: words(), capitalize: true });
@@ -607,7 +607,19 @@ export function renderGenerator(c, root) {
         strengthFromEntropy(passphraseEntropyBits(words())).level);
     }
   }
-  len.addEventListener('input', regen);
+  len.addEventListener('input', () => { lenNum.value = len.value; regen(); });
+  lenNum.addEventListener('input', () => {
+    const n = Number(lenNum.value);
+    if (!Number.isInteger(n) || n < 8 || n > 64) return;
+    len.value = String(n);
+    regen();
+  });
+  lenNum.addEventListener('change', () => {
+    const n = Math.min(64, Math.max(8, Math.round(Number(lenNum.value) || startingLength)));
+    lenNum.value = String(n);
+    len.value = String(n);
+    regen();
+  });
 
   const checks = ['uppercase', 'lowercase', 'numbers', 'symbols'].map((k) => {
     const row = switchRow(k[0].toUpperCase() + k.slice(1), opts[k], (v) => { opts[k] = v; regen(); });
@@ -638,7 +650,7 @@ export function renderGenerator(c, root) {
       meter.el,
       h('div', { class: 'nb-row', style: { marginTop: '18px', marginBottom: '2px' } },
         h('span', { class: 'nb-label', style: { margin: '0' }, text: 'Length' }),
-        h('div', { class: 'nb-spacer' }), lenVal),
+        h('div', { class: 'nb-spacer' }), lenNum),
       len,
       checksWrap),
     footer);
@@ -667,6 +679,8 @@ export function renderSettings(c, root) {
     value: String(settings().clipboardClearTimeout),
     onchange: (v) => saveSettings({ clipboardClearTimeout: Number(v) }),
   });
+  const autoFillToggle = switchRow('Fill single match', settings().autoFillSingleMatch, (v) => saveSettings({ autoFillSingleMatch: v }));
+  const autoSubmitToggle = switchRow('Auto-submit after fill', settings().autoSubmitEnabled, (v) => saveSettings({ autoSubmitEnabled: v }));
 
   body.append(h('div', { class: 'ok-group-title', text: 'Security' }),
     h('div', { class: 'ok-group glass' },
@@ -674,7 +688,9 @@ export function renderSettings(c, root) {
       settingRow('Clipboard clears in', clipDd.el),
       settingRow('Master PIN', actionBtn('Change PIN', renderChangePin)),
       settingRow('24 recovery words', actionBtn('Check', () => openRecoveryCheck())),
-      settingRow('Recovery key', actionBtn('Make new', openNewRecoveryKey))),
+      settingRow('Recovery key', actionBtn('Make new', openNewRecoveryKey)),
+      settingRow('Fill single match', autoFillToggle),
+      settingRow('Auto-submit after fill', autoSubmitToggle)),
   );
 
   /* sync */
@@ -812,7 +828,7 @@ export function openNewRecoveryKey() {
           clear(content);
           content.append(
             h('p', { class: 'nb-muted', style: { fontSize: 'var(--nb-fs-sm)', lineHeight: '1.6', margin: '0 0 12px' },
-              text: 'Write these down, offline. Until you press the button below, your old words still work.' }),
+              text: 'Write these down, offline. Until you press the button below, your old words still work. Keep this window open while you save them.' }),
             el);
         } catch (e) {
           btn.disabled = false;

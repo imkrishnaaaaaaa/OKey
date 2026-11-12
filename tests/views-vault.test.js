@@ -84,3 +84,38 @@ test('the footer is the last thing on every unlocked screen, with "Edit item" ab
   const editAt = kids.findIndex((k) => k.find((n) => n.tag === 'button' && n.textContent === 'Edit item'));
   assert.ok(editAt >= 0 && editAt < kids.length - 1, '"Edit item" is above the footer');
 });
+
+test('generator length can be typed and updates the output in real time', async () => {
+  const storage = new MemoryStorage();
+  const vault = new Vault(storage);
+  attachCore({ storage, vault });
+  ctx.settings = { ...DEFAULT_SETTINGS };
+  await vault.setup('4242');
+
+  setView('generator');
+  await flush();
+  const app = dom.getElementById('app');
+  const num = app.find((n) => n.tag === 'input' && n.attrs.type === 'number' && n.attrs['aria-label'] === 'Password length');
+  const slider = app.find((n) => n.tag === 'input' && n.attrs.type === 'range');
+  const out = app.find((n) => n.className?.includes?.('ok-gen-output'));
+  assert.ok(num, 'the length has a number box');
+  assert.ok(slider && out, 'the slider and output are there');
+
+  num.value = '32';
+  num.dispatch('input');
+  await flush();
+  assert.equal(slider.value, '32', 'the slider follows the typed value');
+  assert.equal(out.textContent.length, 32, 'the password is 32 characters right away');
+
+  slider.value = '12';
+  slider.dispatch('input');
+  await flush();
+  assert.equal(num.value, '12', 'typing and dragging stay in sync');
+  assert.equal(out.textContent.length, 12);
+
+  num.value = '200';
+  num.dispatch('change');
+  await flush();
+  assert.equal(num.value, '64', 'a too-large value is clamped');
+  assert.equal(out.textContent.length, 64);
+});

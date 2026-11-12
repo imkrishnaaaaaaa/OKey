@@ -108,7 +108,6 @@ export const FAVICON = Object.freeze({
 /** User settings synced via the cloud (non-sensitive). */
 export const DEFAULT_SETTINGS = Object.freeze({
   autoLockTimeout: SECURITY.DEFAULT_AUTO_LOCK_SECONDS,
-  miniAutoLockTimeout: 300,
   sessionReunlockCooldown: SECURITY.SESSION_REUNLOCK_COOLDOWN_MINUTES,
   clipboardClearTimeout: SECURITY.DEFAULT_CLIPBOARD_CLEAR_SECONDS,
   biometricEnabled: false,

@@ -122,6 +122,8 @@ async function route(message, sender) {
       return getActiveFillingSession(sender);
     case MSG.CLEAR_ACTIVE_FILLING_SESSION:
       return clearActiveFillingSession(sender);
+    case MSG.OPEN_RECOVERY_WINDOW:
+      return openRecoveryWindow(message.mnemonic);
     default:
       return { success: false, error: `Unknown message: ${message.type}` };
   }

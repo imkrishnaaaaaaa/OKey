@@ -57,6 +57,8 @@ test('the PWA shell fills the window at every breakpoint', () => {
   const screens = readFileSync(new URL('../styles/nebula/screens.css', import.meta.url), 'utf8');
   assert.match(screens, /\.ok-group \{[^}]*width:\s*100%/, 'tablet cards fill the column');
   assert.match(screens, /@media \(hover: none\)[\s\S]*?\.ok-entry-actions \{ display: flex; \}/, 'touch rows show quick copy');
+  assert.match(screens, /\.ok-fullscreen \{[^}]*overflow-y:\s*auto/, 'tall screens scroll instead of clipping');
+  assert.match(screens, /\.ok-fullscreen \{[^}]*min-height:\s*0/, 'the scroll box can shrink to fit the frame');
 });
 
 test('opening an item changes only the right pane, so the search text stays', async () => {

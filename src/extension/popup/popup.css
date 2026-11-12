@@ -13,3 +13,7 @@ body {
   flex-direction: column;
   overflow: hidden;
 }
+
+.okey-frame .ok-fullscreen {
+  overflow-y: auto;
+}

@@ -140,6 +140,19 @@ test('the extension is told to clear too, because its popup may be closed by the
   mock.timers.reset();
 });
 
+test('recovery words stay on the clipboard, they are the only copy', async () => {
+  mock.timers.enable({ apis: ['setTimeout'] });
+  const board = fakeClipboard();
+  const told = [];
+  setClipboardPolicy({ seconds: () => 30, remote: (text, secs) => told.push([text, secs]) });
+  await copyValue('word word word', 'Recovery key copied', { clearAfter: false });
+  assert.equal(board.text, 'word word word');
+  mock.timers.tick(60_000); await flush();
+  assert.equal(board.text, 'word word word', 'never cleared');
+  assert.deepEqual(told, [], 'the extension is not asked to clear it either');
+  mock.timers.reset();
+});
+
 // ---- dropdown listeners (F25) ----
 
 test('a dropdown holds a document click listener only while it is open', () => {

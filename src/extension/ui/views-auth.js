@@ -284,7 +284,7 @@ export function renderOnboarding(c, root) {
       h('div', { style: { marginTop: '7vh' } },
         h('h2', { class: 'text-hero', style: { fontSize: 'var(--nb-fs-2xl)', textAlign: 'center', margin: '0 0 8px' }, text: 'Your recovery key' }),
         h('p', { class: 'nb-muted', style: { textAlign: 'center', fontSize: 'var(--nb-fs-sm)', lineHeight: '1.6', margin: '0 0 14px' },
-          text: 'You need these 24 words if you forget your PIN, and to set up OKey on a new device. Without them a lost device means a lost vault. Write them down, offline.' })),
+          text: 'You need these 24 words if you forget your PIN, and to set up OKey on a new device. Without them a lost device means a lost vault. These words are already active. Save the file or copy them before you close this window.' })),
       el,
     );
   }

@@ -5,7 +5,9 @@ import { installFakeDom } from './helpers.js';
 const dom = installFakeDom();
 const { renderWelcome } = await import('../src/extension/ui/views-auth.js');
 const { firebaseReady } = await import('../src/lib/firebase.js');
+const { GOOGLE_EXTENSION_CLIENT_ID } = await import('../src/lib/firebase-config.js');
 const cloud = firebaseReady();
+const noClientId = GOOGLE_EXTENSION_CLIENT_ID === 'YOUR_EXTENSION_CLIENT_ID';
 const flush = () => new Promise((r) => setTimeout(r, 20));
 
 test('a failed Google sign-in shows a message and gives the button back', async (t) => {
@@ -86,6 +88,7 @@ const buttonWith = (root, text) => root.find((n) => n.tag === 'button' && (n.tex
 
 test('in the extension, with no Google client id set, the welcome screen hides Google and offers email', (t) => {
   if (!cloud) return t.skip('local Firebase config is placeholders');
+  if (!noClientId) return t.skip('local config has a real Google client id');
   globalThis.chrome = { runtime: { id: 'x' }, identity: {} };
   try {
     const root = dom.createElement('div');

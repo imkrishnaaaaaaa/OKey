@@ -9,7 +9,6 @@
   60% { filter: blur(0); }
 }
 .nb-view { animation: nb-view-in var(--dur-view) var(--glide) both; }
-.nb-view-back { animation: nb-view-in var(--dur-view) var(--glide) both; }
 
 /* ---- Staggered list rows (cap the cascade at 12) ---- */
 @keyframes nb-row-in {
@@ -90,10 +89,6 @@
 }
 .nb-flare { animation: nb-flare .7s var(--glide); }
 
-/* ---- Copy checkmark morph ---- */
-@keyframes nb-pop-check { from { transform: scale(.4); opacity: 0; } }
-.nb-pop-check { animation: nb-pop-check var(--dur-fast) var(--spring); }
-
 /* ---- Logo bloom (auth/welcome hero) ---- */
 @keyframes nb-bloom {
   from { opacity: 0; transform: scale(.6) rotate(-8deg); filter: blur(6px); }
@@ -124,6 +119,3 @@
 /* ---- Progress ring default transition ---- */
 .totp-ring .prog { transition: stroke-dashoffset .95s linear; }
 
-@media (prefers-reduced-motion: reduce) {
-  .aurora span { animation: none !important; }
-}

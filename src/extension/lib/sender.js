@@ -35,3 +35,15 @@ export function senderPageUrl(sender, extensionId) {
   if (isPickerFrameSender(sender, extensionId)) return sender.tab.url;
   return sender.url || sender.origin || '';
 }
+
+/** Host and tab title of the page behind a message. Taken from the tab, so a web page cannot choose them. */
+export function senderSite(sender, extensionId) {
+  try {
+    const url = new URL(senderPageUrl(sender, extensionId));
+    if (url.protocol !== 'https:' && url.protocol !== 'http:') return { hostname: '', title: '' };
+    const hostname = url.hostname.replace(/^www\./, '');
+    return { hostname, title: String(sender.tab?.title || '').slice(0, 300) };
+  } catch {
+    return { hostname: '', title: '' };
+  }
+}

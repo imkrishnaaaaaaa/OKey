@@ -8,7 +8,7 @@ import { setClipboardPolicy } from '../../ui/kit.js';
 import { MSG } from '../lib/messages.js';
 import { Vault } from '../../core/vault.js';
 import { ChromeStorageAdapter } from '../lib/platform.js';
-import { hardenSession, setPopupOpen, cacheDek, getCachedDek,
+import { setPopupOpen, cacheDek, getCachedDek,
          touchSession, clearSession } from '../lib/session.js';
 
 mountNebula(document.getElementById('nebula'));
@@ -25,7 +25,10 @@ const popupHeartbeat = setInterval(() => setPopupOpen(true), 10_000);
 addEventListener('pagehide', () => { clearInterval(popupHeartbeat); setPopupOpen(false); });
 
 // The service worker keeps the clear alarm alive after this popup closes.
-setClipboardPolicy({ remote: () => chrome.runtime.sendMessage({ type: MSG.COPY_TO_CLIPBOARD }).catch(() => {}) });
+setClipboardPolicy({
+  remote: () => chrome.runtime.sendMessage({ type: MSG.COPY_TO_CLIPBOARD }).catch(() => {}),
+  cancel: () => chrome.runtime.sendMessage({ type: MSG.CANCEL_CLIPBOARD_CLEAR }).catch(() => {}),
+});
 
 mountCore().catch((e) => {
   console.error('OKey boot failure:', e);

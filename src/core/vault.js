@@ -11,12 +11,13 @@
  *   stored at rest: wrap(DEK, masterKEK), wrap(DEK, recoveryKEK)
  *
  *   Unlock      : derive masterKEK → unwrap DEK → decrypt entries
- *   Change pw   : derive new masterKEK (new salt) → re-wrap DEK (entries untouched)
+ *   Change pw   : derive new masterKEK (same salt) → re-wrap DEK (entries untouched)
  *   Recover     : derive recoveryKEK → unwrap DEK → then set a new master password
  *   Re-key      : new DEK → re-encrypt every entry → re-wrap under master+recovery
  *
  * AT-REST ENTRY RECORD (per entry — enables delta sync & 10k-entry scale):
  *   { id, domain, entryType, version, isDeleted, updatedAt, displayOrder, isPinned, payload }
+ *   (id and domain are also sealed inside the payload, and the sealed copy wins)
  *   where `payload` is the GCM envelope of all remaining (sensitive) fields.
  *   Only `domain` is cleartext metadata (searchable, per product decision).
  */
@@ -27,7 +28,7 @@ import {
   generateSalt, secureWipe,
 } from './crypto.js';
 import { bytesToBase64, base64ToBytes } from './encoding.js';
-import { deriveKek, getRecommendedKdfParams } from './kdf.js';
+import { deriveKek, getRecommendedKdfParams, cleanKdfParams } from './kdf.js';
 import { generateRecoveryMnemonic, deriveRecoveryKek } from './recovery.js';
 import { createEntry, validateEntry } from './schema.js';
 import { generateUuid, nowIso, deepClone } from './util.js';
@@ -35,6 +36,9 @@ import { VaultLockedError, DecryptionError, ValidationError } from './errors.js'
 
 /** Fields kept cleartext in the at-rest record (everything else is encrypted). */
 const META_KEYS = ['id', 'domain', 'entryType', 'version', 'isDeleted', 'updatedAt', 'displayOrder', 'isPinned', 'folder'];
+
+// One promise line per storage object. See Vault._persist.
+const persistLines = new WeakMap();
 
 export class Vault {
   /** @param {import('./adapters.js').StorageAdapter} storage */
@@ -45,6 +49,7 @@ export class Vault {
     /** @type {import('./schema.js').VaultEntry[]} */ this._entries = [];
     /** id -> at-rest record we could not decrypt. Kept and written back so a save never erases them. */
     this._undecryptable = new Map();
+    this._legacyIds = new Set(); // entries found without a sealed domain at unlock (see _resealLegacy)
     this._undecryptableNotice = 0;
     this._unlocked = false;
     /** @type {Uint8Array|null} */ this._salt = null;
@@ -54,6 +59,12 @@ export class Vault {
   }
 
   // ---- State ----
+
+  /** Remove the per-account sync cursor and ledger. After a wipe, an old cursor would skip cloud entries. */
+  async forgetSyncState() {
+    const list = (await this.storage.get(STORAGE_KEYS.SYNC_STATE_KEYS))[STORAGE_KEYS.SYNC_STATE_KEYS] || [];
+    await this.storage.remove([...list, STORAGE_KEYS.SYNC_STATE_KEYS]);
+  }
 
   isUnlocked() {
     return this._unlocked && this._dekKey !== null;
@@ -77,6 +88,7 @@ export class Vault {
    */
   async setup(masterPassword) {
     assertStrongPassword(masterPassword);
+    await this.forgetSyncState(); // a new vault starts with no sync memory
     const salt = generateSalt();
     const kdfParams = await getRecommendedKdfParams();
     const dek = generateDek();
@@ -124,6 +136,7 @@ export class Vault {
       throw new ValidationError('The cloud vault has no recovery key');
     }
     assertStrongPassword(newPin);
+    await this.forgetSyncState(); // this device starts this vault with no sync memory
 
     const salt = base64ToBytes(metadata.salt);
     const recoveryKek = await deriveRecoveryKek(mnemonic, salt);
@@ -136,7 +149,8 @@ export class Vault {
       secureWipe(recoveryKek);
     }
 
-    const { kek, kdfParams } = await deriveKek(newPin, salt, metadata.kdfParams);
+    // Weak or odd values from the cloud are ignored: this device uses its own defaults.
+    const { kek, kdfParams } = await deriveKek(newPin, salt, cleanKdfParams(metadata.kdfParams));
     const wrappedMaster = await wrapKeyMaterial(dek, kek);
     secureWipe(kek);
 
@@ -187,6 +201,7 @@ export class Vault {
       await this.storage.set({ [STORAGE_KEYS.FAILED_UNLOCK_ATTEMPTS]: newFails });
       
       if (newFails >= SECURITY.MAX_FAILED_UNLOCKS) {
+        await this.forgetSyncState();
         await this.storage.remove([...Object.values(STORAGE_KEYS)]);
         throw new DecryptionError(`Too many incorrect attempts. Vault has been completely wiped for security.`);
       } else if (newFails >= SECURITY.WARN_FAILED_UNLOCKS) {
@@ -221,6 +236,24 @@ export class Vault {
     this._payloadCache.clear();
     this._entries = await this._decryptRecords(container.records);
     this._unlocked = true;
+    await this._resealLegacy();
+  }
+
+  /**
+   * Entries saved by an older version keep their domain only in the clear, where a cloud writer
+   * could change it. Seal them once, with a new version so the next sync uploads the sealed copy.
+   * @private
+   */
+  async _resealLegacy() {
+    const ids = this._legacyIds;
+    this._legacyIds = new Set();
+    if (!ids.size) return;
+    for (const e of this._entries) {
+      if (!ids.has(e.id)) continue;
+      e.version += 1;
+      e.updatedAt = nowIso();
+    }
+    await this._persist();
   }
 
   /** Wipe all sensitive state from RAM. */
@@ -452,11 +485,39 @@ export class Vault {
       nowIso,
     );
     validateEntry(entry);
+    assertFitsInCloud(entry);
     this._checkDuplicateName(entry.siteName);
     this._checkDuplicateCredential(entry.domain, entry.username);
     this._entries.push(entry);
     await this._persist();
     return deepClone(entry);
+  }
+
+  /**
+   * Add many entries and save once (an import of 4,000 rows took 9 s one by one).
+   * A row that is refused is reported and the rest still go in.
+   * @returns {Promise<{added: number, failed: {index: number, message: string}[]}>}
+   */
+  async addEntries(list) {
+    this._assertUnlocked();
+    const failed = [];
+    let added = 0;
+    for (let index = 0; index < list.length; index++) {
+      try {
+        if (this._entries.filter((e) => !e.isDeleted).length >= APP.MAX_ENTRIES) throw new ValidationError(`Maximum of ${APP.MAX_ENTRIES} entries reached`);
+        const entry = createEntry({ ...list[index], displayOrder: list[index].displayOrder ?? this._entries.length }, generateUuid, nowIso);
+        validateEntry(entry);
+        assertFitsInCloud(entry);
+        this._checkDuplicateName(entry.siteName);
+        this._checkDuplicateCredential(entry.domain, entry.username);
+        this._entries.push(entry);
+        added++;
+      } catch (e) {
+        failed.push({ index, message: e?.message || 'unknown error' });
+      }
+    }
+    if (added) await this._persist();
+    return { added, failed };
   }
 
   async updateEntry(id, updates) {
@@ -467,6 +528,7 @@ export class Vault {
     merged.updatedAt = nowIso();
     merged.version = e.version + 1;
     validateEntry(merged);
+    assertFitsInCloud(merged);
     this._checkDuplicateName(merged.siteName, id);
     this._checkDuplicateCredential(merged.domain, merged.username, id);
     Object.assign(e, merged);
@@ -479,9 +541,7 @@ export class Vault {
     this._assertUnlocked();
     const e = this._entries.find((x) => x.id === id);
     if (!e) throw new ValidationError('Entry not found');
-    e.isDeleted = true;
-    e.updatedAt = nowIso();
-    e.version += 1;
+    tombstone(e);
     await this._persist();
   }
 
@@ -491,9 +551,7 @@ export class Vault {
     let changed = false;
     for (const e of this._entries) {
       if (set.has(e.id) && !e.isDeleted) {
-        e.isDeleted = true;
-        e.updatedAt = nowIso();
-        e.version += 1;
+        tombstone(e);
         changed = true;
       }
     }
@@ -586,9 +644,15 @@ export class Vault {
         rec.version > local.version ||
         (rec.version === local.version && rec.updatedAt > local.updatedAt);
       if (!remoteNewer) continue;
-      const decoded = await this._recordToEntry(rec);
+      const info = {};
+      const decoded = await this._recordToEntry(rec, info);
       if (!decoded) continue;
+      // The user may have saved while we were decrypting. Look again before replacing.
+      const now = byId.get(rec.id);
+      if (now && !(rec.version > now.version || (rec.version === now.version && rec.updatedAt > now.updatedAt))) continue;
       this._undecryptable.delete(rec.id);
+      // Keep the remote ciphertext, or _persist would write our old payload under the new version.
+      if (info.legacy) this._payloadCache.delete(rec.id); else this._payloadCache.set(rec.id, { version: rec.version, record: rec });
       if (local) Object.assign(local, decoded);
       else {
         this._entries.push(decoded);
@@ -622,10 +686,13 @@ export class Vault {
     const out = [];
     this._undecryptable.clear();
     for (const rec of records) {
-      const entry = await this._recordToEntry(rec);
+      const info = {};
+      const entry = await this._recordToEntry(rec, info);
       if (entry) {
         out.push(entry);
-        this._payloadCache.set(entry.id, { version: entry.version, record: rec });
+        if (info.legacy) this._legacyIds.add(entry.id);
+        // An older record has no sealed domain. Leave it out of the cache so the next save seals it.
+        if (!info.legacy) this._payloadCache.set(entry.id, { version: entry.version, record: rec });
       } else if (rec?.id) {
         this._undecryptable.set(rec.id, rec);
       }
@@ -643,14 +710,18 @@ export class Vault {
   }
 
   /** @private */
-  async _recordToEntry(rec) {
+  async _recordToEntry(rec, info = {}) {
     try {
       const payload = rec.payload ? await decryptJson(rec.payload, this._dekKey) : {};
+      // id and domain are sealed inside the payload. A cloud writer can change the clear
+      // copies, so the sealed ones win. A swapped payload carries another id and is refused.
+      if (payload.id !== undefined && payload.id !== rec.id) return null;
+      if (payload.domain === undefined) info.legacy = true; // saved by an older version
       return createEntry(
         {
           ...payload,
           id: rec.id,
-          domain: rec.domain,
+          domain: payload.domain ?? rec.domain,
           entryType: rec.entryType,
           version: rec.version,
           isDeleted: rec.isDeleted,
@@ -668,8 +739,21 @@ export class Vault {
     }
   }
 
-  /** @private Encrypt changed entries and persist the records array. */
-  async _persist() {
+  /**
+   * @private Encrypt changed entries and persist the records array.
+   * The service worker opens a new Vault object for every job, all on one storage.
+   * Saves go through one line per storage, and each save keeps records that another
+   * Vault object wrote after this one loaded, so a sync cannot erase a fresh login.
+   */
+  _persist() {
+    const prev = persistLines.get(this.storage) || Promise.resolve();
+    const run = prev.then(() => this._persistNow());
+    persistLines.set(this.storage, run.catch(() => {}));
+    return run;
+  }
+
+  /** @private */
+  async _persistNow() {
     if (!this._dekKey) throw new VaultLockedError('Cannot persist a locked vault');
     const records = [];
     const liveIds = new Set();
@@ -691,6 +775,17 @@ export class Vault {
     }
     for (const id of this._payloadCache.keys()) if (!liveIds.has(id)) this._payloadCache.delete(id);
     for (const [id, rec] of this._undecryptable) if (!liveIds.has(id)) records.push(rec);
+    // Entries are never removed from the list (a delete leaves a tombstone), so a record on disk that
+    // this object does not know was added by another Vault object. Keep it. If the disk copy is newer
+    // than ours, keep that one.
+    const { [STORAGE_KEYS.VAULT_DATA]: onDisk = [] } = await this.storage.get(STORAGE_KEYS.VAULT_DATA);
+    const at = new Map(records.map((r, i) => [r.id, i]));
+    for (const d of onDisk) {
+      if (!d?.id) continue;
+      if (!at.has(d.id)) { records.push(d); continue; }
+      const ours = records[at.get(d.id)];
+      if ((d.version || 0) > (ours.version || 0)) records[at.get(d.id)] = d;
+    }
     await this.storage.set({ [STORAGE_KEYS.VAULT_DATA]: records });
   }
 
@@ -716,10 +811,32 @@ function withMeta(entry, payload) {
 
 /** Fields that go into the encrypted payload (everything not cleartext metadata). */
 function payloadFields(entry) {
-  const { siteName, nickname, tags, matchPatterns, isFavorite, createdAt, lastUsedAt,
+  const { id, domain, siteName, nickname, tags, matchPatterns, isFavorite, createdAt, lastUsedAt,
     username, password, totpSecret, totpDigits, totpPeriod, totpAlgorithm, notes, customFields, schemaVersion } = entry;
-  return { siteName, nickname, tags, matchPatterns, isFavorite, createdAt, lastUsedAt,
+  return { id, domain, siteName, nickname, tags, matchPatterns, isFavorite, createdAt, lastUsedAt,
     username, password, totpSecret, totpDigits, totpPeriod, totpAlgorithm, notes, customFields, schemaVersion };
+}
+
+// The cloud rules refuse a sealed payload over 102,400 characters. Base64 makes the
+// payload about 4/3 of the JSON size plus a small header, so stay under with room.
+const MAX_JSON_BYTES = 74_000;
+
+/** Say which field is too long, now, instead of letting every later sync fail. */
+function assertFitsInCloud(entry) {
+  const size = (v) => new TextEncoder().encode(JSON.stringify(v ?? '')).length;
+  const total = size(payloadFields(entry));
+  if (total <= MAX_JSON_BYTES) return;
+  const parts = { notes: entry.notes, password: entry.password, 'custom fields': entry.customFields, 'the authenticator secret': entry.totpSecret, username: entry.username };
+  const [biggest] = Object.entries(parts).sort((a, b) => size(b[1]) - size(a[1]))[0];
+  throw new ValidationError(`This login is too big to sync (${Math.round(total / 1000)} KB, the limit is about 74 KB). The biggest part is ${biggest}. Shorten it and save again.`);
+}
+
+/** A deleted entry stays only so other devices learn about the delete. It keeps no secret. */
+function tombstone(e) {
+  e.isDeleted = true;
+  e.username = ''; e.password = ''; e.notes = ''; e.totpSecret = ''; e.customFields = []; e.tags = [];
+  e.updatedAt = nowIso();
+  e.version += 1;
 }
 
 function assertStrongPassword(pw) {

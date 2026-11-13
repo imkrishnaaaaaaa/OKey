@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { isOtpFieldLike, isNewPasswordField } from '../src/extension/content/field-kinds.js';
-import { createFillGuard } from '../src/extension/content/fill-guard.js';
+import { isOtpFieldLike, isNewPasswordField, looksLikeLoginBox, guessUsername } from '../src/extension/content/field-kinds.js';
+import { createFillGuard, mayAutoSubmit, sessionWindowOpen, badgeAction } from '../src/extension/content/fill-guard.js';
 
 const input = (over = {}) => ({ tagName: 'INPUT', type: 'text', name: '', id: '', autocomplete: '', ...over });
 
@@ -78,4 +78,86 @@ test('a box OKey has not touched is judged by its own autocomplete', () => {
 
 test('a one-time-code box is found by its original autocomplete too', () => {
   assert.equal(isOtpFieldLike(input({ autocomplete: 'off', dataset: { okeyAutocomplete: 'one-time-code' } })), true);
+});
+
+// ---- two-step logins (F64) ----
+
+test('a username step and a password step each submit once, and never twice', () => {
+  const guard = createFillGuard();
+  assert.equal(guard.canSubmit('username'), true);
+  guard.markSubmitted('username');
+  assert.equal(guard.canSubmit('username'), false, 'same step, no second submit');
+  assert.equal(guard.canSubmit('final'), true, 'the password step is still allowed');
+  guard.markSubmitted('final');
+  assert.equal(guard.canSubmit('final'), false, 'a failed login is not submitted again');
+  guard.reset();
+  assert.equal(guard.canSubmit('username'), true);
+  assert.equal(guard.canSubmit('final'), true);
+});
+
+test('a restored session blocks only the final submit', () => {
+  const guard = createFillGuard({ submitted: true });
+  assert.equal(guard.canSubmit('final'), false);
+  assert.equal(guard.canSubmit('username'), true);
+});
+
+test('email-first login boxes are recognised, search and newsletter boxes are not', () => {
+  for (const over of [
+    { type: 'email', name: 'identifier', autocomplete: 'username' }, // Google
+    { type: 'text', name: 'username' },
+    { type: 'text', id: 'login_email' },
+    { type: 'email', name: 'loginfmt' },
+    { type: 'text', name: 'x', autocomplete: 'username webauthn' },
+  ]) assert.equal(looksLikeLoginBox(input(over)), true, JSON.stringify(over));
+  for (const over of [
+    { type: 'search', name: 'q' },
+    { type: 'text', name: 'q', placeholder: 'Search the site' },
+    { type: 'email', name: 'newsletter_email' },
+    { type: 'text', name: 'coupon' },
+    { type: 'number', name: 'user_age' },
+    { type: 'email', name: 'subscribe', placeholder: 'Your email' },
+    { type: 'text', name: 'comment_author_email' },
+  ]) assert.equal(looksLikeLoginBox(input(over)), false, JSON.stringify(over));
+});
+
+test('auto-submit needs the setting, a login the user clicked, and a box that was really filled', () => {
+  const ok = { enabled: true, userClicked: true, filled: true, allowed: true };
+  assert.equal(mayAutoSubmit(ok), true);
+  assert.equal(mayAutoSubmit({ ...ok, enabled: false }), false, 'toggle off');
+  assert.equal(mayAutoSubmit({ ...ok, userClicked: false }), false, 'a fill on page load (single match) never submits');
+  assert.equal(mayAutoSubmit({ ...ok, filled: false }), false, 'nothing was filled');
+  assert.equal(mayAutoSubmit({ ...ok, allowed: false }), false, 'this step already submitted');
+});
+
+test('the 60 second window counts from the pick, not from the page load (F97)', () => {
+  const pickedAt = 1_000_000;
+  assert.equal(sessionWindowOpen(pickedAt + 59_000, pickedAt), true);
+  assert.equal(sessionWindowOpen(pickedAt + 60_000, pickedAt), false);
+  assert.equal(sessionWindowOpen(pickedAt + 5_000, 0), false, 'no pick time means no window');
+});
+
+// ---- what the lock icon does on a click (F114) ----
+
+test('the lock icon fills only for one exact match on a single click; everything else opens the search view', () => {
+  const ok = { locked: false, exactCount: 1, double: false };
+  assert.equal(badgeAction(ok), 'fill');
+  assert.equal(badgeAction({ ...ok, exactCount: 2 }), 'picker', 'two exact matches');
+  assert.equal(badgeAction({ ...ok, exactCount: 0 }), 'picker', 'no exact match');
+  assert.equal(badgeAction({ ...ok, double: true }), 'picker', 'a double click never fills');
+  assert.equal(badgeAction({ ...ok, locked: true }), 'picker', 'a locked vault shows the unlock');
+});
+
+test('auto-submit is on by default now, and the content script starts the same way', async () => {
+  const { DEFAULT_SETTINGS } = await import('../src/core/constants.js');
+  assert.equal(DEFAULT_SETTINGS.autoSubmitEnabled, true);
+});
+
+test('the login name on a sign-up form is the first filled email or username box', () => {
+  const name = input({ name: 'full_name', value: 'Ada Lovelace' });
+  const mail = input({ type: 'email', name: 'e', value: ' ada@x.com ' });
+  const empty = input({ type: 'email', name: 'e2', value: '' });
+  assert.equal(guessUsername([name, empty, mail]), 'ada@x.com');
+  assert.equal(guessUsername([name]), '', 'a name box is not a login name');
+  assert.equal(guessUsername([input({ name: 'username', value: 'ada' })]), 'ada');
+  assert.equal(guessUsername([]), '');
 });

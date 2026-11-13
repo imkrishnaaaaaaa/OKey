@@ -23,17 +23,6 @@ export function deepClone(obj) {
   return JSON.parse(JSON.stringify(obj));
 }
 
-/** Debounce a function by `ms`. */
-export function debounce(fn, ms) {
-  let t;
-  const wrapped = (...args) => {
-    clearTimeout(t);
-    t = setTimeout(() => fn(...args), ms);
-  };
-  wrapped.cancel = () => clearTimeout(t);
-  return wrapped;
-}
-
 /** Human-friendly relative time. */
 export function formatTimeAgo(isoString, nowMs = Date.now()) {
   if (!isoString || isoString.startsWith('1970-01-01')) return 'Never';

@@ -83,3 +83,13 @@ test('getDisplayDomain keeps its short form', () => {
   assert.equal(getDisplayDomain('https://a.bbc.co.uk'), 'a.bbc');
   assert.equal(getDisplayDomain('https://bbc.co.uk'), 'bbc.co.uk');
 });
+
+test('loginUrl makes an https address from a saved domain, and refuses anything that is not a plain host', async () => {
+  const { loginUrl } = await import('../src/core/domain-matcher.js');
+  assert.equal(loginUrl('github.com'), 'https://github.com');
+  assert.equal(loginUrl('accounts.example.co.uk'), 'https://accounts.example.co.uk');
+  assert.equal(loginUrl('https://www.bank.com/login?x=1'), 'https://bank.com');
+  for (const bad of ['', 'javascript:alert(1)', 'not a host', 'evil.com@bank.com', '192.168.0.1', 'localhost', null, undefined]) {
+    assert.equal(loginUrl(bad), null, String(bad));
+  }
+});

@@ -31,3 +31,25 @@ export function isOtpFieldLike(el) {
 export function isNewPasswordField(el) {
   return pageAutocomplete(el) === 'new-password';
 }
+
+const LOGIN_WORD = /(?<![a-z0-9])(user(name)?|login|log-?in|e-?mail|identifier|loginfmt|account|signin|sign-?in)(?![a-z0-9])/;
+const NOT_LOGIN_WORD = /(search|query|newsletter|subscribe|subscription|comment|coupon|promo|contact|feedback|invite)/;
+
+/**
+ * A box that is probably where you type your login, even with no password box
+ * beside it yet (Google, Microsoft and many SSO pages ask for the email first).
+ * Search boxes, newsletter boxes and the like do not count.
+ */
+export function looksLikeLoginBox(el) {
+  if (el.tagName !== 'INPUT' || !['text', 'email', 'tel', ''].includes(el.type)) return false;
+  const hay = `${el.name || ''} ${el.id || ''} ${el.placeholder || ''} ${el.getAttribute?.('aria-label') || ''}`.toLowerCase();
+  if (NOT_LOGIN_WORD.test(hay)) return false;
+  if (/(^|\s)username(\s|$)/.test(pageAutocomplete(el).toLowerCase())) return true;
+  return LOGIN_WORD.test(hay);
+}
+
+/** The login name the user typed on a sign-up form: the first filled email or username box. */
+export function guessUsername(inputs) {
+  const box = [...inputs].find((el) => el.value && (el.type === 'email' || looksLikeLoginBox(el)));
+  return box ? String(box.value).trim() : '';
+}

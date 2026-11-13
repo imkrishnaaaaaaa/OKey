@@ -135,3 +135,24 @@ async function derivePbkdf2(secretBytes, salt, params) {
 export function _resetArgon2Probe() {
   _argon2Ok = false;
 }
+
+/**
+ * Key-stretching settings that arrive from outside (the cloud copy or a backup
+ * file) are checked before they become this device's PIN settings. Too weak makes
+ * every PIN guess cheap. Too heavy crashes the device. Anything else is dropped.
+ * @param {unknown} p
+ * @returns {KdfParams|null} a clean copy, or null (use this device's own defaults)
+ */
+export function cleanKdfParams(p) {
+  if (!p || typeof p !== 'object') return null;
+  const int = (v, lo, hi) => Number.isInteger(v) && v >= lo && v <= hi;
+  if (p.type === 'argon2id') {
+    if (!int(p.time, 2, 20) || !int(p.memoryKiB, 19456, 1048576) || !int(p.parallelism, 1, 8)) return null;
+    return { type: 'argon2id', time: p.time, memoryKiB: p.memoryKiB, parallelism: p.parallelism };
+  }
+  if (p.type === 'pbkdf2') {
+    if (!int(p.iterations, 210000, 10_000_000)) return null;
+    return { type: 'pbkdf2', iterations: p.iterations, hash: KDF.PBKDF2_HASH };
+  }
+  return null;
+}

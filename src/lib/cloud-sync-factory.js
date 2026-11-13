@@ -8,14 +8,20 @@
  * @param {string} opts.projectId Firebase project id
  * @param {() => Promise<{uid: string, getIdToken: () => Promise<string>}|null>} opts.getUser
  */
-import { CloudStore } from '../core/cloud.js';
-import { CloudSync } from '../core/cloud-sync.js';
+import { CloudStore, CloudError } from '../core/cloud.js';
+import { CloudSync, rememberSyncKey } from '../core/cloud-sync.js';
 
 export function createCloudSync({ store, projectId, getUser }) {
   const cloud = new CloudStore({
     projectId,
     getToken: async () => {
-      try { return (await (await getUser())?.getIdToken()) || null; } catch { return null; }
+      let user = null;
+      try { user = await getUser(); } catch { return null; }
+      if (!user) return null;
+      try { return (await user.getIdToken()) || null; } catch {
+        // The user is signed in. Only the refresh failed (offline, for example), so do not say "Not signed in".
+        throw new CloudError('Could not refresh your sign-in. Check your connection.', 'NETWORK');
+      }
     },
   });
   const getUid = async () => (await getUser())?.uid || null;
@@ -34,7 +40,7 @@ export function createCloudSync({ store, projectId, getUser }) {
     },
     setLastSyncAt: async (iso) => {
       const k = await cursorKey();
-      if (k) await store.set({ [k]: iso });
+      if (k) { await rememberSyncKey(store, k); await store.set({ [k]: iso }); }
     },
   });
 }

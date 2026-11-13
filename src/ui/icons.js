@@ -6,7 +6,8 @@
 const s = (body) => `<svg viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">${body}</svg>`;
 
 export const I = {
-  logo: s('<path d="M8.3 10.6V7.2a3.7 3.7 0 0 1 7.4 0v3.4" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/><circle cx="12" cy="15.4" r="5.6" stroke="currentColor" stroke-width="2"/><circle cx="12" cy="14.4" r="1.2" fill="currentColor"/><rect x="11.4" y="14.8" width="1.2" height="3" rx=".6" fill="currentColor"/>'),
+  // The keyhole orb (same mark as the app icon): outer ring, main ring, soft core, keyhole.
+  logo: s('<circle cx="12" cy="12" r="11.2" stroke="currentColor" stroke-opacity=".4" stroke-width=".9"/><circle cx="12" cy="12" r="9.3" stroke="currentColor" stroke-width="1.9"/><circle cx="12" cy="12" r="7" fill="currentColor" fill-opacity=".16"/><path d="M12 7.84a2.236 2.236 0 0 1 .858 4.29L13.716 16.16H10.284l.858-4.03A2.236 2.236 0 0 1 12 7.84z" fill="currentColor"/>'),
   search: s('<circle cx="11" cy="11" r="7" stroke="currentColor" stroke-width="2"/><path d="m20 20-3-3" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>'),
   close: s('<path d="M6 6l12 12M18 6 6 18" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>'),
   back: s('<path d="M15 5l-7 7 7 7" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>'),

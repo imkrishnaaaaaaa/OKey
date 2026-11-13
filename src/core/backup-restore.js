@@ -21,7 +21,7 @@ export async function restoreFromBackup(vault, fileText, mnemonic, newPin) {
   await vault.restoreWithRecovery(
     mnemonic,
     newPin,
-    { salt: backup.salt, kdfParams: backup.kdfParams, wrappedRecovery: backup.wrappedRecovery },
+    { salt: backup.salt, kdfParams: backup.kdfParams, wrappedRecovery: backup.wrappedRecovery, recoveryVersion: backup.recoveryVersion },
     backup.records,
   );
 }

@@ -58,6 +58,20 @@ export function normalizeDomain(input) {
   return host.replace(/^www\./, '').replace(/\.$/, '').trim();
 }
 
+/**
+ * The https address to open for a saved login, or null when the saved domain is not a plain host name.
+ * Only letters, digits, dots and hyphens pass, so a saved value cannot carry a user name, a port or a script.
+ */
+export function loginUrl(domain) {
+  const raw = String(domain ?? '').trim().replace(/^https?:\/\//i, '');
+  const hostPart = raw.split(/[/?#]/)[0];
+  if (!/^[a-z0-9.-]+$/i.test(hostPart)) return null;
+  const host = normalizeDomain(hostPart);
+  if (!/^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(host)) return null;
+  if (/^\d+(\.\d+)+$/.test(host)) return null; // an IP address
+  return 'https://' + host;
+}
+
 /** Friendly hostname for display: the subdomain plus the name, without the suffix. */
 export function getDisplayDomain(url) {
   try {

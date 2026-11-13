@@ -93,28 +93,6 @@ export async function generateTOTP(secret, opts = {}) {
   return { code, remaining, period };
 }
 
-/**
- * Validate a user-supplied TOTP code against a secret, tolerating clock skew.
- * @param {string} secret
- * @param {string} code
- * @param {Object} [opts]
- * @returns {Promise<boolean>}
- */
-export async function validateTOTP(secret, code, opts = {}) {
-  const period = opts.period ?? CFG.DEFAULT_PERIOD;
-  const digits = opts.digits ?? CFG.DEFAULT_DIGITS;
-  const algorithm = opts.algorithm ?? CFG.DEFAULT_ALGORITHM;
-  const window = opts.window ?? CFG.VALIDATION_WINDOW;
-  const ts = opts.timestamp ?? Date.now();
-  const counter = Math.floor(ts / 1000 / period);
-  const key = base32Decode(secret);
-  const target = String(code).trim();
-  for (let i = -window; i <= window; i++) {
-    if ((await hotp(key, counter + i, digits, algorithm)) === target) return true;
-  }
-  return false;
-}
-
 const ALGO_NAMES = { SHA1: 'SHA-1', 'SHA-1': 'SHA-1', SHA256: 'SHA-256', 'SHA-256': 'SHA-256', SHA512: 'SHA-512', 'SHA-512': 'SHA-512' };
 
 /** What an account uses when it sets nothing special: 6 digits, 30 seconds, SHA-1. */
@@ -187,7 +165,12 @@ export function parseOtpAuthUri(uri) {
   }
   if (url.protocol !== 'otpauth:') throw new ValidationError('Not an otpauth URI');
   const type = url.hostname.toLowerCase();
-  const label = decodeURIComponent(url.pathname.replace(/^\//, ''));
+  let label;
+  try {
+    label = decodeURIComponent(url.pathname.replace(/^\//, ''));
+  } catch {
+    throw new ValidationError('Invalid otpauth URI');
+  }
   let issuer = url.searchParams.get('issuer') || '';
   let account = label;
   if (label.includes(':')) {

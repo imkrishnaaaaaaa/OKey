@@ -90,3 +90,11 @@ test('https pages and odd urls: only https and local development are secure', as
     await assert.rejects(getCredentialSecret(v, url, bank.id, { picked: true }), (e) => e.code === 'INSECURE', url);
   }
 });
+
+test('a match says whether the host is exact, so a load-time fill can skip sibling subdomains (F96)', async () => {
+  const v = new Vault(new MemoryStorage());
+  await v.setup('1234');
+  await v.addEntry({ siteName: 'Acct', domain: 'accounts.example.com', username: 'me', password: 'P' });
+  assert.equal(listSiteCredentials(v, 'https://accounts.example.com/login').matches[0].exact, true);
+  assert.equal(listSiteCredentials(v, 'https://shop.example.com/login').matches[0].exact, false, 'a sibling subdomain still lists, but is not exact');
+});

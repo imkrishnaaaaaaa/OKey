@@ -35,3 +35,15 @@ test('another extension, a missing url or a look-alike scheme is not', () => {
   assert.equal(isExtensionPageSender({ id: ID, url: 'chrome-extension-evil://x/' }, ID), false);
   assert.equal(isExtensionPageSender(undefined, ID), false);
 });
+
+test('senderSite takes the host and title from the tab, never from the message', async () => {
+  const { senderSite } = await import('../src/extension/lib/sender.js');
+  const sender = {
+    id: 'ext', url: 'chrome-extension://ext/picker/picker.html',
+    tab: { id: 3, url: 'https://www.evil.com/login', title: 'Evil login' },
+  };
+  assert.deepEqual(senderSite(sender, 'ext'), { hostname: 'evil.com', title: 'Evil login' });
+  const content = { id: 'ext', url: 'https://example.com/a', tab: { id: 1, url: 'https://example.com/a', title: 'T' } };
+  assert.equal(senderSite(content, 'ext').hostname, 'example.com');
+  assert.deepEqual(senderSite({ id: 'ext', url: 'chrome-extension://ext/picker/picker.html' }, 'ext'), { hostname: '', title: '' });
+});

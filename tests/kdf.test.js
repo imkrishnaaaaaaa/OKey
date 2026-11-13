@@ -87,3 +87,17 @@ test('unlock during an Argon2 failure is not a wrong PIN, and the right PIN work
   await again.unlock('1234');
   assert.equal(again.isUnlocked(), true);
 });
+
+// ---- settings that come from outside (F83) ----
+import { cleanKdfParams } from '../src/core/kdf.js';
+
+test('cleanKdfParams keeps sane settings and drops weak, huge or odd ones', () => {
+  assert.deepEqual(cleanKdfParams({ type: 'argon2id', time: 3, memoryKiB: 65536, parallelism: 1 }), { type: 'argon2id', time: 3, memoryKiB: 65536, parallelism: 1 });
+  assert.equal(cleanKdfParams({ type: 'pbkdf2', iterations: 1 }), null, 'one iteration');
+  assert.equal(cleanKdfParams({ type: 'pbkdf2', iterations: 600000 }).iterations, 600000);
+  assert.equal(cleanKdfParams({ type: 'argon2id', time: 3, memoryKiB: 2 ** 31, parallelism: 1 }), null, 'memory too big');
+  assert.equal(cleanKdfParams({ type: 'argon2id', time: 1, memoryKiB: 1024, parallelism: 1 }), null, 'too weak');
+  assert.equal(cleanKdfParams({ type: 'scrypt', N: 1 }), null);
+  assert.equal(cleanKdfParams('x'), null);
+  assert.equal(cleanKdfParams(null), null);
+});

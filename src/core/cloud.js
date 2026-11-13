@@ -72,6 +72,7 @@ export class CloudStore {
     this.docsRoot = `projects/${projectId}/databases/${DB_ID}/documents`;
     this.base = `${FS_BASE}/${projectId}/databases/${DB_ID}/documents`;
     this.pageSize = PULL_PAGE;
+    this.listPageSize = 300;
     this.getToken = getToken;
   }
 
@@ -90,8 +91,11 @@ export class CloudStore {
     if (res.status === 404 && init.allowMissing) return null;
     if (!res.ok) {
       let msg = `HTTP ${res.status}`;
-      try { msg = (await res.json())?.error?.message || msg; } catch {}
-      throw new CloudError(msg, res.status === 403 ? 'FORBIDDEN' : 'REMOTE');
+      let status = '';
+      try { ({ message: msg = msg, status = '' } = (await res.json())?.error || {}); } catch {}
+      // A "must not exist" write that found the doc. The caller reads it again.
+      const conflict = res.status === 409 || status === 'FAILED_PRECONDITION' || status === 'ALREADY_EXISTS';
+      throw new CloudError(msg, conflict ? 'CONFLICT' : res.status === 403 ? 'FORBIDDEN' : 'REMOTE');
     }
     const text = await res.text();
     return text ? JSON.parse(text) : null;
@@ -105,7 +109,11 @@ export class CloudStore {
     const doc = await this._request(`${this._userPath(uid)}/vault/meta`, { allowMissing: true });
     if (!doc?.fields) return null;
     const m = fromFsFields(doc.fields);
-    m.kdfParams = typeof m.kdfParamsRaw === 'string' ? JSON.parse(m.kdfParamsRaw) : (m.kdfParams ?? null);
+    try {
+      m.kdfParams = typeof m.kdfParamsRaw === 'string' ? JSON.parse(m.kdfParamsRaw) : (m.kdfParams ?? null);
+    } catch {
+      throw new CloudError('The cloud copy of this vault has damaged settings. Restore from a backup file instead.', 'REMOTE');
+    }
     delete m.kdfParamsRaw;
     return m;
   }
@@ -117,7 +125,7 @@ export class CloudStore {
    * wrap leaves the device.
    * @param {{salt,kdfParams,wrappedRecovery,recoveryVersion,formatVersion}} meta
    */
-  async pushMeta(uid, meta) {
+  async pushMeta(uid, meta, { mustNotExist = false } = {}) {
     const fields = toFsFields({
       salt: meta.salt,
       kdfParamsRaw: JSON.stringify(meta.kdfParams || {}),
@@ -126,8 +134,11 @@ export class CloudStore {
       formatVersion: meta.formatVersion || 2,
       updatedAt: new Date().toISOString(),
     });
+    // mustNotExist: the first device on an account creates the meta. Two new devices at once
+    // must not both win, or the second one's salt would replace the first one's.
+    const guard = mustNotExist ? '?currentDocument.exists=false' : '';
     await this._request(
-      `${this._userPath(uid)}/vault/meta`,
+      `${this._userPath(uid)}/vault/meta${guard}`,
       { method: 'PATCH', body: JSON.stringify({ fields }) },
     );
   }
@@ -181,7 +192,7 @@ export class CloudStore {
             fieldFilter: { field: { fieldPath: 'syncedAt' }, op: 'GREATER_THAN_OR_EQUAL', value: { timestampValue: from } },
           },
           orderBy: [{ field: { fieldPath: 'syncedAt' } }],
-          limit: { value: this.pageSize },
+          limit: this.pageSize, // a plain number: the API refuses { value: n }
         },
       };
       const res = await this._request(`${this._userPath(uid)}:runQuery`, { method: 'POST', body: JSON.stringify(body) });
@@ -202,9 +213,15 @@ export class CloudStore {
    * @param {Array} records
    * @returns {Promise<number>} how many records were sent
    */
-  async pushEntries(uid, records) {
-    for (let i = 0; i < records.length; i += COMMIT_BATCH) {
-      const writes = records.slice(i, i + COMMIT_BATCH).map((rec) => ({
+  /**
+   * @param {{skipped?: string[]}} [out] ids the server refused (too big, for example) are added here
+   *   so one bad record does not stop every later one. If all of them fail, it is a real outage and this throws.
+   */
+  async pushEntries(uid, records, out = {}) {
+    const skipped = out.skipped || [];
+    let lastErr = null;
+    const commit = async (batch) => {
+      const writes = batch.map((rec) => ({
         update: {
           name: `${this.docsRoot}${this._userPath(uid)}/entries/${encodeURIComponent(rec.id)}`,
           fields: toFsFields({
@@ -224,8 +241,47 @@ export class CloudStore {
         updateTransforms: [{ fieldPath: 'syncedAt', setToServerValue: 'REQUEST_TIME' }],
       }));
       await this._request(':commit', { method: 'POST', body: JSON.stringify({ writes }) });
+    };
+    for (let i = 0; i < records.length; i += COMMIT_BATCH) {
+      const batch = records.slice(i, i + COMMIT_BATCH);
+      try {
+        await commit(batch);
+      } catch (e) {
+        // Only a refusal of the data itself can be narrowed down. Network and sign-in errors stop the sync.
+        if (!['FORBIDDEN', 'REMOTE'].includes(e?.code)) throw e;
+        lastErr = e;
+        for (const rec of batch) {
+          try { await commit([rec]); } catch (e2) {
+            if (!['FORBIDDEN', 'REMOTE'].includes(e2?.code)) throw e2;
+            skipped.push(rec.id);
+          }
+        }
+      }
     }
-    return records.length;
+    if (records.length && skipped.length === records.length) throw lastErr;
+    return records.length - skipped.length;
+  }
+
+  /**
+   * Delete this account's whole vault: every entry, then the settings, then the meta last.
+   * The meta is what makes the account a vault ("Welcome back"), so if anything fails on the way
+   * the account still has one and the user can try again. Used only when the 24 words are lost.
+   */
+  async deleteVault(uid) {
+    const names = [];
+    let token = '';
+    do {
+      const q = `pageSize=${this.listPageSize}&mask.fieldPaths=id${token ? `&pageToken=${encodeURIComponent(token)}` : ''}`;
+      const res = await this._request(`${this._userPath(uid)}/entries?${q}`);
+      for (const d of res?.documents || []) names.push(d.name);
+      token = res?.nextPageToken || '';
+    } while (token);
+    for (let i = 0; i < names.length; i += COMMIT_BATCH) {
+      const writes = names.slice(i, i + COMMIT_BATCH).map((name) => ({ delete: name }));
+      await this._request(':commit', { method: 'POST', body: JSON.stringify({ writes }) });
+    }
+    await this._request(`${this._userPath(uid)}/vault/settings`, { method: 'DELETE' });
+    await this._request(`${this._userPath(uid)}/vault/meta`, { method: 'DELETE' });
   }
 
   /** Hard-remove a tombstoned entry from the cloud (optional GC step). */

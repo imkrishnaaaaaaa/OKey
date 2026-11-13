@@ -9,7 +9,8 @@
     "build:extension": "node build.mjs extension",
     "build:pwa": "node build.mjs pwa",
     "watch": "node build.mjs --watch",
-    "test": "node --test tests/*.test.js"
+    "test": "node --test tests/*.test.js",
+    "test:rules": "npx -y firebase-tools@14.27.0 emulators:exec --only firestore --project demo-okey \"node --test tests/rules/*.test.mjs\""
   },
   "keywords": [
     "password-manager",

@@ -11,7 +11,10 @@ export function h(tag, props = {}, ...kids) {
     else if (k === 'html') el.innerHTML = v;
     else if (k === 'text') el.textContent = String(v);
     else if (k.startsWith('on') && typeof v === 'function') el.addEventListener(k.slice(2), v);
-    else if (k === 'style' && typeof v === 'object') Object.assign(el.style, v);
+    else if (k === 'style' && typeof v === 'object') {
+      // Custom properties (--x) only work through setProperty.
+      for (const [sk, sv] of Object.entries(v)) { if (sk.startsWith('--')) el.style.setProperty(sk, sv); else el.style[sk] = sv; }
+    }
     else if (k === 'attrs' && v && typeof v === 'object') for (const [a2, av] of Object.entries(v)) el.setAttribute(a2, String(av));
     else el.setAttribute(k, String(v));
   }
@@ -24,12 +27,44 @@ export function h(tag, props = {}, ...kids) {
 
 export const clear = (node) => node.replaceChildren();
 
+/**
+ * A round profile picture with a letter fallback. Google refuses its photos when the page
+ * sends its own address as the referrer, so none is sent (this also keeps the app address
+ * from going to Google). If the photo still fails, the first letter shows instead.
+ */
+export function avatarImage(url, letter, props = {}) {
+  const box = h('span', props, letter);
+  if (!url) return box;
+  const img = h('img', {
+    src: url, alt: '', referrerpolicy: 'no-referrer',
+    style: { width: '100%', height: '100%', borderRadius: 'inherit', objectFit: 'cover' },
+  });
+  img.addEventListener('error', () => box.replaceChildren(letter));
+  box.replaceChildren(img);
+  return box;
+}
+
+/** "just now", "5 min ago", "3 hours ago", "3 days ago". */
+export function timeAgo(then, now = Date.now()) {
+  if (!then) return 'never';
+  const s = Math.max(0, Math.round((now - then) / 1000));
+  if (s < 45) return 'just now';
+  const m = Math.round(s / 60);
+  if (m < 60) return `${m} min ago`;
+  const hr = Math.round(m / 60);
+  if (hr < 24) return `${hr} ${hr === 1 ? 'hour' : 'hours'} ago`;
+  const d = Math.round(hr / 24);
+  return `${d} ${d === 1 ? 'day' : 'days'} ago`;
+}
+
 export function buzz(pattern = 10) {
   try { navigator.vibrate?.(pattern); } catch { /* noop */ }
 }
 
 /* ---------- toast ---------- */
 let toastBox = null;
+let currentToast = null; // { el, timer }: only one toast is on screen
+
 export function toast(msg, type = 'info', ms = 2400) {
   if (!toastBox) {
     toastBox = h('div', { class: 'nb-toast-container', role: 'status', 'aria-live': 'polite' });
@@ -37,23 +72,45 @@ export function toast(msg, type = 'info', ms = 2400) {
   } else {
     document.body.append(toastBox);
   }
+  // A new message replaces the old one. The same message again only restarts its time.
+  if (currentToast) {
+    clearTimeout(currentToast.timer);
+    if (currentToast.msg === msg && currentToast.type === type) {
+      currentToast.timer = setTimeout(() => dismiss(currentToast), ms);
+      return;
+    }
+    currentToast.el.remove();
+  }
   const t = h('div', { class: 'nb-toast nb-toast-' + type }, msg);
   toastBox.append(t);
-  setTimeout(() => {
-    t.classList.add('nb-toast-exit');
-    t.addEventListener('animationend', () => t.remove());
-  }, ms);
+  const cur = { el: t, msg, type, timer: null };
+  currentToast = cur;
+  cur.timer = setTimeout(() => dismiss(cur), ms);
+}
+
+function dismiss(cur) {
+  cur.el.classList.add('nb-toast-exit');
+  cur.el.addEventListener('animationend', () => cur.el.remove());
+  // No animation (reduced motion, tests): remove after the exit time anyway.
+  setTimeout(() => cur.el.remove(), 400);
+  if (currentToast === cur) currentToast = null;
 }
 
 /* ---------- clipboard ---------- */
 // How long a copied value stays on the clipboard, and who else clears it.
 // `seconds` reads the user's setting live. The extension adds `remote`, because
 // its popup closes when the user switches to the site to paste, taking this timer with it.
-let clipboardPolicy = { seconds: () => 30, remote: null };
+let clipboardPolicy = { seconds: () => 30, remote: null, cancel: null };
 let clipboardTimer = null;
 
 export function setClipboardPolicy(policy) {
   clipboardPolicy = { ...clipboardPolicy, ...policy };
+}
+
+// A copy that must stay replaces the older one, so the older clear must not wipe it.
+function cancelClipboardClear() {
+  clearTimeout(clipboardTimer);
+  try { clipboardPolicy.cancel?.(); } catch { /* nothing to cancel */ }
 }
 
 function scheduleClipboardClear(text) {
@@ -80,6 +137,7 @@ export async function copyValue(text, label = 'Copied', { clearAfter = true } = 
     buzz(12);
     toast(label, 'success');
     if (clearAfter) scheduleClipboardClear(text);
+    else cancelClipboardClear();
   } catch {
     toast('Copy failed', 'error');
   }
@@ -100,12 +158,27 @@ export const isModalOpen = () => activeClose !== null;
  * @param {{ onClose?: () => void }} [opts] onClose runs once however it closes:
  *   close(), Escape, a click outside, or another dialog taking its place.
  */
-export function openModal(children, { onClose } = {}) {
+export function openModal(children, { onClose, label } = {}) {
   closeModal();
+  const opener = document.activeElement; // gets focus back when the dialog closes
   const ov = h('div', { class: 'nb-overlay' });
   const box = h('div', { class: 'nb-modal', role: 'dialog', 'aria-modal': 'true' },
     ...children);
-  const onKey = (e) => { if (e.key === 'Escape') done(); };
+  // Name the dialog: by its heading, or by the label the caller gave (a confirm has no heading).
+  const heading = children.flat(Infinity).find((c) => /^h[1-3]$/.test(String(c?.tagName || c?.tag || '').toLowerCase()));
+  if (heading) { heading.id ||= 'nb-dlg-' + Math.random().toString(36).slice(2, 8); box.setAttribute('aria-labelledby', heading.id); }
+  else if (label) box.setAttribute('aria-label', label);
+  const controls = () => [...box.querySelectorAll('button, input, textarea, select, a[href]')].filter((c) => !c.disabled);
+  const onKey = (e) => {
+    if (e.key === 'Escape') return done();
+    if (e.key !== 'Tab') return;
+    // Keep Tab inside the dialog.
+    const list = controls();
+    if (!list.length) return e.preventDefault();
+    const at = list.indexOf(document.activeElement);
+    const wrapTo = e.shiftKey ? (at <= 0 ? list[list.length - 1] : null) : (at === list.length - 1 ? list[0] : null);
+    if (wrapTo || at === -1) { e.preventDefault(); (wrapTo || list[0]).focus(); }
+  };
   let closed = false;
   function done() {
     if (closed) return;
@@ -113,6 +186,7 @@ export function openModal(children, { onClose } = {}) {
     document.removeEventListener('keydown', onKey);
     ov.remove();
     if (activeClose === done) activeClose = null;
+    if (opener?.isConnected) opener.focus?.();
     onClose?.();
   }
   activeClose = done;
@@ -120,6 +194,8 @@ export function openModal(children, { onClose } = {}) {
   ov.addEventListener('click', (e) => { if (e.target === ov) done(); });
   ov.append(box);
   document.body.append(ov);
+  const list = controls();
+  (list.find((c) => c.hasAttribute?.('data-autofocus')) || list[0])?.focus();
   return { close: done, el: box };
 }
 
@@ -129,10 +205,10 @@ export function confirmModal(message, { danger = false, confirmLabel = 'Confirm'
     const m = openModal([
       h('div', { style: { lineHeight: '1.55', marginBottom: '16px' }, text: message }),
       h('div', { class: 'nb-row', style: { gap: '10px' } },
-        h('button', { class: 'nb-btn nb-btn-ghost nb-spacer', text: 'Cancel', onclick: () => m.close() }),
+        h('button', { class: 'nb-btn nb-btn-ghost nb-spacer', text: 'Cancel', ...(danger ? { 'data-autofocus': true } : {}), onclick: () => m.close() }),
         h('button', { class: 'nb-btn ' + (danger ? 'nb-btn-danger' : 'nb-btn-primary') + ' nb-spacer', text: confirmLabel,
           onclick: () => { resolve(true); m.close(); } })),
-    ], { onClose: () => resolve(false) });
+    ], { onClose: () => resolve(false), label: message });
   });
 }
 
@@ -287,13 +363,16 @@ export function dropdown({ options, value, onchange, placeholder = 'Select…' }
 }
 
 /* ---------- switch row ---------- */
-export function switchRow(labelText, checked, onchange) {
+export function switchRow(labelText, checked, onchange, hint = '') {
   const input = h('input', { type: 'checkbox' });
   input.checked = !!checked;
   input.addEventListener('change', () => { buzz(8); onchange(input.checked); });
-  return h('div', { class: 'nb-row', style: { padding: '13px 0', borderBottom: '1px solid var(--hairline)' } },
-    h('div', { class: 'nb-spacer nb-col', style: { gap: '2px' } }, h('span', { text: labelText })),
+  const row = h('div', { class: 'nb-row ok-switch-row', style: { padding: '13px 0', borderBottom: '1px solid var(--hairline)' } },
+    h('div', { class: 'nb-spacer nb-col', style: { gap: '2px' } }, h('span', { text: labelText }),
+      hint ? h('span', { class: 'nb-muted', style: { fontSize: 'var(--nb-fs-xs, 12px)' }, text: hint }) : null),
     h('label', { class: 'nb-switch' }, input, h('span', { class: 'nb-switch-track' })));
+  row.input = input; // lets a caller turn the switch back on
+  return row;
 }
 
 /* ---------- segmented control ---------- */

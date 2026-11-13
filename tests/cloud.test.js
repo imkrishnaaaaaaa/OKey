@@ -312,3 +312,189 @@ test('unreadable settings JSON from the cloud is ignored, not thrown', async () 
   assert.equal(out.theme, 'light');
   assert.equal('passwordGeneratorDefaults' in out, false);
 });
+
+test('pullMeta says so in plain words when the stored key settings are damaged', async () => {
+  const meta = { fields: toFsFields({ salt: 'abc', wrappedRecovery: '', formatVersion: 2, updatedAt: '2026-01-02T00:00:00.000Z' }) };
+  meta.fields.kdfParamsRaw = { stringValue: '{not json' };
+  const { store } = mockStore(() => meta);
+  await assert.rejects(() => store.pullMeta(UID), (e) => e instanceof CloudError && /damaged settings/.test(e.message));
+});
+
+// ---- one refused entry must not stop the rest (F84) ----
+
+const rec = (id) => ({ id, domain: 'x.com', version: 1, isDeleted: false, updatedAt: '2026-01-01T00:00:00.000Z', payload: 'CT' });
+
+test('pushEntries skips one record the server refuses, reports it, and uploads the others', async () => {
+  const seen = [];
+  const { store } = mockStore((path, init) => {
+    const names = JSON.parse(init.body).writes.map((w) => decodeURIComponent(w.update.name.split('/').pop()));
+    if (names.includes('big')) throw new CloudError('too large', 'FORBIDDEN');
+    seen.push(...names);
+    return {};
+  });
+  const skipped = [];
+  const n = await store.pushEntries(UID, [rec('a'), rec('big'), rec('c')], { skipped });
+  assert.deepEqual(skipped, ['big']);
+  assert.deepEqual(seen, ['a', 'c']);
+  assert.equal(n, 2);
+});
+
+test('pushEntries still throws when every record fails (a real outage, not one big entry)', async () => {
+  const { store } = mockStore(() => { throw new CloudError('denied', 'FORBIDDEN'); });
+  await assert.rejects(() => store.pushEntries(UID, [rec('a'), rec('b')], { skipped: [] }), /denied/);
+});
+
+test('pushEntries does not hide a network error', async () => {
+  const { store } = mockStore(() => { throw new CloudError('offline', 'NETWORK'); });
+  await assert.rejects(() => store.pushEntries(UID, [rec('a')], { skipped: [] }), /offline/);
+});
+
+// ---- a bad recovery wrap from the cloud (F85) ----
+
+async function syncWithRemoteMeta(remoteMeta) {
+  const { CloudSync } = await import('../src/core/cloud-sync.js');
+  const { MemoryStorage } = await import('./helpers.js');
+  const store = new MemoryStorage();
+  const GOOD = 'A'.repeat(80);
+  await store.set({ okey_salt: 'salt', okey_wrapped_recovery: GOOD, okey_recovery_version: 1 });
+  const pushed = [];
+  const cloud = { pullMeta: async () => remoteMeta, pushMeta: async (u, m) => { pushed.push(m); } };
+  const cs = new CloudSync({ cloud, store, getUid: async () => 'u1' });
+  await cs._syncMeta('u1');
+  return { store, pushed, GOOD };
+}
+
+test('a higher recoveryVersion with a junk wrap is not copied over the local one', async () => {
+  const { store, pushed, GOOD } = await syncWithRemoteMeta({ salt: 'salt', wrappedRecovery: 'junk', recoveryVersion: 999 });
+  assert.equal((await store.get('okey_wrapped_recovery')).okey_wrapped_recovery, GOOD);
+  assert.equal(pushed.length, 1, 'the cloud copy is repaired from this device');
+});
+
+test('a normal newer wrap from another device is accepted', async () => {
+  const NEW = 'B'.repeat(80);
+  const { store } = await syncWithRemoteMeta({ salt: 'salt', wrappedRecovery: NEW, recoveryVersion: 2 });
+  assert.equal((await store.get('okey_wrapped_recovery')).okey_wrapped_recovery, NEW);
+});
+
+test('saving the ledger remembers its key, so a wipe can find it later', async () => {
+  const { CloudSync } = await import('../src/core/cloud-sync.js');
+  const { MemoryStorage } = await import('./helpers.js');
+  const store = new MemoryStorage();
+  const cs = new CloudSync({ cloud: {}, store, getUid: async () => 'u1' });
+  await cs._saveLedger('u1', { a: '1:t' });
+  assert.deepEqual((await store.get('okey_sync_state_keys')).okey_sync_state_keys, ['okey_pushed_u1']);
+});
+
+// ---- two new devices race the first meta write (F88 item 4) ----
+
+test('the first meta write may only create the doc, never replace one', async () => {
+  const { store, calls } = mockStore(() => ({}));
+  await store.pushMeta(UID, { salt: 'S', kdfParams: {} }, { mustNotExist: true });
+  assert.match(calls[0].path, /\/vault\/meta\?currentDocument\.exists=false$/);
+  await store.pushMeta(UID, { salt: 'S', kdfParams: {} });
+  assert.match(calls[1].path, /\/vault\/meta$/);
+});
+
+test('a device that loses the first-write race gets VAULT_EXISTS, not a silent overwrite', async () => {
+  const { CloudSync } = await import('../src/core/cloud-sync.js');
+  const { CloudError } = await import('../src/core/cloud.js');
+  const { MemoryStorage } = await import('./helpers.js');
+  const store = new MemoryStorage();
+  await store.set({ okey_salt: 'MINE', okey_wrapped_recovery: 'A'.repeat(80), okey_recovery_version: 1 });
+  let remote = null; // empty when this device looks
+  const pushes = [];
+  const cloud = {
+    pullMeta: async () => remote,
+    pushMeta: async (u, m, opts = {}) => {
+      pushes.push(opts);
+      // The other device wrote its meta between our read and our write.
+      remote = { salt: 'OTHER', wrappedRecovery: 'B'.repeat(80), recoveryVersion: 1 };
+      if (opts.mustNotExist) throw new CloudError('exists', 'CONFLICT');
+    },
+  };
+  const cs = new CloudSync({ cloud, store, getUid: async () => 'u1' });
+  await assert.rejects(cs._syncMeta('u1'), (e) => e.code === 'VAULT_EXISTS');
+  assert.deepEqual(pushes, [{ mustNotExist: true }], 'only the guarded write was sent');
+});
+
+test('losing the race to a device with the same vault is fine', async () => {
+  const { CloudSync } = await import('../src/core/cloud-sync.js');
+  const { CloudError } = await import('../src/core/cloud.js');
+  const { MemoryStorage } = await import('./helpers.js');
+  const store = new MemoryStorage();
+  const W = 'A'.repeat(80);
+  await store.set({ okey_salt: 'SAME', okey_wrapped_recovery: W, okey_recovery_version: 1 });
+  let remote = null;
+  const cloud = {
+    pullMeta: async () => remote,
+    pushMeta: async (u, m, opts = {}) => {
+      remote = { salt: 'SAME', wrappedRecovery: W, recoveryVersion: 1 };
+      if (opts.mustNotExist) throw new CloudError('exists', 'CONFLICT');
+    },
+  };
+  const cs = new CloudSync({ cloud, store, getUid: async () => 'u1' });
+  await cs._syncMeta('u1');
+});
+
+test('a refused precondition is reported as CONFLICT', async () => {
+  const store = new CloudStore({ projectId: PID, getToken: async () => 't' });
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async () => new Response(JSON.stringify({ error: { status: 'FAILED_PRECONDITION', message: 'no' } }), { status: 400 });
+  try {
+    await assert.rejects(store.pushMeta(UID, { salt: 'S' }, { mustNotExist: true }), (e) => e.code === 'CONFLICT');
+  } finally { globalThis.fetch = realFetch; }
+});
+
+// ---- start fresh: delete the whole cloud vault (forgot the 24 words) ----
+
+test('deleteVault removes every entry, then the settings, then the meta last', async () => {
+  const db = memoryFirestore();
+  const store = new CloudStore({ projectId: PID, getToken: async () => 't' });
+  store._request = db.request;
+  store.listPageSize = 40; // more than one page of entries
+  await store.pushMeta(UID, { salt: 'S', kdfParams: {} });
+  await store.pushSettings(UID, { theme: 'dark' });
+  const recs = Array.from({ length: 120 }, (_, i) => ({ id: `e${i}`, version: 1, payload: 'c' }));
+  await store.pushEntries(UID, recs);
+  await pushEntriesFor(store, 'someone-else');
+  db.commitLog.length = 0;
+  await store.deleteVault(UID);
+  const mine = [...db.docs.keys()].filter((k) => k.startsWith(`/users/${UID}/`));
+  assert.deepEqual(mine, []);
+  assert.ok(db.commitLog.every((n) => n <= 50), 'deletes go in commits of at most 50');
+  assert.ok([...db.docs.keys()].some((k) => k.startsWith('/users/someone-else/')), 'another account is untouched');
+});
+
+async function pushEntriesFor(store, uid) {
+  await store.pushEntries(uid, [{ id: 'x1', version: 1, payload: 'c' }]);
+}
+
+test('if a delete fails, the meta stays, so the account still shows "Welcome back" and can retry', async () => {
+  const db = memoryFirestore();
+  const store = new CloudStore({ projectId: PID, getToken: async () => 't' });
+  let failCommit = true;
+  store._request = async (path, init) => {
+    if (path === ':commit' && failCommit && JSON.parse(init.body).writes[0]?.delete) throw new CloudError('Network error', 'NETWORK');
+    return db.request(path, init);
+  };
+  await store.pushMeta(UID, { salt: 'S', kdfParams: {} });
+  await store.pushEntries(UID, [{ id: 'a', version: 1, payload: 'c' }]);
+  await assert.rejects(store.deleteVault(UID));
+  assert.equal((await store.pullMeta(UID)).salt, 'S');
+  failCommit = false;
+  await store.deleteVault(UID);
+  assert.equal(await store.pullMeta(UID), null);
+});
+
+test('CloudSync.startFresh deletes the cloud vault, and the account then has no vault', async () => {
+  const { CloudSync } = await import('../src/core/cloud-sync.js');
+  const { MemoryStorage } = await import('./helpers.js');
+  const db = memoryFirestore();
+  const cloud = new CloudStore({ projectId: PID, getToken: async () => 't' });
+  cloud._request = db.request;
+  await cloud.pushMeta(UID, { salt: 'S', kdfParams: {} });
+  const cs = new CloudSync({ cloud, store: new MemoryStorage(), getUid: async () => UID });
+  assert.equal(await cs.hasCloudVault(), true);
+  await cs.startFresh();
+  assert.equal(await cs.hasCloudVault(), false);
+});

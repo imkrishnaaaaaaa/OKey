@@ -35,19 +35,6 @@ export function mnemonicWords(mnemonic) {
   return mnemonic.trim().toLowerCase().split(/\s+/);
 }
 
-/**
- * Validate a user-entered recovery mnemonic (checksum + wordlist).
- * @param {string} mnemonic
- * @returns {boolean}
- */
-export function validateRecoveryMnemonic(mnemonic) {
-  try {
-    return validateMnemonic(normalizeMnemonic(mnemonic), wordlist);
-  } catch {
-    return false;
-  }
-}
-
 /** Normalize spacing/case for comparison & validation. */
 export function normalizeMnemonic(mnemonic) {
   return mnemonicWords(mnemonic).join(' ');

@@ -9,7 +9,7 @@
  * are disabled while blurred.
  */
 
-import { h, copyValue } from './kit.js';
+import { h, copyValue, toast } from './kit.js';
 import { I } from './icons.js';
 import { pickCheckPositions, checkWords } from '../core/recovery-check.js';
 
@@ -41,11 +41,18 @@ export function recoveryReveal(mnemonic, { onConfirmed, confirmLabel = 'I saved 
   let done = false;
   const refresh = () => { confirm.disabled = !checkWords(mnemonic, positions, answers.map((a) => a.value)); };
   answers.forEach((a) => a.addEventListener('input', refresh));
-  confirm.addEventListener('click', () => {
+  confirm.addEventListener('click', async () => {
     if (confirm.disabled || done) return;
     done = true;
     reblur();
-    onConfirmed();
+    try {
+      await onConfirmed();
+      cleanup();
+    } catch (e) {
+      // Let the user try again. The words are still on screen.
+      done = false;
+      toast(e?.message || 'Could not save. Try again.', 'error');
+    }
   });
 
   // Blur/Show words toggle
@@ -78,7 +85,11 @@ export function recoveryReveal(mnemonic, { onConfirmed, confirmLabel = 'I saved 
   }
 
   // Re-blur on window blur (if window exists, e.g. not in tests)
-  const handleBlur = () => reblur();
+  const handleBlur = () => {
+    // The screen was closed without finishing: stop holding the words.
+    if (el.isConnected === false) { cleanup(); return; }
+    reblur();
+  };
   if (typeof window !== 'undefined') window.addEventListener('blur', handleBlur);
 
   const el = h('div', {},
@@ -93,7 +104,7 @@ export function recoveryReveal(mnemonic, { onConfirmed, confirmLabel = 'I saved 
     confirm);
 
   // Cleanup function to remove event listener
-  const cleanup = () => { if (typeof window !== 'undefined') window.removeEventListener('blur', handleBlur); };
+  function cleanup() { if (typeof window !== 'undefined') window.removeEventListener('blur', handleBlur); }
 
   return { el, positions, reblur, cleanup };
 }

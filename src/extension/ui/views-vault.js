@@ -4,7 +4,7 @@
 
 import { Vault } from '../../core/vault.js';
 import { STORAGE_KEYS, ENTRY_TYPES, DEFAULT_SETTINGS } from '../../core/constants.js';
-import { matchDomain, normalizeDomain, getDisplayDomain } from '../../core/domain-matcher.js';
+import { matchDomain, normalizeDomain, getDisplayDomain, loginUrl } from '../../core/domain-matcher.js';
 import { generatePassword, generatePassphrase, passphraseEntropyBits, strengthFromEntropy } from '../../core/password-generator.js';
 import { latestOnly } from '../../ui/latest.js';
 import { recoveryReveal } from '../../ui/recovery-ui.js';
@@ -14,10 +14,10 @@ import { formatTimeAgo } from '../../core/util.js';
 import * as IE from '../../core/import-export.js';
 import { firebaseReady, googleSignInReady } from '../../lib/firebase.js';
 import { h, clear, toast, buzz, openModal, confirmModal, copyValue, pinInput,
-         dropdown, switchRow, segmented, strengthMeter } from '../../ui/kit.js';
+         dropdown, switchRow, segmented, strengthMeter, avatarImage, timeAgo } from '../../ui/kit.js';
 import { I } from '../../ui/icons.js';
 import { setView, saveSettings, trySync, scheduleSync,
-         lockNow, rerender, ctx, shell } from '../../ui/app-core.js';
+         lockNow, rerender, ctx, shell, isWebApp } from '../../ui/app-core.js';
 import { cacheDek } from '../../ui/session-neutral.js';
 
 const local = () => ctx.store;
@@ -34,6 +34,7 @@ export function resetVaultViewState() {
   totpTimer = null;
   selected = new Set();
   selectMode = false;
+  repaintList = null; // its closures hold the decrypted logins
 }
 
 function settings() { return ctx.settings; }
@@ -243,33 +244,62 @@ function entryCard(e, listEl, q, confidence) {
     totpMini.setAttribute('data-totp-id', e.id);
   }
 
-  const card = h('button', {
-    type: 'button', class: 'ok-entry glass hoverable card' + (e.id === ctx.selectedId ? ' selected' : ''),
-    onclick: () => {
-      if (selectMode) { toggleSelect(e.id); rerender(); }
-      else setView('detail', e.id);
-    },
+  // The row is a plain div. The title and domain are one real button that opens the login, and the
+  // copy buttons, the code and the checkbox are siblings next to it (a button cannot hold buttons).
+  const openRow = () => {
+    if (selectMode) { toggleSelect(e.id); refreshVaultList(); }
+    else setView('detail', e.id);
+  };
+  // The icon opens the site and copies the password. Anything else on the row opens the login.
+  // A login with no usable website keeps a plain icon, so a click there opens the login too.
+  const launchUrl = selectMode || e.entryType === ENTRY_TYPES.TOTP ? null : loginUrl(e.domain);
+  const art = selectMode ? null : avatar(e, hueFor(e.siteName || e.domain));
+  const launchLabel = launchUrl ? `Open ${new URL(launchUrl).hostname} and copy password` : '';
+  const icon = launchUrl
+    ? h('button', { type: 'button', class: 'ok-entry-launch', 'aria-label': launchLabel, title: launchLabel,
+        onclick: (ev) => { ev.stopPropagation(); launchSite(e, launchUrl); } }, art)
+    : art;
+  const title = e.nickname || e.siteName || getDisplayDomain(e.domain) || 'Untitled';
+  const openBtn = h('button', { type: 'button', class: 'ok-entry-open', 'aria-label': `${title}, ${subText(e)}` },
+    h('div', { class: 'ok-entry-main' },
+      h('div', { class: 'ok-entry-title', text: title }),
+      h('div', { class: 'nb-row', style: { gap: '8px' } },
+        h('span', { class: 'ok-entry-sub', text: subText(e) }))));
+  const card = h('div', {
+    class: 'ok-entry glass hoverable card' + (e.id === ctx.selectedId ? ' selected' : ''),
+    onclick: openRow,
   },
     selectMode
-      ? h('input', { type: 'checkbox', class: 'nb-checkbox', checked: selected.has(e.id),
-          onclick: (ev) => { ev.stopPropagation(); toggleSelect(e.id); rerender(); } })
-      : avatar(e, hueFor(e.siteName || e.domain)),
-    h('div', { class: 'ok-entry-main' },
-      h('div', { class: 'ok-entry-title', text: e.nickname || e.siteName || getDisplayDomain(e.domain) || 'Untitled' }),
-      h('div', { class: 'nb-row', style: { gap: '8px' } },
-        h('span', { class: 'ok-entry-sub', text: subText(e) }),
-        totpMini)),
+      ? h('input', { type: 'checkbox', class: 'nb-checkbox', 'aria-label': `Select ${title}`, checked: selected.has(e.id),
+          onclick: (ev) => { ev.stopPropagation(); toggleSelect(e.id); refreshVaultList(); } })
+      : null,
+    icon,
+    openBtn,
+    totpMini,
     confidence ? h('span', { class: 'ok-confidence', text: confidence >= 95 ? 'EXACT' : 'MATCH' }) : null,
     actions,
   );
 
+  // Long press (touch) or right click starts selecting. A right click fires contextmenu, which
+  // already selects the row, so it must also cancel the press timer or the timer would toggle it off.
   let pressTimer = null;
-  card.addEventListener('contextmenu', (ev) => { ev.preventDefault(); enterSelect(e); });
-  card.addEventListener('pointerdown', () => { pressTimer = setTimeout(() => enterSelect(e), 550); }, { passive: true });
+  card.addEventListener('contextmenu', (ev) => { ev.preventDefault(); clearTimeout(pressTimer); pressTimer = null; enterSelect(e); });
+  card.addEventListener('pointerdown', () => { clearTimeout(pressTimer); pressTimer = setTimeout(() => { pressTimer = null; enterSelect(e); }, 550); }, { passive: true });
   for (const evName of ['pointerup', 'pointercancel', 'pointerleave'])
-    card.addEventListener(evName, () => clearTimeout(pressTimer), { passive: true });
+    card.addEventListener(evName, () => { clearTimeout(pressTimer); pressTimer = null; }, { passive: true });
 
   return card;
+}
+
+/**
+ * Copy the password first and wait for it, then open the site. Opening first would move focus to the
+ * new tab, and a page without focus cannot write to the clipboard. The popup opens a real tab (the
+ * worker keeps the clipboard clear timer after the popup closes). The PWA opens one with no link back.
+ */
+async function launchSite(e, url) {
+  if (e.password) await copyValue(e.password, `Password copied. Username: ${e.username || '(none)'}`);
+  if (globalThis.chrome?.tabs?.create) chrome.tabs.create({ url, active: true });
+  else window.open(url, '_blank', 'noopener,noreferrer');
 }
 
 function enterSelect(e) {
@@ -279,7 +309,7 @@ function enterSelect(e) {
   } else {
     toggleSelect(e.id);
   }
-  rerender();
+  refreshVaultList();
 }
 function toggleSelect(id) {
   selected.has(id) ? selected.delete(id) : selected.add(id);
@@ -293,22 +323,22 @@ function selectBar() {
       buzz(30);
       await ctx.vault.deleteEntries([...selected]);
       selectMode = false; selected.clear();
-      toast('Deleted', 'success'); scheduleSync(); rerender();
+      toast('Deleted', 'success'); scheduleSync(); refreshVaultList();
     } });
   const exp = h('button', { class: 'nb-btn nb-btn-glass nb-btn-sm', text: 'Export (' + selected.size + ')', disabled: !selected.size,
     onclick: () => {
       const sel = [...selected].map((id2) => getEntry(id2)).filter(Boolean);
       downloadFile('okey-selected-export.csv', IE.exportCsv(sel));
-      selectMode = false; selected.clear(); toast('Exported CSV', 'success'); rerender();
+      selectMode = false; selected.clear(); toast('Exported CSV', 'success'); refreshVaultList();
     } });
-  const doneB = h('button', { class: 'nb-btn nb-btn-ghost nb-btn-sm', text: 'Done', onclick: () => { selectMode = false; selected.clear(); rerender(); } });
+  const doneB = h('button', { class: 'nb-btn nb-btn-ghost nb-btn-sm', text: 'Done', onclick: () => { selectMode = false; selected.clear(); refreshVaultList(); } });
   return h('div', { class: 'nb-row', style: { margin: '2px 0 12px', gap: '8px' } }, del, exp, h('div', { class: 'nb-spacer' }), doneB);
 }
 
 function emptyState(q) {
   if (q) return okEmpty(I.search, 'No matches', 'Nothing in your vault matches “' + q + '”.', null);
   if (currentTab === 'favorites') return okEmpty(I.star, 'No favorites yet', 'Star an item and it will wait here.', null);
-  return okEmpty(I.plus, 'Your vault is empty', 'Add your first login. It stays encrypted on this device until you connect an account.', { label: 'Add your first item', go: () => setView('edit', null) });
+  return okEmpty(I.plus, 'Your vault is empty', ctx.user ? 'Add your first login. It is encrypted here and synced to your account.' : 'Add your first login. It stays encrypted on this device until you connect an account.', { label: 'Add your first item', go: () => setView('edit', null) });
 }
 function okEmpty(artIcon, title, sub, cta) {
   return h('div', { class: 'ok-empty' },
@@ -437,14 +467,20 @@ export function renderEdit(c, root, id) {
     notes: '', tags: [], matchPatterns: [], customFields: [], displayOrder: 0,
     entryType: ENTRY_TYPES.PASSWORD,
   };
-  const e = base || { ...DEFAULT_SETTINGS };
+  if (editing && !base) {
+    // Deleted on another device while this screen was open.
+    toast('That login no longer exists.', 'error');
+    setView('list');
+    return;
+  }
+  const e = base;
 
   /* core fields */
   const siteName = floatInput('Site name *', e.siteName, 'e.g. GitHub');
-  const domain = floatInput('Domain *', e.domain, 'github.com');
+  const domain = floatInput('Domain', e.domain, 'github.com');
   const username = floatInput('Username / email', e.username, 'you@example.com');
 
-  const pw = h('input', { class: 'nb-input', type: 'password', value: e.password || '', placeholder: 'Password', autocomplete: 'new-password' });
+  const pw = h('input', { class: 'nb-input', type: 'password', value: e.password || '', placeholder: ' ', autocomplete: 'new-password', style: { paddingRight: '88px' } });
   let pwShown = false;
   const eye = iconBtn(I.eye, 'Show', () => {
     pwShown = !pwShown; pw.type = pwShown ? 'text' : 'password';
@@ -489,68 +525,76 @@ export function renderEdit(c, root, id) {
     labeledField('Folder', folderDd.el, newFolder),
     labeledField('Match URLs', patternsIn),
     labeledField('Custom fields', customWrap,
-      h('button', { class: 'nb-btn nb-btn-ghost nb-btn-sm', text: '+ Add field', onclick: () => customWrap.append(customRow()) })),
+      h('button', { type: 'button', class: 'nb-btn nb-btn-ghost nb-btn-sm', text: '+ Add field', onclick: () => customWrap.append(customRow()) })),
   );
 
-  const save = h('button', { class: 'nb-btn nb-btn-primary nb-btn-block',
-    text: editing ? 'Save changes' : 'Add to vault',
-    onclick: async () => {
-      let folderVal = folderDd.value;
-      if (folderVal === '__new__') {
-        const name = newFolder.value.trim();
-        if (!name) { toast('Name your new folder first', 'error'); save.disabled = false; return; }
-        folderVal = name;
-      }
-      let typedTotp;
-      try { typedTotp = parseTotpInput(totp.value); }
-      catch { return toast('That otpauth link is not valid', 'error'); }
-      const data = {
-        siteName: siteName.value.trim(),
-        domain: normalizeDomain(domain.value.trim()),
-        username: username.value.trim(),
-        password: pw.value,
-        totpSecret: typedTotp.secret,
-        // A link brings its own settings. An unchanged secret keeps the entry's. A new bare secret gets the defaults.
-        ...(typedTotp.params || (typedTotp.secret === e.totpSecret ? pickTotpParams(e) : DEFAULT_TOTP_PARAMS)),
-        notes: notes.value,
-        tags: splitList(tagsIn.value),
-        matchPatterns: splitList(patternsIn.value),
-        folder: folderVal === '__new__' ? '' : folderVal,
-        displayOrder: e.displayOrder || 0,
-        customFields: [...customWrap.querySelectorAll('.ok-cf-row')].map((r) => ({
-          label: r.children[0].value.trim(), value: r.children[1].value, hidden: false,
-        })).filter((x) => x.label),
-        entryType: typedTotp.secret && !pw.value ? ENTRY_TYPES.TOTP : ENTRY_TYPES.PASSWORD,
-      };
-      if (!data.siteName && !data.domain) return toast('Give it a name or a domain', 'error');
-      if (data.totpSecret && !isValidTotpSecret(data.totpSecret)) return toast('That TOTP secret is not valid Base32', 'error');
-      save.disabled = true;
-      try {
-        if (editing) await ctx.vault.updateEntry(id, data);
-        else await ctx.vault.addEntry(data);
-        buzz([10, 20, 10]);
-        toast(editing ? 'Saved' : 'Added to vault', 'success');
-        scheduleSync();
-        editing ? setView('detail', id) : setView('list');
-      } catch (err2) { save.disabled = false; toast(err2.message, 'error'); }
-    } });
+  const save = h('button', { type: 'submit', class: 'nb-btn nb-btn-primary nb-btn-block',
+    text: editing ? 'Save changes' : 'Add to vault' });
+  async function submit() {
+    let folderVal = folderDd.value;
+    if (folderVal === '__new__') {
+      const name = newFolder.value.trim();
+      if (!name) { toast('Name your new folder first', 'error'); save.disabled = false; return; }
+      folderVal = name;
+    }
+    let typedTotp;
+    try { typedTotp = parseTotpInput(totp.value); }
+    catch { return toast('That otpauth link is not valid', 'error'); }
+    const data = {
+      siteName: siteName.value.trim(),
+      domain: normalizeDomain(domain.value.trim()),
+      username: username.value.trim(),
+      password: pw.value,
+      totpSecret: typedTotp.secret,
+      // A link brings its own settings. An unchanged secret keeps the entry's. A new bare secret gets the defaults.
+      ...(typedTotp.params || (typedTotp.secret === e.totpSecret ? pickTotpParams(e) : DEFAULT_TOTP_PARAMS)),
+      notes: notes.value,
+      tags: splitList(tagsIn.value),
+      matchPatterns: splitList(patternsIn.value),
+      folder: folderVal === '__new__' ? '' : folderVal,
+      displayOrder: e.displayOrder || 0,
+      customFields: [...customWrap.querySelectorAll('.ok-cf-row')].map((r) => ({
+        label: r.children[0].value.trim(), value: r.children[1].value, hidden: false,
+      })).filter((x) => x.label),
+      entryType: typedTotp.secret && !pw.value ? ENTRY_TYPES.TOTP : ENTRY_TYPES.PASSWORD,
+    };
+    // Mark the first box that is wrong, and put the cursor in it.
+    if (!data.siteName && !data.domain) return markInvalid(siteName, 'Add a site name or a domain');
+    if (data.totpSecret && !isValidTotpSecret(data.totpSecret)) return markInvalid(totp, 'That secret is not valid Base32');
+    save.disabled = true;
+    try {
+      if (editing) await ctx.vault.updateEntry(id, data);
+      else await ctx.vault.addEntry(data);
+      buzz([10, 20, 10]);
+      toast(editing ? 'Saved' : 'Added to vault', 'success');
+      scheduleSync();
+      editing ? setView('detail', id) : setView('list');
+    } catch (err2) { save.disabled = false; toast(err2.message, 'error'); }
+  }
 
   const { header, footer } = shell({
     back: editing ? () => setView('detail', id) : () => setView('list'),
     title: editing ? 'Edit item' : 'New item',
   });
 
-  root.append(header,
-    h('main', { class: 'ok-body nb-view' },
-      siteName.el, domain.el, username.el,
-      fieldWrap('Password', pw, [eye, gen]), meter.el,
-      h('div', { style: { height: '4px' } }),
-      totp.el,
-      h('div', { style: { height: '10px' } }),
-      details,
-      h('div', { style: { height: '8px' } }),
-      save),
-    footer);
+  // A real form: Enter in a box saves, once.
+  const form = h('form', {
+    novalidate: true,
+    onsubmit: (ev) => {
+      ev.preventDefault();
+      if (ev.submitter && ev.submitter !== save) return; // another button in the form is not "save"
+      if (!save.disabled) submit();
+    },
+  },
+    siteName.el, domain.el, username.el,
+    fieldWrap('Password', pw, [eye, gen]), meter.el,
+    h('div', { style: { height: '14px' } }),
+    totp.el,
+    h('div', { style: { height: '10px' } }),
+    details,
+    h('div', { style: { height: '8px' } }),
+    save);
+  root.append(header, h('main', { class: 'ok-body nb-view' }, form), footer);
 }
 
 function customRow(cf = { label: '', value: '' }) {
@@ -564,16 +608,28 @@ function floatInput(label, value, ph) {
     placeholder: ' ', title: ph || '', autocomplete: 'off' });
   return {
     el: h('div', { class: 'nb-field nb-float' }, input, h('label', { text: label })),
+    input,
     get value() { return input.value; },
   };
 }
+/** A password-style box with a floating label like the other boxes, and buttons at its right end. */
 function fieldWrap(labelText, input, affix) {
-  return h('div', { class: 'nb-field' },
-    h('span', { class: 'nb-label', text: labelText }),
-    h('div', { style: { position: 'relative' } },
-      input,
-      h('div', { style: { position: 'absolute', right: '5px', top: '50%', transform: 'translateY(-50%)', display: 'flex', gap: '2px' } }, ...affix)),
-    );
+  return h('div', { class: 'nb-field nb-float' },
+    input,
+    h('label', { text: labelText }),
+    h('div', { style: { position: 'absolute', right: '5px', top: '50%', transform: 'translateY(-50%)', display: 'flex', gap: '2px' } }, ...affix));
+}
+
+/** Mark a box as wrong: red state, one short line under it, focus in it. It clears when the user types. */
+function markInvalid(field, message) {
+  const box = field.input;
+  box.setAttribute('aria-invalid', 'true');
+  const note = (field.note ||= h('div', { class: 'nb-field-error', role: 'alert' }));
+  note.textContent = message;
+  note.remove();
+  field.el.append(note);
+  box.addEventListener('input', () => { box.removeAttribute('aria-invalid'); note.remove(); }, { once: true });
+  box.focus();
 }
 function labeledField(labelText, ...kids) {
   return h('div', { class: 'nb-field' }, h('span', { class: 'nb-label', text: labelText }), ...kids);
@@ -591,6 +647,7 @@ export function renderGenerator(c, root) {
   const lenNum = h('input', { type: 'number', class: 'nb-input ok-len-num', min: '8', max: '64', step: '1', inputmode: 'numeric', 'aria-label': 'Password length', value: String(startingLength) });
   const opts = { ...{ uppercase: true, lowercase: true, numbers: true, symbols: true }, ...(settings().passwordGeneratorDefaults || {}) };
 
+  const lenLabel = h('span', { class: 'nb-label', style: { margin: '0' }, text: 'Length' });
   function paintFill() {
     const pct = ((len.value - len.min) / (len.max - len.min)) * 100;
     len.style.setProperty('--fill', pct + '%');
@@ -598,6 +655,7 @@ export function renderGenerator(c, root) {
   function words() { return Math.max(3, Math.round(+len.value / 4)); }
   function regen() {
     paintFill();
+    lenLabel.textContent = mode === 'password' ? 'Length' : `Length (${words()} words)`;
     if (mode === 'password') {
       out.textContent = generatePassword({ ...opts, length: +len.value });
       meter.update(out.textContent);
@@ -615,14 +673,22 @@ export function renderGenerator(c, root) {
     regen();
   });
   lenNum.addEventListener('change', () => {
-    const n = Math.min(64, Math.max(8, Math.round(Number(lenNum.value) || startingLength)));
+    const n = Math.min(64, Math.max(8, Math.round(Number(lenNum.value) || Number(len.value))));
     lenNum.value = String(n);
     len.value = String(n);
     regen();
   });
 
   const checks = ['uppercase', 'lowercase', 'numbers', 'symbols'].map((k) => {
-    const row = switchRow(k[0].toUpperCase() + k.slice(1), opts[k], (v) => { opts[k] = v; regen(); });
+    const row = switchRow(k[0].toUpperCase() + k.slice(1), opts[k], (v) => {
+      opts[k] = v;
+      // With every type off the generator would still use letters and digits. Keep one on.
+      if (!['uppercase', 'lowercase', 'numbers', 'symbols'].some((x) => opts[x])) {
+        opts[k] = true; row.input.checked = true;
+        toast('Keep at least one type on', 'info');
+      }
+      regen();
+    });
     return row;
   });
   const checksWrap = h('div', {});
@@ -649,7 +715,7 @@ export function renderGenerator(c, root) {
       h('div', { class: 'nb-row', style: { gap: '10px', marginBottom: '6px' } }, regenBtn, copyBtn2),
       meter.el,
       h('div', { class: 'nb-row', style: { marginTop: '18px', marginBottom: '2px' } },
-        h('span', { class: 'nb-label', style: { margin: '0' }, text: 'Length' }),
+        lenLabel,
         h('div', { class: 'nb-spacer' }), lenNum),
       len,
       checksWrap),
@@ -671,8 +737,9 @@ export function renderSettings(c, root) {
     [30, 60, 300, 900].map((s2) => ({ value: String(s2), label: s2 < 60 ? s2 + 's' : (s2 / 60) + 'm' })),
     String(settings().autoLockTimeout), () => {});
   lockSeg.el.addEventListener('click', () => {
-    saveSettings({ autoLockTimeout: Number(lockSeg.value) });
-    toast('Auto-lock updated', 'success');
+    saveSettings({ autoLockTimeout: Number(lockSeg.value) })
+      .then(() => toast('Auto-lock updated', 'success'))
+      .catch((err) => toast(err?.message || 'Could not save the setting', 'error'));
   });
   const clipDd = dropdown({
     options: [10, 20, 30, 60, 120].map((s2) => ({ value: String(s2), label: s2 + ' seconds' })),
@@ -680,7 +747,8 @@ export function renderSettings(c, root) {
     onchange: (v) => saveSettings({ clipboardClearTimeout: Number(v) }),
   });
   const autoFillToggle = switchRow('Fill single match', settings().autoFillSingleMatch, (v) => saveSettings({ autoFillSingleMatch: v }));
-  const autoSubmitToggle = switchRow('Auto-submit after fill', settings().autoSubmitEnabled, (v) => saveSettings({ autoSubmitEnabled: v }));
+  const autoSubmitToggle = switchRow('Auto-submit after fill', settings().autoSubmitEnabled, (v) => saveSettings({ autoSubmitEnabled: v }),
+    'Press Next or Sign in after OKey fills. Works on two-step logins.');
 
   body.append(h('div', { class: 'ok-group-title', text: 'Security' }),
     h('div', { class: 'ok-group glass' },
@@ -689,8 +757,8 @@ export function renderSettings(c, root) {
       settingRow('Master PIN', actionBtn('Change PIN', renderChangePin)),
       settingRow('24 recovery words', actionBtn('Check', () => openRecoveryCheck())),
       settingRow('Recovery key', actionBtn('Make new', openNewRecoveryKey)),
-      settingRow('Fill single match', autoFillToggle),
-      settingRow('Auto-submit after fill', autoSubmitToggle)),
+      // Filling and submitting pages only exists in the extension. The web app has no such thing.
+      ...(isWebApp() ? [] : [autoFillToggle, autoSubmitToggle])),
   );
 
   /* sync */
@@ -698,6 +766,7 @@ export function renderSettings(c, root) {
     body.append(h('div', { class: 'ok-group-title', text: 'Sync' }),
       h('div', { class: 'ok-group glass' },
         settingRow('Cloud sync', statusPill()),
+        settingRow('Last synced', h('span', { class: 'nb-muted', style: { fontSize: 'var(--nb-fs-sm)' }, text: timeAgo(ctx.lastSyncAt) })),
         settingRow('Sync now', actionBtn('Run sync', async () => { await trySync('manual'); rerender(); }))),
     );
   } else if (firebaseReady()) {
@@ -766,9 +835,7 @@ function buildAccountCard() {
     );
   }
   return h('div', { class: 'glass card hoverable', style: { padding: '16px', borderRadius: 'var(--nb-r-lg)', display: 'flex', alignItems: 'center', gap: '13px' } },
-    ctx.user.photoURL
-      ? h('img', { src: ctx.user.photoURL, alt: '', style: { width: '44px', height: '44px', borderRadius: '14px' } })
-      : h('div', { class: 'ok-acct-img', style: { width: '44px', height: '44px', fontSize: '18px' }, text: (ctx.user.email || '?')[0].toUpperCase() }),
+    avatarImage(ctx.user.photoURL, (ctx.user.email || '?')[0].toUpperCase(), { class: 'ok-acct-img', style: { width: '44px', height: '44px', fontSize: '18px', borderRadius: '14px' } }),
     h('div', { class: 'nb-col nb-spacer', style: { gap: '2px', minWidth: 0 } },
       h('b', { style: { fontSize: 'var(--nb-fs-md)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' },
         text: ctx.user.displayName || ctx.user.email }),
@@ -881,10 +948,11 @@ async function showRecoveryReminder(slot) {
 
 function renderChangePin() {
   let step = 0; const first = { v: '' };
-  const pin1 = pinInput({ autoFocus: true });
+  const pin1 = pinInput({ autoFocus: false });
   const pin2 = pinInput({ autoFocus: false });
   const cur = pinInput({ autoFocus: false });
   let stage = 'current';
+  let busy = false; // a double click must not count one wrong PIN twice
   function bodyFor() {
     if (stage === 'current') return [h('p', { class: 'nb-muted nb-mono', style: { textAlign: 'center', margin: '4px 0 16px', fontSize: 'var(--nb-fs-sm)' }, text: 'Confirm your current PIN first' }), cur.el];
     if (stage === 'new') return [h('p', { class: 'nb-muted', style: { textAlign: 'center', margin: '4px 0 16px', fontSize: 'var(--nb-fs-sm)' }, text: 'Choose your new PIN' }), pin1.el];
@@ -896,6 +964,8 @@ function renderChangePin() {
     content,
     h('button', { class: 'nb-btn nb-btn-primary nb-btn-block', style: { marginTop: '16px' }, text: 'Continue',
       onclick: async () => {
+        if (busy) return;
+        busy = true;
         try {
           if (stage === 'current') {
             const probe = new Vault(local());
@@ -917,16 +987,19 @@ function renderChangePin() {
             scheduleSync();
           }
         } catch (e2) { toast(e2.code === 'DECRYPTION_FAILED' ? 'Wrong PIN' : e2.message, 'error'); }
+        finally { busy = false; }
       } }),
   ]);
+  requestAnimationFrame(() => cur.cells[0].focus());
 }
 
 function exportEncrypted() {
   ctx.vault.exportRecords().then(async (recs) => {
-    const c = await local().get([STORAGE_KEYS.VAULT_SALT, STORAGE_KEYS.KDF_PARAMS, STORAGE_KEYS.WRAPPED_BY_RECOVERY]);
+    const c = await local().get([STORAGE_KEYS.VAULT_SALT, STORAGE_KEYS.KDF_PARAMS, STORAGE_KEYS.WRAPPED_BY_RECOVERY, STORAGE_KEYS.RECOVERY_VERSION]);
     downloadFile('okey-backup.json', IE.exportOkeyBackup({
       salt: c[STORAGE_KEYS.VAULT_SALT], kdfParams: c[STORAGE_KEYS.KDF_PARAMS],
       wrappedRecovery: c[STORAGE_KEYS.WRAPPED_BY_RECOVERY],
+      recoveryVersion: Number(c[STORAGE_KEYS.RECOVERY_VERSION]) || 1,
       records: recs,
     }));
     toast('Encrypted backup saved', 'success');
@@ -950,7 +1023,7 @@ function openImport() {
   const file = h('input', { type: 'file', accept: '.csv,.json,.txt' });
   const fmt = dropdown({
     options: [
-      { value: 'auto', label: 'Auto-detect' }, { value: 'chrome', label: 'Chrome CSV' },
+      { value: 'auto', label: 'Auto-detect' }, { value: 'okey', label: 'OKey CSV' }, { value: 'chrome', label: 'Chrome CSV' },
       { value: 'bitwarden', label: 'Bitwarden JSON' }, { value: 'lastpass', label: 'LastPass CSV' },
       { value: 'zoho', label: 'Zoho Vault CSV' }, { value: 'otp', label: 'Authenticator (otpauth)' },
     ], value: 'auto', onchange: () => {},
@@ -960,30 +1033,38 @@ function openImport() {
     labeledField('Format', fmt.el),
     labeledField('File', file),
     h('button', { class: 'nb-btn nb-btn-primary nb-btn-block', style: { marginTop: '6px' },
-      onclick: async () => {
+      onclick: async (ev) => {
+        const btn = ev.currentTarget;
+        if (btn.disabled) return;
         const f = file.files?.[0];
         if (!f) return toast('Pick a file first', 'error');
+        btn.disabled = true; // a second click would import everything twice
         try {
           const text = await f.text();
-          const kind = fmt.value === 'auto' ? sniff(text) : fmt.value;
-          const parserMap = { chrome: IE.importChrome, bitwarden: IE.importBitwarden, lastpass: IE.importLastPass, zoho: IE.importZohoVault, otp: IE.importOtpAuthUris };
+          const kind = fmt.value === 'auto' ? IE.sniffFormat(text) : fmt.value;
+          const parserMap = { okey: IE.importOkeyCsv, chrome: IE.importChrome, bitwarden: IE.importBitwarden, lastpass: IE.importLastPass, zoho: IE.importZohoVault, otp: IE.importOtpAuthUris };
           const items = (parserMap[kind] || IE.importChrome)(text);
-          let n = 0;
-          for (const it of items) { try { await ctx.vault.addEntry(it); n++; } catch { /* skip dupes */ } }
+          // Rows the file parser dropped (no name and no site) count as skipped too.
+          const isCsv = ['okey', 'chrome', 'lastpass', 'zoho'].includes(kind);
+          const dropped = isCsv ? Math.max(0, IE.countCsvRows(text) - items.length) : 0;
+          if (!items.length) {
+            // Nothing to import is not a success. Keep the dialog so the user can pick another file or format.
+            btn.disabled = false;
+            return toast('No logins found. Check the file format.', 'error');
+          }
+          const { added: n, failed } = await ctx.vault.addEntries(items); // one save for the whole file
+          const skipped = dropped + failed.length;
+          const total = items.length + dropped;
+          if (!n) { btn.disabled = false; return toast(`No logins imported. ${failed[0]?.message || 'Check the file.'}`, 'error'); }
           m.close();
-          toast('Imported ' + n + ' item' + (n === 1 ? '' : 's'), 'success');
+          if (skipped) toast(`Imported ${n} of ${total}. ${skipped} skipped: ${failed[0]?.message || 'no name or site'}`, 'error');
+          else toast('Imported ' + n + ' item' + (n === 1 ? '' : 's'), 'success');
           scheduleSync(); setView('list');
-        } catch (e2) { toast('Import failed: ' + e2.message, 'error'); }
+        } catch (e2) { btn.disabled = false; toast('Import failed: ' + e2.message, 'error'); }
       } },
       h('span', { html: I.importIcon }), 'Import'),
   ]);
 }
-function sniff(text) {
-  if (/^\s*\{/.test(text)) return 'bitwarden';
-  if (text.includes('otpauth://')) return 'otp';
-  return 'chrome';
-}
-
 async function resetVault() {
   const okD = await confirmModal(
     'Reset the vault on THIS DEVICE only? All local secrets are erased. Cloud copies and backups are untouched.',
@@ -991,6 +1072,7 @@ async function resetVault() {
   if (!okD) return;
   buzz(40);
   await lockNow();
+  await ctx.vault.forgetSyncState();
   const keys = [...Object.values(STORAGE_KEYS)];
   await local().remove(keys.filter((k) => k !== STORAGE_KEYS.SETTINGS));
   toast('Device vault reset', 'success');

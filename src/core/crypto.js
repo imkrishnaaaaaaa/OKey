@@ -177,11 +177,6 @@ export async function hkdf(ikm, salt, info, lengthBytes = 32) {
   return new Uint8Array(bits);
 }
 
-/** SHA-256 digest. @param {Uint8Array} bytes @returns {Promise<Uint8Array>} */
-export async function sha256(bytes) {
-  return new Uint8Array(await subtle().digest('SHA-256', bytes));
-}
-
 /**
  * Best-effort wipe of sensitive byte buffers (overwrite then zero).
  * JS cannot guarantee memory zeroing, but this limits the window of exposure.

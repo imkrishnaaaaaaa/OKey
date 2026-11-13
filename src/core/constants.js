@@ -44,9 +44,10 @@ export const CRYPTO = Object.freeze({
 
 /** Auto-lock (seconds), clipboard, and session security defaults. */
 export const SECURITY = Object.freeze({
-  DEFAULT_AUTO_LOCK_SECONDS: 60,
+  DEFAULT_AUTO_LOCK_SECONDS: 300,
   MIN_AUTO_LOCK_SECONDS: 30,
   MAX_AUTO_LOCK_SECONDS: 1800,
+  PWA_RELOAD_KEY_SECONDS: 120, // how long the PWA keeps the unlock key in sessionStorage so a reload does not ask for the PIN
   /** Re-open popup within this window → restore unlocked session without re-typing. */
   SESSION_REUNLOCK_COOLDOWN_MINUTES: 1,
   DEFAULT_CLIPBOARD_CLEAR_SECONDS: 30,
@@ -79,7 +80,6 @@ export const TOTP = Object.freeze({
   DEFAULT_DIGITS: 6,
   DEFAULT_ALGORITHM: 'SHA-1',
   /** Accept codes ±1 step to tolerate clock skew when validating. */
-  VALIDATION_WINDOW: 1,
 });
 
 /** Password generator defaults. */
@@ -116,7 +116,7 @@ export const DEFAULT_SETTINGS = Object.freeze({
   showRecents: true,
   recentsMaxCount: 10,
   faviconsEnabled: FAVICON.ENABLED,
-  autoSubmitEnabled: false,
+  autoSubmitEnabled: true, // a click on the lock icon is a deliberate action, so OKey presses Next or Sign in after it fills
   autoFillSingleMatch: false,
   theme: 'system',
   passwordGeneratorDefaults: {
@@ -143,6 +143,7 @@ export const STORAGE_KEYS = Object.freeze({
   SETTINGS: 'okey_settings',
   LEGACY_OFFLINE_QUEUE: 'okey_offline_queue', // no longer written. Only deleted from old installs.
   LAST_SYNC_AT: 'okey_last_sync',
+  SYNC_STATE_KEYS: 'okey_sync_state_keys', // names of the per-account cursor and ledger keys, so a wipe can remove them
   RECENTS: 'okey_recents',
   THEME: 'okey_theme',
   SETUP_COMPLETE: 'okey_setup_complete',

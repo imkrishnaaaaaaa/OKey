@@ -36,7 +36,11 @@ export function listSiteCredentials(vault, url) {
   const ranked = matchDomain(url, all);
   const rankedIds = new Set(ranked.map((m) => m.id));
   return {
-    matches: ranked.map((m) => all.find((e) => e.id === m.id)).filter(Boolean).map(summary),
+    // exact: the page's host is the login's own host (not a parent or sibling subdomain).
+    matches: ranked.map((m) => {
+      const e = all.find((x) => x.id === m.id);
+      return e && { ...summary(e), exact: m.confidence >= 95 };
+    }).filter(Boolean),
     others: all.filter((e) => !rankedIds.has(e.id)).slice(0, OTHERS_SHOWN).map(summary),
   };
 }

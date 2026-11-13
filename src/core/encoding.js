@@ -72,11 +72,6 @@ export function base64ToBytes(b64) {
   return out;
 }
 
-/** URL-safe Base64 (no padding) — used for tokens/identifiers. */
-export function bytesToBase64Url(input) {
-  return bytesToBase64(input).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-}
-
 /** @param {string} utf8 @returns {Uint8Array} */
 export function utf8ToBytes(utf8) {
   return new TextEncoder().encode(utf8);
@@ -87,33 +82,3 @@ export function bytesToUtf8(bytes) {
   return new TextDecoder().decode(bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes));
 }
 
-/** @param {Uint8Array} bytes @returns {string} lowercase hex */
-export function bytesToHex(bytes) {
-  let s = '';
-  for (let i = 0; i < bytes.length; i++) s += bytes[i].toString(16).padStart(2, '0');
-  return s;
-}
-
-/** @param {string} hex @returns {Uint8Array} */
-export function hexToBytes(hex) {
-  const clean = hex.replace(/\s+/g, '');
-  if (clean.length % 2 !== 0) throw new Error('Invalid hex length');
-  const out = new Uint8Array(clean.length / 2);
-  for (let i = 0; i < out.length; i++) out[i] = parseInt(clean.substr(i * 2, 2), 16);
-  return out;
-}
-
-/**
- * Constant-time comparison of two byte arrays.
- * Returns false immediately on length mismatch (length is not secret here).
- * @param {Uint8Array} a
- * @param {Uint8Array} b
- * @returns {boolean}
- */
-export function timingSafeEqual(a, b) {
-  if (!(a instanceof Uint8Array) || !(b instanceof Uint8Array)) return false;
-  if (a.length !== b.length) return false;
-  let diff = 0;
-  for (let i = 0; i < a.length; i++) diff |= a[i] ^ b[i];
-  return diff === 0;
-}

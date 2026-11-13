@@ -8,13 +8,13 @@ One task at a time. Mark ✅ only when built AND verified (build/tests/screensho
 - [x] 1.3 Install Firebase SDK; create `src/lib/firebase.js` (config from `firebase-config.js`, graceful unconfigured mode) ✅
 
 ## Phase 2 — Cloud layer
-- [x] 2.1 `src/core/cloud.js`: Firestore store (meta/settings/entries delta sync, offline queue flush, realtime listener) behind the same surface the UI needs ✅ (REST-based; realtime snapshot listener deferred — delta polling on unlock/focus)
+- [x] 2.1 `src/core/cloud.js`: Firestore store (meta/settings/entries delta sync) behind the same surface the UI needs ✅ (REST-based. No offline queue and no realtime listener: a failed sync repeats on the next run)
 - [x] 2.2 Auth state machine: signedOut → signedIn → vaultReady; sign-in/out events wired to UI hooks ✅ (`lib/firebase.js` observable; app-level transitions land with popup screens in 4.2/4.3)
 - [x] 2.3 Security rules file (`firestore.rules`) matching docs/architecture.md
 - [x] 2.4 Tests for cloud store (mocked) — sync semantics preserved ✅ (+`core/cloud-sync.js` controller, 8 new tests)
 
 ## Phase 3 — Nebula design system (shared CSS)
-- [x] 3.1 Download fonts (Sora, Inter, JetBrains Mono woff2); tokens.css with Nebula palette + Daybreak light ✅
+- [x] 3.1 Download fonts (Nunito, Inter, JetBrains Mono woff2); tokens.css with the Nebula palette (light only) ✅
 - [x] 3.2 AuroraBackdrop + glass utilities + grain overlay ✅ (`styles/nebula/aurora.css`)
 - [x] 3.3 Component library CSS v3: buttons, floating-label inputs, custom dropdowns, segmented controls, switches, checkboxes, sliders, sheets/modals, toasts, skeletons, avatars, strength meter ✅ (`styles/nebula/components.css`)
 - [x] 3.4 Motion system: springs, view transitions, staggered lists, rolling digits, glow rings; reduced-motion collapse ✅ (`styles/nebula/motion.css`)
@@ -40,8 +40,8 @@ One task at a time. Mark ✅ only when built AND verified (build/tests/screensho
 - [x] 6.2 PWA screens: welcome/auth/onboarding + full flow via shared views ✅
 
 ## Phase 7 — Quality & ship
-- [x] 7.1 Test suite extended (cloud store + sync controller); 42/42 green; both targets build ✅
+- [x] 7.1 Test suite extended (cloud store + sync controller); all tests green (`npm test`); both targets build ✅
 - [x] 7.2 Visual pass on shared screens (PWA host): welcome, PIN create/confirm, recovery grid, tour, lock, empty list, populated list w/ live TOTP, detail, edit form, settings — all verified via screenshots ✅ (extension loads the same modules; owner load-unpacked pass pending)
-- [x] 7.3 Popup bundle 600 KB incl. Firebase auth SDK (budget 900 KB) ✅
+- [x] 7.3 Popup bundle about 725 KB incl. Firebase auth SDK (budget 900 KB, checked by hand, not by CI) ✅
 - [x] 7.4 Review fixes landed: shared app-core extraction, session bridge, storage injection, font paths, floating-label collision, TOTP ticker anchors, header crowding, settings crash (firebaseReady import) ✅
 - [x] 7.5 Handover notes in final summary + `src/lib/firebase-config.js` comments + `docs/architecture.md` ✅

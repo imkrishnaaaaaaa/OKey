@@ -51,7 +51,8 @@ function shuffle(arr) {
  * @returns {string}
  */
 export function generatePassword(options = {}) {
-  const length = Math.min(Math.max(options.length ?? PASSWORD_GEN.DEFAULT_LENGTH, 1), PASSWORD_GEN.MAX_LENGTH);
+  const wanted = Number.isFinite(options.length) ? options.length : PASSWORD_GEN.DEFAULT_LENGTH;
+  const length = Math.min(Math.max(wanted, 1), PASSWORD_GEN.MAX_LENGTH);
   const uppercase = options.uppercase ?? PASSWORD_GEN.DEFAULT_UPPERCASE;
   const lowercase = options.lowercase ?? PASSWORD_GEN.DEFAULT_LOWERCASE;
   const numbers = options.numbers ?? PASSWORD_GEN.DEFAULT_NUMBERS;
@@ -96,23 +97,6 @@ export function generatePassphrase(options = {}) {
   let phrase = out.join(separator);
   if (options.includeNumber) phrase += separator + (randIntBelow(9000) + 1000);
   return phrase;
-}
-
-/** True if `password` is not already present in `existing`. */
-export function isPasswordUnique(password, existing = []) {
-  return !existing.includes(password);
-}
-
-/**
- * Generate a password not already present in `existing`.
- * @returns {string}
- */
-export function generateUniquePassword(options = {}, existing = [], maxAttempts = 100) {
-  for (let i = 0; i < maxAttempts; i++) {
-    const p = generatePassword(options);
-    if (isPasswordUnique(p, existing)) return p;
-  }
-  throw new Error('Unable to generate a unique password after maximum attempts');
 }
 
 /**

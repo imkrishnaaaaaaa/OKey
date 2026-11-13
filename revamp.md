@@ -8,7 +8,7 @@ OKey 2.0 is a new product built around a hardened crypto core — not a reskin.
 ## 0 · Mission
 
 A zero-knowledge password + 2FA manager that looks like a flagship security
-product: **Aurora Glass** aesthetics, rich expressive motion, frictionless
+product: **Nebula** (soft glass, light only) aesthetics, rich expressive motion, frictionless
 Firebase onboarding, E2E-encrypted Firestore sync. Daily-driver reliable,
 portfolio-showpiece beautiful.
 
@@ -23,10 +23,10 @@ Success test: opening the extension for the first time should make someone say
 | Everything else | REBUILD from scratch |
 | Backend | **Firebase** — Auth + Firestore. No Node server. No Google Sheets. |
 | Auth methods | Continue with Google + email/password |
-| Visual direction | **Aurora Glass / Nebula** — frosted glass, drifting aurora, dark-first |
-| Light mode | Yes — "Daybreak" variant (soft pearl base, low-opacity aurora) |
+| Visual direction | **Nebula** — soft glass cards, light only (no dark mode) |
+| Light mode | The only mode. No dark variant ships |
 | Palette | New: space-charcoal base, violet→indigo→cyan duotone accents |
-| Type | Sora (display) · Inter (UI) · JetBrains Mono (secrets/codes) |
+| Type | Nunito (display) · Inter (UI) · JetBrains Mono (secrets/codes) |
 | Motion | Rich & expressive (springs, parallax, shimmer, morphs) — reduced-motion collapses all |
 | Popup character | Roomy premium ~420×600 |
 | Platform order | Extension first, PWA second |
@@ -79,8 +79,7 @@ list-all access across users.
   `version++`. Last-writer-wins by (version, updatedAt) — identical semantics
   to v1, new transport (`core/cloud.js`).
 * No offline queue: a failed sync throws before the cursor moves and the next sync repeats it (see docs/architecture.md §5).
-* Realtime: one Firestore snapshot listener on the active vault's entries
-  updates open UIs live (multi-device feels instant).
+* No realtime listener. Sync runs on unlock, on focus and on a timer (see docs/architecture.md §5).
 * Conflict surfacing unchanged (toast + last-writer-wins).
 
 ## 5 · Design system — "Nebula"
@@ -91,9 +90,8 @@ list-all access across users.
   `rgba(255,255,255,.08)` edges + inner top-light `rgba(255,255,255,.06)`
 * Accents: cyan `#22d3ee`, violet `#8b5cf6`; gradients between them for hero
   moments; success `#34d399`, danger `#fb7185`, warning `#fbbf24`
-* Daybreak light: pearl ramp `#eef0fb → #ffffff…`, aurora at 35% opacity,
-  glass `rgba(255,255,255,.6)`
-* Type scale: 12/13/15/17/20/24/32; display headings in Sora SemiBold,
+* Light only: pearl ramp `#eef0fb → #ffffff…`, glass `rgba(255,255,255,.6)`
+* Type scale: 12/13/15/17/20/24/32; display headings in Nunito,
   tight tracking; UI in Inter; codes/passwords in JetBrains Mono
 * Radii: 10/14/20/28; spacing 4-based
 

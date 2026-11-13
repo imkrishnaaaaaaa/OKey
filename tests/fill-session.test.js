@@ -72,3 +72,19 @@ test('a session remembers that it already submitted, across page loads', async (
   await sessions.set(7, 'https://bank.com', CRED, { submitted: true });
   assert.equal((await sessions.get(7, 'https://bank.com')).submitted, true);
 });
+
+test('a session remembers whether the user picked the login, so a reload cannot turn a load-time fill into a submit', async () => {
+  const { sessions } = setup();
+  await sessions.set(7, 'https://a.com', CRED, { picked: true });
+  assert.equal((await sessions.get(7, 'https://a.com')).picked, true);
+  await sessions.set(8, 'https://a.com', CRED);
+  assert.equal((await sessions.get(8, 'https://a.com')).picked, false);
+});
+
+test('a session keeps userClicked and picked apart', async () => {
+  const { sessions } = setup();
+  await sessions.set(9, 'https://a.com', CRED, { picked: false, userClicked: true });
+  const got = await sessions.get(9, 'https://a.com');
+  assert.equal(got.userClicked, true);
+  assert.equal(got.picked, false);
+});

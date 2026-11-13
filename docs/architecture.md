@@ -1,6 +1,6 @@
 # OKey 2.0 — Architecture
 
-Zero-knowledge vault · Firebase Auth · Firestore sync · Aurora Glass UI.
+Zero-knowledge vault · Firebase Auth · Firestore sync · Nebula UI.
 The server is untrusted: it stores ciphertext plus non-sensitive metadata and
 can never read a single secret.
 
@@ -63,7 +63,8 @@ recovery key ──HKDF──► recoveryKEK ──unwrap──► same DEK (acc
 States: `signedOut → authenticating → signedIn(noLocalVault? onboarding : vault)`
 → `unlocked ⇄ locked`.
 
-* **Google:** `signInWithPopup(GoogleAuthProvider)` — one tap.
+* **Google, web app:** `signInWithPopup(GoogleAuthProvider)`.
+* **Google, extension:** `chrome.identity.launchWebAuthFlow` in the service worker, then `signInWithCredential` (needs `GOOGLE_EXTENSION_CLIENT_ID`).
 * **Email/password:** `createUserWithEmailAndPassword` /
   `signInWithEmailAndPassword`.
 * Auth persists via Firebase's indexedDB persistence; extension popup rehydrates
@@ -163,4 +164,21 @@ service cloud.firestore {
 ## 10 · Bundle budget
 
 popup JS ≤ 900 KB including modular Firebase SDK (auth + firestore).
-Verified by CI (`7.3`).
+Checked by hand (725 KB at last count). CI does not check the size.
+
+
+## 11 · PWA session key
+
+To stay unlocked across a quick page reload, the PWA keeps the unlock key as base64 in `sessionStorage`
+(`src/pwa/lib/session.js`). Any script that runs in the page can read it, so it lives at most 2 minutes
+after the last activity (`SECURITY.PWA_RELOAD_KEY_SECONDS`), even if the auto-lock time is longer. After
+that a reload asks for the PIN. The in-page idle timer still locks at the user's auto-lock time, using the
+key held in memory. The extension keeps its key in `chrome.storage.session`, which pages cannot read.
+
+## 12 · Clipboard clearing
+
+A copied password is cleared after the time the user chose. In the extension an alarm in the service
+worker does this, because the popup may be closed by then. The alarm does not read the clipboard first
+(that would need the `clipboardRead` permission, which was declined). So a copy made outside OKey within
+that time can still be wiped. A copy made inside OKey that must stay, such as the recovery words, cancels
+the alarm.

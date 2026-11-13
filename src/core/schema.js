@@ -38,14 +38,6 @@ import { normalizeTotpParams } from './totp.js';
  * @property {number} schemaVersion
  */
 
-/** Sensitive fields — never stored in cleartext, never logged. */
-export const SENSITIVE_FIELDS = Object.freeze(['username', 'password', 'totpSecret', 'notes', 'customFields']);
-
-/** Cleartext metadata fields stored alongside ciphertext (searchable/syncable). */
-export const METADATA_FIELDS = Object.freeze([
-  'id', 'domain', 'entryType', 'version', 'isDeleted', 'updatedAt', 'displayOrder', 'isPinned', 'folder',
-]);
-
 const isString = (v) => typeof v === 'string';
 const clampStr = (v, max) => (isString(v) ? v.slice(0, max) : '');
 

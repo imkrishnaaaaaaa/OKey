@@ -10,14 +10,15 @@
  */
 
 import { findFillTargets } from './fill-targets.js';
-import { isOtpFieldLike, isNewPasswordField } from './field-kinds.js';
-import { createFillGuard } from './fill-guard.js';
+import { isOtpFieldLike, isNewPasswordField, looksLikeLoginBox, guessUsername } from './field-kinds.js';
+import { createFillGuard, mayAutoSubmit, sessionWindowOpen, badgeAction } from './fill-guard.js';
+import { isReallyVisible, pageApi, badgeLooksIntact, visibleLongEnough } from './visibility.js';
+import { createBadgeHost, setHostStyle } from './badge-host.js';
 import { latestOnly } from '../../ui/latest.js';
 import { generatePassword } from '../../core/password-generator.js';
 import { MSG } from '../lib/messages.js';
 import { PICKER_MSG, createChannel, frameMessage, isExtensionOrigin, isPickerMessage } from '../lib/frame-protocol.js';
 
-const BADGE = 'okey-badge';
 const PANEL = 'okey-panel';
 const tracked = new WeakMap(); // el → reposition fn
 const repositionRegistry = new Set(); // all active reposition fns for global reposition
@@ -30,20 +31,23 @@ let panelAnchor = null;
 let panelMessageHandler = null;
 let panelUnlockHandler = null;
 let panelReadyTimer = null;
-let settings = { autoSubmitEnabled: false, autoFillSingleMatch: false };
+let settings = { autoSubmitEnabled: true, autoFillSingleMatch: false };
 let activeSessionCred = null;
+let activeSessionPicked = false; // from the "Other logins" list: the worker may release it on a different site
+let activeSessionUserClicked = false; // the user clicked this login in the picker (not a fill on page load)
 const guard = createFillGuard(); // fill each box once, submit once per session
 let activeSessionTime = 0;
 let singleMatchAttempted = false;
+let panelVisibleSince = null; // when the browser last reported the picker frame visible (0/null: not visible)
+let panelVisibilityObserver = null;
 
-/** A field is only "visible" if laid out, opaque, and not 1px-hidden. */
+/**
+ * A field is only fillable if the user can really see and click it: the box and every parent are
+ * laid out and not hidden, not clipped away, not far off the page, and nothing is drawn over it.
+ */
 function isVisiblyFillable(el) {
   if (!el.offsetParent && getComputedStyle(el).position !== 'fixed') return false;
-  const r = el.getBoundingClientRect();
-  if (r.width < 20 || r.height < 8) return false;
-  const style = getComputedStyle(el);
-  if (Number(style.opacity) === 0 || style.visibility === 'hidden' || style.display === 'none') return false;
-  return true;
+  return isReallyVisible(el, pageApi());
 }
 
 async function triggerSingleMatchAutofill() {
@@ -56,10 +60,11 @@ async function triggerSingleMatchAutofill() {
   singleMatchAttempted = true;
 
   const res = await chrome.runtime.sendMessage({ type: MSG.GET_SITE_CREDENTIALS }).catch(() => null);
-  if (res && !res.locked && res.matches && res.matches.length === 1) {
+  // Only an exact host fills by itself. A sibling subdomain still shows in the list but needs a click.
+  if (res && !res.locked && res.matches && res.matches.length === 1 && res.matches[0].exact === true) {
     // Never silently fill an invisible field (revamp H8).
     if (isVisiblyFillable(anchorEl)) {
-      fillAndRememberCredential(anchorEl, res.matches[0].id, false);
+      fillAndRememberCredential(anchorEl, res.matches[0].id, false, false);
     }
   }
 }
@@ -154,29 +159,26 @@ function submitForm(anchorEl) {
     return;
   }
 
-  // Fallback 1: Dispatch Enter keyboard events on the password field or anchorEl
+  // No button: one Enter key press on the password box (or the box we filled). Never
+  // form.submit() or a made-up submit event: they post the form past the page's own checks.
   const pwField = isPasswordField(anchorEl) ? anchorEl : anchorEl.form?.querySelector('input[type=password]');
   const targetInput = pwField || anchorEl;
-  if (targetInput) {
-    const opts = { bubbles: true, cancelable: true, key: 'Enter', code: 'Enter', keyCode: 13, which: 13 };
-    targetInput.dispatchEvent(new KeyboardEvent('keydown', opts));
-    targetInput.dispatchEvent(new KeyboardEvent('keypress', opts));
-    targetInput.dispatchEvent(new KeyboardEvent('keyup', opts));
-  }
-
-  // Fallback 2: Submit HTML form
-  if (anchorEl.form) {
-    anchorEl.form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
-    try { anchorEl.form.submit(); } catch (e) { console.warn("OKey form.submit() failed:", e); }
-  }
+  const opts = { bubbles: true, cancelable: true, key: 'Enter', code: 'Enter', keyCode: 13, which: 13 };
+  targetInput.dispatchEvent(new KeyboardEvent('keydown', opts));
+  targetInput.dispatchEvent(new KeyboardEvent('keypress', opts));
+  targetInput.dispatchEvent(new KeyboardEvent('keyup', opts));
 }
 
-/** Auto-submit at most once per fill session, and remember it for later pages of the session. */
-function submitOnce(el) {
-  if (!settings.autoSubmitEnabled || !guard.canSubmit()) return;
-  guard.markSubmitted();
-  if (activeSessionCred) {
-    chrome.runtime.sendMessage({ type: MSG.SET_ACTIVE_FILLING_SESSION, cred: activeSessionCred, submitted: true }).catch(() => {});
+/**
+ * Auto-submit once per step of a login. 'username' is the first step of a
+ * two-step login (no password box yet). 'final' is the password or code step,
+ * and is remembered for later pages of the session.
+ */
+function submitOnce(el, step = 'final') {
+  if (!mayAutoSubmit({ enabled: settings.autoSubmitEnabled, userClicked: activeSessionUserClicked, filled: true, allowed: guard.canSubmit(step) })) return;
+  guard.markSubmitted(step);
+  if (step === 'final' && activeSessionCred) {
+    chrome.runtime.sendMessage({ type: MSG.SET_ACTIVE_FILLING_SESSION, cred: activeSessionCred, submitted: true, picked: activeSessionPicked, userClicked: activeSessionUserClicked }).catch(() => {});
   }
   setTimeout(() => submitForm(el), 150);
 }
@@ -185,7 +187,20 @@ function repositionAll() {
   repositionRegistry.forEach((fn) => { try { fn(); } catch (e) {} });
 }
 
-function attach(el) {
+// Does OKey have a login for this site? Asked once in a while, and only the count is used.
+let siteLoginAt = 0;
+let siteLoginAnswer = null;
+function siteHasLogin() {
+  if (!siteLoginAnswer || Date.now() - siteLoginAt > 10_000) {
+    siteLoginAt = Date.now();
+    siteLoginAnswer = chrome.runtime.sendMessage({ type: MSG.GET_SITE_CREDENTIALS })
+      .then((r) => !!r && !r.locked && !r.insecure && (r.matches?.length || 0) > 0)
+      .catch(() => false);
+  }
+  return siteLoginAnswer;
+}
+
+function attach(el, vouched = false) {
   if (tracked.has(el) || el.dataset.okeyIgnore) return;
   if (isButtonLike(el)) return;
 
@@ -193,9 +208,16 @@ function attach(el) {
   // credential fill, and a lock icon on an OTP box is pure noise (owner ask).
   if (isTotpField(el)) { el.dataset.okeyIgnore = '1'; return; }
 
-  // Usernames only matter inside forms that also hold a password —
-  // this excludes search bars, newsletter boxes, comment fields.
-  if (!isPasswordField(el) && !hasPasswordSibling(el)) return;
+  // Usernames only matter inside forms that also hold a password, which leaves out
+  // search bars, newsletter boxes and comment fields. The exception is a box that
+  // looks like a login and a site OKey has a login for: the first step of a
+  // two-step login (Google, Microsoft) has no password box yet.
+  if (!isPasswordField(el) && !hasPasswordSibling(el)) {
+    if (vouched !== true) {
+      if (looksLikeLoginBox(el)) siteHasLogin().then((yes) => { if (yes) attach(el, true); });
+      return;
+    }
+  }
 
   tracked.set(el, null); // placeholder; updated below
 
@@ -208,10 +230,9 @@ function attach(el) {
     el.setAttribute('autocomplete', isPasswordField(el) ? 'new-password' : 'off');
   }
 
-  const badge = document.createElement('div');
-  badge.className = BADGE;
-  badge.innerHTML = SVG_KEY;
+  const badge = createBadgeHost(document, SVG_KEY);
   badge.title = 'OKey';
+  badgeObserver?.observe(badge);
 
   if (document.body) {
     document.body.appendChild(badge);
@@ -223,16 +244,18 @@ function attach(el) {
 
   const reposition = () => {
     const r = el.getBoundingClientRect();
-    if (r.width < 40 || r.height < 12 || el.offsetParent === null) { badge.style.display = 'none'; return; }
+    if (r.width < 40 || r.height < 12 || el.offsetParent === null) { setHostStyle(badge, [['display', 'none']]); return; }
     const size = r.height < 30 ? 18 : 22; // scale to input — sized for circle badge
-    badge.style.width = badge.style.height = `${size}px`;
-    badge.style.left = `${window.scrollX + r.right - size - 6}px`;
-    badge.style.top = `${window.scrollY + r.top + (r.height - size) / 2}px`;
+    setHostStyle(badge, [
+      ['width', `${size}px`], ['height', `${size}px`],
+      ['left', `${window.scrollX + r.right - size - 6}px`],
+      ['top', `${window.scrollY + r.top + (r.height - size) / 2}px`],
+    ]);
     // Generate-on-empty only for password fields (feedback #19)
     badge.dataset.mode = isPasswordField(el) && !el.value ? 'generate' : 'fill';
     
     const shouldShow = document.activeElement === el || el.value === '' || isUsernameField(el) || isTotpField(el);
-    badge.style.display = shouldShow ? 'flex' : 'none';
+    setHostStyle(badge, [['display', shouldShow ? 'block' : 'none']]);
 
     // Visibility discipline: quiet until the field earns attention.
     const focused = document.activeElement === el || el.contains(document.activeElement);
@@ -275,6 +298,7 @@ function attach(el) {
       window.removeEventListener('resize', reposition);
       ro.disconnect();
       removalObserver.disconnect();
+      badgeObserver?.unobserve(badge);
       badge.remove();
       tracked.delete(el); // so the same input can be attached again if the page re-inserts it
     }
@@ -282,19 +306,29 @@ function attach(el) {
   removalObserver.observe(document, { childList: true, subtree: true });
 
   badge.addEventListener('mousedown', (e) => e.preventDefault());
-  badge.classList.add('okey-badge');
-  badge.addEventListener('click', async (e) => {
+  badge.setAttribute('role', 'button');
+  badge.setAttribute('tabindex', '0');
+  badge.setAttribute('aria-label', 'OKey');
+  badge.addEventListener('click', (e) => {
     e.stopPropagation();
-    // Only a real click. The page can call badge.click() itself, and that must not open the picker.
+    // Only a real click. The page can call badge.click() itself, and that must not fill or open anything.
     if (!e.isTrusted) return;
-    openPanel(el, badge);
+    if (!badgeClickAllowed(badge)) return;
+    onBadgeClick(el, badge);
+  });
+  badge.addEventListener('keydown', (e) => {
+    if (e.key !== 'Enter' || !e.isTrusted) return;
+    e.preventDefault(); e.stopPropagation();
+    if (!badgeClickAllowed(badge)) return;
+    // Enter does what a single click does. Shift+Enter opens the search view.
+    if (e.shiftKey) openPanel(el, badge); else badgeSingleClick(el, badge);
   });
 
   reposition();
-  badge.style.display = 'none';
+  setHostStyle(badge, [['display', 'none']]);
 
   // Auto-fill dynamic multi-step fields if active session exists
-  if (activeSessionCred && (Date.now() - activeSessionTime < 60000) && isVisiblyFillable(el)) {
+  if (activeSessionCred && sessionWindowOpen(Date.now(), activeSessionTime) && isVisiblyFillable(el)) {
     if (isPasswordField(el) && !el.value && !isNewPasswordField(el) && guard.canFill(el)) {
       guard.markFilled(el);
       setValue(el, activeSessionCred.password);
@@ -310,9 +344,126 @@ function fillGenerated(passwordEl) {
   const confirm = [...passwordEl.form?.querySelectorAll('input[type=password]') || []].find((x) => x !== passwordEl);
   if (confirm) setValue(confirm, pw);
   toast('Strong password filled & copied');
+  rememberGenerated(passwordEl, pw);
   navigator.clipboard?.writeText(pw).catch(() => {});
   // The worker clears it after the time the user chose (the page cannot, it may be closed by then).
   chrome.runtime.sendMessage({ type: MSG.COPY_TO_CLIPBOARD }).catch(() => {});
+}
+
+/**
+ * A generated password is kept by the worker (never by the page) so a forgotten "Add login" does not lock
+ * the user out of the new account. The login name is read again when the form is sent, because the user
+ * often types it after generating.
+ */
+function rememberGenerated(passwordEl, pw) {
+  const form = passwordEl.form;
+  const send = () => {
+    const boxes = (form || document).querySelectorAll('input');
+    chrome.runtime.sendMessage({ type: MSG.REMEMBER_GENERATED, password: pw, username: guessUsername(boxes) }).catch(() => {});
+  };
+  send();
+  form?.addEventListener('submit', send, { once: true, capture: true });
+  window.addEventListener('pagehide', send, { once: true });
+}
+
+/** On the next page of this tab, offer once to save the generated password. Real clicks only. */
+async function offerGeneratedSave() {
+  const res = await chrome.runtime.sendMessage({ type: MSG.GET_GENERATED_OFFER }).catch(() => null);
+  const host = res?.success && res.offer?.hostname;
+  if (!host) return;
+  const t = document.createElement('div');
+  t.className = 'okey-toast okey-toast-action';
+  const label = document.createElement('span');
+  label.textContent = `Save the new password for ${host}?`;
+  const act = (text, handler) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.textContent = text;
+    b.addEventListener('click', (e) => { if (e.isTrusted) handler(); }); // the page cannot click it for the user
+    return b;
+  };
+  const save = act('Save', async () => {
+    t.remove();
+    const r = await chrome.runtime.sendMessage({ type: MSG.SAVE_GENERATED }).catch(() => null);
+    toast(r?.success ? `Saved a login for ${host}` : 'Could not save. Unlock OKey and try again.');
+  });
+  const no = act('No thanks', () => {
+    t.remove();
+    chrome.runtime.sendMessage({ type: MSG.DISMISS_GENERATED }).catch(() => {});
+  });
+  t.append(label, save, no);
+  document.body.appendChild(t);
+  setTimeout(() => t.remove(), 15000);
+}
+
+/**
+ * A pick in the panel counts only if the browser reported the panel visible for the last 300 ms. A page
+ * can restyle the frame (opacity 0.02, stretched over a button) so the user clicks it without seeing it.
+ * IntersectionObserver v2 measures visibility itself (opacity, occlusion, transforms), so styles cannot lie.
+ */
+function watchPanelVisibility(frame) {
+  panelVisibleSince = null;
+  panelVisibilityObserver?.disconnect();
+  try {
+    panelVisibilityObserver = new IntersectionObserver((entries) => {
+      const e = entries[entries.length - 1];
+      const seen = e.isVisible === true && e.intersectionRatio >= 0.5;
+      if (seen && !panelVisibleSince) panelVisibleSince = Date.now();
+      if (!seen) panelVisibleSince = null;
+    }, { threshold: [0, 0.5, 1], trackVisibility: true, delay: 100 });
+    panelVisibilityObserver.observe(frame);
+  } catch { panelVisibleSince = null; } // no tracking: no pick is accepted (safe)
+}
+
+/**
+ * The browser's own check (IntersectionObserver v2) for every badge, like the panel. It sees a box the
+ * page draws over the badge, even a see-through one that lets the click pass to the badge. A badge
+ * is reported about 100 ms after it appears, well before a person can reach it.
+ */
+const badgeSeen = new WeakMap();
+let badgeObserver = null;
+try {
+  badgeObserver = new IntersectionObserver((entries) => {
+    for (const e of entries) badgeSeen.set(e.target, e.isVisible === true && e.intersectionRatio > 0.9);
+  }, { threshold: [0, 0.9, 1], trackVisibility: true, delay: 100 });
+} catch { badgeObserver = null; } // no tracking: no badge click is accepted (safe)
+
+function badgeClickAllowed(badge) {
+  if (badgeSeen.get(badge) === true && badgeLooksIntact(badge, pageApi())) return true;
+  toast('The OKey button was covered or changed by the page, so the click was ignored.');
+  return false;
+}
+
+function panelClickAllowed() {
+  if (visibleLongEnough(panelVisibleSince, Date.now())) return true;
+  closePanel();
+  toast('The OKey panel was hidden by the page, so nothing was filled.');
+  return false;
+}
+
+// A single click waits a moment in case a second one follows. Two clicks open the search view, and
+// a double click never fills or submits anything.
+let badgeClickTimer = null;
+function onBadgeClick(el, badge) {
+  if (badgeClickTimer) {
+    clearTimeout(badgeClickTimer);
+    badgeClickTimer = null;
+    openPanel(el, badge);
+    return;
+  }
+  badgeClickTimer = setTimeout(() => { badgeClickTimer = null; badgeSingleClick(el, badge); }, 300);
+}
+
+/** One exact match: fill it (and submit, as the setting says). Otherwise show the search view. */
+async function badgeSingleClick(el, badge) {
+  const res = await chrome.runtime.sendMessage({ type: MSG.GET_SITE_CREDENTIALS }).catch(() => null);
+  const exact = (res?.matches || []).filter((m) => m.exact === true);
+  const locked = !res || res.locked || res.insecure;
+  if (badgeAction({ locked, exactCount: exact.length, double: false }) === 'fill') {
+    fillAndRememberCredential(el, exact[0].id, false, true); // a click on the icon is a user click
+  } else {
+    openPanel(el, badge);
+  }
 }
 
 const openPanel = latestOnly(async (isCurrent, anchorEl, badge) => {
@@ -357,11 +508,15 @@ const openPanel = latestOnly(async (isCurrent, anchorEl, badge) => {
     frame.addEventListener('load', () => {
       try { frame.contentWindow.focus(); } catch (e) {}
     });
+    // The frame's own origin, taken from the address we set. A page that points the frame at its own
+    // page has another origin, so its "unlock success" is ignored.
+    const unlockOrigin = new URL(frame.src).origin;
     panelUnlockHandler = (ev) => {
       if (ev.source !== frame.contentWindow) return;
+      if (ev.origin !== unlockOrigin) return;
       if (ev.data?.type === 'okey-unlock-success') {
         closePanel();
-        openPanel(anchorEl, badge);
+        badgeSingleClick(anchorEl, badge); // the unlock came from this click: apply the same rule
       }
     };
     window.addEventListener('message', panelUnlockHandler);
@@ -389,6 +544,8 @@ function mountPickerFrame(anchorEl, badge) {
   frame.className = 'okey-picker-frame';
   frame.setAttribute('title', 'OKey logins');
   frame.src = chrome.runtime.getURL('picker/picker.html') + '#' + panelChannel;
+  // Tell the worker a panel is open on this tab. A picker frame the page builds itself is not registered.
+  chrome.runtime.sendMessage({ type: MSG.PICKER_OPENED }).catch(() => {});
   frame.style.height = `${pickerHeight(380)}px`;
   frame.addEventListener('error', showPickerError);
   panelReadyTimer = setTimeout(showPickerError, 2000);
@@ -409,16 +566,19 @@ function mountPickerFrame(anchorEl, badge) {
 
     switch (ev.data.type) {
       case PICKER_MSG.PICK:
+        if (!panelClickAllowed()) return;
         if (!validEntryId(ev.data.id)) return;
         closePanel();
-        fillAndRememberCredential(anchorEl, ev.data.id, ev.data.picked === true);
+        fillAndRememberCredential(anchorEl, ev.data.id, ev.data.picked === true, true);
         break;
       case PICKER_MSG.ADDED:
+        if (!panelClickAllowed()) return;
         if (!validEntryId(ev.data.id)) return;
         closePanel();
-        fillAndRememberCredential(anchorEl, ev.data.id, true);
+        fillAndRememberCredential(anchorEl, ev.data.id, true, true);
         break;
       case PICKER_MSG.GENERATE:
+        if (!panelClickAllowed()) return;
         if (!isPasswordField(anchorEl)) return;
         closePanel();
         fillGenerated(anchorEl);
@@ -436,6 +596,7 @@ function mountPickerFrame(anchorEl, badge) {
 
   panelEl.appendChild(frame);
   positionAndShow(badge);
+  watchPanelVisibility(frame);
 }
 
 function pickerHeight(height) {
@@ -463,8 +624,6 @@ function showPickerError() {
 function sendPickerContext() {
   if (!panelFrame?.contentWindow || !panelFrameOrigin) return;
   const msg = frameMessage(PICKER_MSG.CONTEXT, panelChannel, {
-    hostname: location.hostname.replace(/^www\./, ''),
-    title: document.title,
     canGenerate: isPasswordField(panelAnchor),
     theme: panelEl?.getAttribute('data-theme') || 'light',
   });
@@ -474,6 +633,9 @@ function sendPickerContext() {
 function onDocClick(e) { if (panelEl && !panelEl.contains(e.target)) closePanel(); }
 
 function closePanel() {
+  panelVisibilityObserver?.disconnect();
+  panelVisibilityObserver = null;
+  panelVisibleSince = null;
   clearTimeout(panelReadyTimer);
   panelReadyTimer = null;
   if (panelMessageHandler) {
@@ -484,6 +646,7 @@ function closePanel() {
     window.removeEventListener('message', panelUnlockHandler);
     panelUnlockHandler = null;
   }
+  if (panelFrame) chrome.runtime.sendMessage({ type: MSG.PICKER_CLOSED }).catch(() => {});
   panelEl?.remove();
   panelEl = null;
   panelFrame = null;
@@ -538,16 +701,20 @@ async function fetchSecret(id, picked) {
   return res?.success ? res.cred : null;
 }
 
-async function fillAndRememberCredential(anchorEl, id, picked) {
+async function fillAndRememberCredential(anchorEl, id, picked, userClicked = false) {
   const cred = await fetchSecret(id, picked);
   if (!cred) { toast('Could not fill. OKey may be locked.'); return; }
   guard.reset(); // the user picked a login: a new session
   activeSessionCred = cred;
+  activeSessionPicked = picked === true;
+  activeSessionUserClicked = userClicked === true;
   activeSessionTime = Date.now();
-  chrome.runtime.sendMessage({ type: MSG.SET_ACTIVE_FILLING_SESSION, cred }).catch(() => {});
-  fillCredential(anchorEl, cred);
+  chrome.runtime.sendMessage({ type: MSG.SET_ACTIVE_FILLING_SESSION, cred, picked: activeSessionPicked, userClicked: activeSessionUserClicked }).catch(() => {});
+  const { user, password } = fillCredential(anchorEl, cred);
   startAutofillPolling();
-  submitOnce(anchorEl);
+  // Press Next or Sign in only when a box was really filled. No password box on this
+  // page yet means this is the username step of a two-step login.
+  if ((user && cred.username) || (password && cred.password)) submitOnce(anchorEl, password ? 'final' : 'username');
 }
 
 /** Fill the username, password and code boxes that belong to the clicked box. */
@@ -560,6 +727,7 @@ function fillCredential(anchorEl, cred) {
   if (password && cred.password && !isNewPasswordField(password)) { guard.markFilled(password); setValue(password, cred.password); }
   if (totp && cred.totpCode) { guard.markFilled(totp); setValue(totp, cred.totpCode); }
   toast('Filled by OKey');
+  return { user, password, totp };
 }
 
 function setValue(el, value) {
@@ -608,16 +776,23 @@ let autofillPollStart = 0;
 
 function startAutofillPolling() {
   if (autofillPollInterval) clearInterval(autofillPollInterval);
-  autofillPollStart = Date.now();
-  
-  autofillPollInterval = setInterval(() => {
-    if (Date.now() - autofillPollStart > 60000 || !activeSessionCred) {
-      stopAutofillPolling();
+  autofillPollStart = activeSessionTime; // from the pick, not from this page load
+  let ticks = 0;
+
+  autofillPollInterval = setInterval(async () => {
+    if (!activeSessionCred || !sessionWindowOpen(Date.now(), autofillPollStart)) {
+      endFillSession();
       return;
     }
-    
+    // Every 5 seconds: has the vault locked, or the session been cleared? Then drop the plain password.
+    if (++ticks % 10 === 0) {
+      const res = await chrome.runtime.sendMessage({ type: MSG.GET_ACTIVE_FILLING_SESSION }).catch(() => null);
+      if (res && res.success && !res.session) { endFillSession(); return; }
+    }
+
     const inputs = document.querySelectorAll('input');
     for (const el of inputs) {
+      if (!activeSessionCred) return;
       if (isButtonLike(el)) continue;
 
       if (isPasswordField(el) && pollFillable(el) && !el.value && !isNewPasswordField(el) && guard.canFill(el)) {
@@ -626,19 +801,27 @@ function startAutofillPolling() {
         toast('Autofilled by OKey');
         submitOnce(el);
       }
-      else if (isTotpField(el) && pollFillable(el) && !el.value && guard.canFill(el)) {
-        if (activeSessionCred.totpCode) {
-          guard.markFilled(el);
-          setValue(el, activeSessionCred.totpCode);
+      else if (isTotpField(el) && pollFillable(el) && !el.value && guard.canFill(el) && activeSessionCred.hasTotp) {
+        guard.markFilled(el);
+        // The code made at the pick may be 30 to 60 seconds old by now. Ask for a fresh one.
+        const fresh = await fetchSecret(activeSessionCred.id, activeSessionPicked);
+        if (fresh?.totpCode) {
+          setValue(el, fresh.totpCode);
           toast('Autofilled by OKey');
           submitOnce(el);
-          chrome.runtime.sendMessage({ type: MSG.CLEAR_ACTIVE_FILLING_SESSION }).catch(() => {});
-          activeSessionCred = null;
-          stopAutofillPolling();
         }
+        endFillSession();
+        return;
       }
     }
   }, 500);
+}
+
+/** Stop polling and forget the plain login this page was holding. */
+function endFillSession() {
+  chrome.runtime.sendMessage({ type: MSG.CLEAR_ACTIVE_FILLING_SESSION }).catch(() => {});
+  activeSessionCred = null;
+  stopAutofillPolling();
 }
 
 function stopAutofillPolling() {
@@ -699,11 +882,12 @@ function bindContentActivityTracking() {
     lastTouch = now;
     chrome.runtime.sendMessage({ type: MSG.TOUCH_SESSION }).catch(() => {});
   };
-  ['pointerdown', 'keydown', 'input', 'scroll'].forEach((name) => {
+  ['pointerdown', 'keydown', 'wheel', 'touchstart'].forEach((name) => {
     window.addEventListener(name, touch, true);
   });
 }
 
+if (window.top === window) offerGeneratedSave();
 scan();
 mo.observe(document.documentElement, { childList: true, subtree: true });
 bindContentActivityTracking();
@@ -760,6 +944,8 @@ chrome.runtime.sendMessage({ type: MSG.GET_SETTINGS }).then((res) => {
 chrome.runtime.sendMessage({ type: MSG.GET_ACTIVE_FILLING_SESSION }).then((res) => {
   if (res?.success && res.session) {
     activeSessionCred = res.session.cred;
+    activeSessionPicked = res.session.picked === true;
+    activeSessionUserClicked = res.session.userClicked === true;
     activeSessionTime = res.session.timestamp;
     guard.submitted = res.session.submitted === true; // do not submit again on a later page
     startAutofillPolling();

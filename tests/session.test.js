@@ -99,3 +99,11 @@ test('checkAndClearSessionIfExpired re-arms alarm when valid', async () => {
   const cleared = await checkAndClearSessionIfExpired();
   assert.equal(cleared, false);
 });
+test('getCachedDek with touch:false never extends the timer (background sync must not keep the vault open)', async () => {
+  const now = Date.now();
+  reset(now + 1 * MIN);
+  const before = session.okey_session_expiry;
+  await new Promise((r) => setTimeout(r, 10));
+  assert.ok(await getCachedDek({ touch: false }));
+  assert.equal(session.okey_session_expiry, before);
+});

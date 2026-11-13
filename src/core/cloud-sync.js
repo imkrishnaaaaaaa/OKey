@@ -12,10 +12,24 @@
 
 import { STORAGE_KEYS } from './constants.js';
 import { SYNC_EPOCH, CloudError } from './cloud.js';
-import { mergeRemoteSettings } from './settings.js';
+import { mergeRemoteSettings, stripDeviceOnly } from './settings.js';
 
 /** What a record looks like in the cloud: enough to tell if it changed. */
 const stamp = (r) => `${r.version}:${r.updatedAt}`;
+
+// A new recovery key is made by hand, so the version never jumps by much between two syncs.
+const MAX_RECOVERY_JUMP = 10;
+
+/** Is this the shape of a recovery wrap like ours: base64 text of the same length? */
+function looksLikeWrap(wrap, ours) {
+  return typeof wrap === 'string' && /^[A-Za-z0-9+/]+={0,2}$/.test(wrap) && (!ours || wrap.length === ours.length);
+}
+
+/** Remember the name of a per-account sync key (cursor, ledger) so a wipe or a new vault can remove it. */
+export async function rememberSyncKey(store, key) {
+  const list = (await store.get(STORAGE_KEYS.SYNC_STATE_KEYS))[STORAGE_KEYS.SYNC_STATE_KEYS] || [];
+  if (!list.includes(key)) await store.set({ [STORAGE_KEYS.SYNC_STATE_KEYS]: [...list, key] });
+}
 
 export class CloudSync {
   /**
@@ -33,7 +47,6 @@ export class CloudSync {
     this.getUid = getUid;
     this.getLastSyncAt = getLastSyncAt;
     this.setLastSyncAt = setLastSyncAt;
-    this._queueing = false;
   }
 
   /**
@@ -58,14 +71,16 @@ export class CloudSync {
     const ledger = await this._loadLedger(uid);
     for (const r of remote) ledger[r.id] = stamp(r);
     const modified = (await vault.exportRecords()).filter((r) => ledger[r.id] !== stamp(r));
-    const pushed = await this.cloud.pushEntries(uid, modified);
-    for (const r of modified) ledger[r.id] = stamp(r);
+    const skipped = [];
+    const pushed = await this.cloud.pushEntries(uid, modified, { skipped });
+    // A refused record is not in the cloud, so it stays out of the ledger and is tried again next time.
+    for (const r of modified) if (!skipped.includes(r.id)) ledger[r.id] = stamp(r);
 
     await this._saveLedger(uid, ledger);
     await this.setLastSyncAt(cursor);
     // Older versions kept an offline queue here. Its copies are stale, so drop them.
     await this.store.remove(STORAGE_KEYS.LEGACY_OFFLINE_QUEUE);
-    return { pushed, pulled };
+    return { pushed, pulled, skipped };
   }
 
   _ledgerKey(uid) { return `okey_pushed_${uid}`; }
@@ -75,7 +90,21 @@ export class CloudSync {
     return (await this.store.get(k))[k] || {};
   }
 
-  _saveLedger(uid, ledger) { return this.store.set({ [this._ledgerKey(uid)]: ledger }); }
+  async _saveLedger(uid, ledger) {
+    await rememberSyncKey(this.store, this._ledgerKey(uid));
+    await this.store.set({ [this._ledgerKey(uid)]: ledger });
+  }
+
+  /**
+   * The user lost the 24 words: delete this account's cloud vault so a new one can be made.
+   * Nothing can bring the old logins back after this.
+   */
+  async startFresh() {
+    const uid = await this.getUid();
+    if (!uid) throw new Error('Not signed in');
+    await this.cloud.deleteVault(uid);
+    this._metaKey = null;
+  }
 
   /** True when the signed-in account already has a vault in the cloud. */
   async hasCloudVault() {
@@ -121,7 +150,7 @@ export class CloudSync {
   async pushSettings(settings) {
     const uid = await this.getUid();
     if (!uid) return;
-    await this.cloud.pushSettings(uid, settings);
+    await this.cloud.pushSettings(uid, stripDeviceOnly(settings));
   }
 
   /**
@@ -135,7 +164,7 @@ export class CloudSync {
    * Old meta with no recoveryVersion counts as 1. The pass is cached per uid +
    * salt + version, so a local reset or a new recovery key checks again.
    */
-  async _syncMeta(uid) {
+  async _syncMeta(uid, retried = false) {
     let local = await this._localMeta();
     if (this._metaKey === this._metaKeyFor(uid, local)) return;
     const remote = await this.cloud.pullMeta(uid);
@@ -143,13 +172,28 @@ export class CloudSync {
       throw new CloudError('This account already holds a different vault. Reset this device and restore it with your 24 recovery words, or sign in with another account.', 'VAULT_EXISTS');
     }
     const remoteVersion = Number(remote?.recoveryVersion) || 1;
-    if (remote?.wrappedRecovery && remoteVersion > local.recoveryVersion) {
+    const believable = looksLikeWrap(remote?.wrappedRecovery, local.wrappedRecovery) && remoteVersion <= local.recoveryVersion + MAX_RECOVERY_JUMP;
+    if (remote?.wrappedRecovery && remoteVersion > local.recoveryVersion && !believable) {
+      // A wrap that is the wrong shape, or a version far ahead, would replace the one
+      // that opens this vault. Keep ours and put it back in the cloud above that version.
+      await this.store.set({ [STORAGE_KEYS.RECOVERY_VERSION]: remoteVersion + 1 });
+      local = await this._localMeta();
+      await this.cloud.pushMeta(uid, local);
+    } else if (remote?.wrappedRecovery && remoteVersion > local.recoveryVersion) {
       await this.store.set({
         [STORAGE_KEYS.WRAPPED_BY_RECOVERY]: remote.wrappedRecovery,
         [STORAGE_KEYS.RECOVERY_VERSION]: remoteVersion,
       });
       local = await this._localMeta();
-    } else if (!remote?.salt || remote.wrappedMaster || local.recoveryVersion > remoteVersion) {
+    } else if (!remote) {
+      try {
+        await this.cloud.pushMeta(uid, local, { mustNotExist: true });
+      } catch (e) {
+        // Another device created the meta after we looked. Read theirs and decide again.
+        if (e?.code !== 'CONFLICT' || retried) throw e;
+        return this._syncMeta(uid, true);
+      }
+    } else if (!remote.salt || remote.wrappedMaster || local.recoveryVersion > remoteVersion) {
       await this.cloud.pushMeta(uid, local);
     }
     this._metaKey = this._metaKeyFor(uid, local);

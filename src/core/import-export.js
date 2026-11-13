@@ -7,6 +7,7 @@
  */
 
 import { ENTRY_TYPES } from './constants.js';
+import { cleanKdfParams } from './kdf.js';
 import { parseOtpAuthUri, parseTotpInput, normalizeTotpParams, hasCustomTotp, buildOtpAuthUri } from './totp.js';
 import { normalizeDomain } from './domain-matcher.js';
 import { nowIso } from './util.js';
@@ -49,13 +50,14 @@ function parseCsvRows(text) {
   return rows;
 }
 
-function parseCsv(csv) {
+export function parseCsv(csv) {
   const rows = parseCsvRows(csv);
   if (rows.length < 2) return [];
   const headers = rows[0].map((h) => h.toLowerCase().trim());
   return rows.slice(1).map((values) => {
     const row = {};
-    headers.forEach((h, i) => (row[h] = (values[i] || '').trim()));
+    // A password may start or end with a space. Every other column is trimmed.
+    headers.forEach((h, i) => (row[h] = h === 'password' ? (values[i] || '') : (values[i] || '').trim()));
     return row;
   });
 }
@@ -111,6 +113,38 @@ export function importZohoVault(csv) {
     .filter((e) => e.domain || e.siteName);
 }
 
+/** OKey's own CSV export: Site Name,Domain,Username,Password,TOTP Secret,Notes,Tags,Type. */
+export function importOkeyCsv(csv) {
+  return parseCsv(csv)
+    .map((r) => ({
+      siteName: r['site name'] || '',
+      domain: normalizeDomain(r.domain || ''),
+      username: r.username || '',
+      password: r.password || '',
+      totpSecret: r['totp secret'] || '',
+      notes: r.notes || '',
+      tags: (r.tags || '').split(';').map((t) => t.trim()).filter(Boolean),
+      entryType: Object.values(ENTRY_TYPES).includes(r.type) ? r.type : ENTRY_TYPES.PASSWORD,
+    }))
+    .filter((e) => e.domain || e.siteName);
+}
+
+/** How many data rows a CSV file has, so the user can be told how many were skipped. */
+export function countCsvRows(csv) {
+  return parseCsv(csv).length;
+}
+
+/** Which importer fits this file? Decided by the file itself, from the header row of a CSV. */
+export function sniffFormat(text) {
+  if (/^\s*\{/.test(text)) return 'bitwarden';
+  if (text.includes('otpauth://')) return 'otp';
+  const header = String(text).split(/\r?\n/, 1)[0].toLowerCase().replace(/\s+/g, ' ');
+  if (header.includes('site name') && header.includes('domain')) return 'okey';
+  if (header.includes('grouping') && header.includes('extra')) return 'lastpass';
+  if (header.includes('secretname') || header.includes('secreturl')) return 'zoho';
+  return 'chrome';
+}
+
 /** Bitwarden unencrypted JSON export. */
 export function importBitwarden(jsonText) {
   const data = JSON.parse(jsonText);
@@ -122,7 +156,10 @@ export function importBitwarden(jsonText) {
       const uri = (login.uris || [])[0]?.uri || '';
       // Bitwarden stores an otpauth:// URI here when the account is not 6 digits / 30 s / SHA-1.
       let totp = { secret: login.totp || '', params: null };
-      try { totp = parseTotpInput(login.totp); } catch { /* keep the raw text */ }
+      try { totp = parseTotpInput(login.totp); } catch {
+        // A broken otpauth link is not a secret. Import the login without the code.
+        if (/^otpauth:/i.test(String(login.totp || ''))) totp = { secret: '', params: null };
+      }
       return {
         siteName: it.name || '',
         domain: uri ? normalizeDomain(uri) : '',
@@ -168,7 +205,7 @@ export function importOtpAuthUris(text) {
  * Read an OKey backup file (made by exportOkeyBackup). Checks everything the
  * restore will rely on before any of it is used, and says what is wrong in plain
  * words. It never returns a half-valid file.
- * @returns {{ version: number, salt: string, kdfParams: object|null, wrappedRecovery: string, records: object[] }}
+ * @returns {{ version: number, salt: string, kdfParams: object|null, wrappedRecovery: string, recoveryVersion: number, records: object[] }}
  * @throws {ValidationError}
  */
 export function importOkeyBackup(jsonText) {
@@ -192,19 +229,24 @@ export function importOkeyBackup(jsonText) {
   return {
     version: data.version,
     salt: data.salt,
-    kdfParams: data.kdfParams && typeof data.kdfParams === 'object' ? data.kdfParams : null,
+    kdfParams: cleanKdfParams(data.kdfParams), // weak or odd values are dropped: the device uses its own
     wrappedRecovery: data.wrappedRecovery,
+    recoveryVersion: Number.isInteger(data.recoveryVersion) && data.recoveryVersion >= 1 ? data.recoveryVersion : 1,
     records: data.records,
   };
 }
 
 // ---- Exporters ----
 
-/** Neutralize spreadsheet formula injection in CSV cells. */
-function csvCell(value) {
+/**
+ * One CSV cell. Text columns get a leading ' when they start with = + - @ so a
+ * spreadsheet does not run them. Secret columns are written as they are, or a
+ * password like -abc would come back changed.
+ */
+function csvCell(value, guard = true) {
   let s = value == null ? '' : String(value);
-  if (/^[=+\-@\t\r]/.test(s)) s = "'" + s; // defuse =cmd(), +, -, @ leading chars
-  if (/[",\n]/.test(s)) s = `"${s.replace(/"/g, '""')}"`;
+  if (guard && /^[=+\-@\t\r]/.test(s)) s = "'" + s;
+  if (/[",\n\r]/.test(s)) s = `"${s.replace(/"/g, '""')}"`;
   return s;
 }
 
@@ -215,7 +257,7 @@ export function exportCsv(entries) {
     .filter((e) => !e.isDeleted)
     .map((e) =>
       [e.siteName, e.domain, e.username, e.password, e.totpSecret, e.notes, (e.tags || []).join('; '), e.entryType]
-        .map(csvCell)
+        .map((v, i) => csvCell(v, i !== 3 && i !== 4))
         .join(','),
     );
   return [headers.join(','), ...rows].join('\n');
@@ -256,9 +298,9 @@ export function exportBitwardenJson(entries) {
  * 24 recovery words only: a 4-digit PIN wrap in a file could be brute-forced
  * offline, so wrappedMaster is never written here.
  */
-export function exportOkeyBackup({ salt, kdfParams, wrappedRecovery, records }) {
+export function exportOkeyBackup({ salt, kdfParams, wrappedRecovery, recoveryVersion = 1, records }) {
   return JSON.stringify(
-    { format: 'okey', version: BACKUP_VERSION, exportedAt: nowIso(), salt, kdfParams, wrappedRecovery, records },
+    { format: 'okey', version: BACKUP_VERSION, exportedAt: nowIso(), salt, kdfParams, wrappedRecovery, recoveryVersion, records },
     null,
     2,
   );

@@ -2,8 +2,7 @@
  * OKey — Core: Platform adapter contracts (documentation + helpers)
  *
  * The core is platform-agnostic. Each platform supplies adapters that satisfy
- * these contracts. This file documents the interfaces and provides a simple
- * in-memory StorageAdapter used by tests and as a reference implementation.
+ * these contracts. This file only documents the interfaces (types, no code).
  */
 
 /**
@@ -20,34 +19,3 @@
  * (extension: chrome.storage.session; PWA: in-memory + sessionStorage marker).
  * Same shape as StorageAdapter.
  */
-
-/**
- * Minimal in-memory StorageAdapter. Reference impl + test double.
- * @implements {StorageAdapter}
- */
-export class MemoryStorageAdapter {
-  constructor(initial = {}) {
-    this._data = new Map(Object.entries(initial));
-  }
-
-  async get(keys) {
-    const out = {};
-    const list = Array.isArray(keys) ? keys : [keys];
-    for (const k of list) if (this._data.has(k)) out[k] = this._data.get(k);
-    return out;
-  }
-
-  async set(items) {
-    for (const [k, v] of Object.entries(items)) this._data.set(k, v);
-  }
-
-  async remove(keys) {
-    const list = Array.isArray(keys) ? keys : [keys];
-    for (const k of list) this._data.delete(k);
-  }
-
-  /** Test helper. */
-  snapshot() {
-    return Object.fromEntries(this._data);
-  }
-}

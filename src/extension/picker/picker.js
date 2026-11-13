@@ -121,12 +121,30 @@ function rows(list, items, picked) {
     list.append(el('button', {
       class: 'row',
       type: 'button',
-      on: { click: () => post(PICKER_MSG.PICK, { id: cred.id, picked }) },
+      // A login that does not belong to this site needs a second, separate step.
+      on: { click: () => (picked ? askBeforeFilling(cred) : post(PICKER_MSG.PICK, { id: cred.id, picked })) },
     },
     el('span', { class: 'row-name', text: cred.siteName || cred.domain || 'Login' }),
     el('span', { class: 'row-user', text: cred.username || '(no username)' }),
     ));
   }
+}
+
+/** "Fill <login> on <site>?" as its own screen, so one stray click cannot hand a password to the wrong site. */
+function askBeforeFilling(cred) {
+  state.confirm = cred;
+  state.view = 'confirm';
+  render();
+}
+
+function confirmView() {
+  const c = state.confirm;
+  return el('div', {},
+    topBar(),
+    el('div', { class: 'notice', text: `"${c.siteName || c.domain}" (${c.domain || 'no site saved'}) is not saved for ${state.context.hostname}. Fill it here anyway?` }),
+    el('div', { class: 'buttons' },
+      el('button', { class: 'btn', type: 'button', text: 'Cancel', on: { click: () => { state.view = 'list'; state.confirm = null; render(); } } }),
+      el('button', { class: 'btn btn-primary', type: 'button', text: 'Fill anyway', on: { click: () => post(PICKER_MSG.PICK, { id: c.id, picked: true }) } })));
 }
 
 function renderList() {
@@ -235,7 +253,7 @@ function render() {
     app.replaceChildren(noticeView(state.notice, true));
     return;
   }
-  const view = state.view === 'add' ? addView() : listView();
+  const view = state.view === 'add' ? addView() : state.view === 'confirm' ? confirmView() : listView();
   app.replaceChildren(view);
   if (state.view === 'list') renderList();
   post(PICKER_MSG.RESIZE, { height: Math.ceil(document.body.scrollHeight) });
@@ -273,6 +291,7 @@ async function load() {
     render();
     return;
   }
+  state.context = { ...state.context, hostname: res.site?.hostname || '', title: res.site?.title || '' };
   state.matches = res.matches || [];
   state.others = res.others || [];
   state.view = 'list';
@@ -284,11 +303,8 @@ function onMessage(ev) {
   if (ev.source !== parent) return;
   if (parentOrigin && parentOrigin !== 'null' && ev.origin !== parentOrigin) return;
   if (!isPickerMessage(ev.data, channel, PICKER_MSG.CONTEXT)) return;
-  state.context = {
-    hostname: String(ev.data.hostname || '').slice(0, 255),
-    title: String(ev.data.title || '').slice(0, 300),
-    canGenerate: ev.data.canGenerate === true,
-  };
+  // Host and title come from the service worker (the tab), never from this message.
+  state.context = { ...state.context, canGenerate: ev.data.canGenerate === true };
   if (ev.data.theme) {
     state.theme = ev.data.theme;
     applyTheme(state.theme);

@@ -1,4 +1,4 @@
-import { test } from 'node:test';
+import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { installFakeDom, MemoryStorage } from './helpers.js';
 
@@ -8,7 +8,9 @@ const { Vault } = await import('../src/core/vault.js');
 const { exportOkeyBackup } = await import('../src/core/import-export.js');
 const { generateRecoveryMnemonic } = await import('../src/core/recovery.js');
 const { DEFAULT_SETTINGS, STORAGE_KEYS } = await import('../src/core/constants.js');
-const { ctx, attachCore } = await import('../src/ui/app-core.js');
+const { ctx, attachCore, resetIdle } = await import('../src/ui/app-core.js');
+// A restore starts the auto-lock timer (5 minutes by default), which would keep this test process alive.
+after(() => resetIdle.cancel());
 const { renderRestore, renderWelcome } = await import('../src/extension/ui/views-auth.js');
 
 const flush = (ms = 700) => new Promise((r) => setTimeout(r, ms));
@@ -45,6 +47,13 @@ test('the backup screen asks for a file, the words and a new PIN', () => {
   assert.ok(file, 'a file chooser');
   assert.ok(words, 'a box for the 24 words');
   assert.equal(root.findAll((n) => n.tag === 'input' && n.className === 'nb-pin-cell').length, 8, 'PIN and confirm');
+});
+
+test('the 4th digit of the new PIN moves the cursor to the first confirm box', () => {
+  const s = openBackupScreen();
+  const cells = s.root.findAll((n) => n.tag === 'input' && n.className === 'nb-pin-cell');
+  s.typeGroup(0, '5678');
+  assert.equal(dom.activeElement, cells[4]);
 });
 
 test('file, right words and a new PIN restore the vault', async () => {

@@ -16,6 +16,7 @@ import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { hashTree } from './build-id.mjs';
+import { localConfigPlugin, configInUse, missingExtensionFiles } from './build-config.mjs';
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const args = process.argv.slice(2);
@@ -30,10 +31,16 @@ const shared = {
   legalComments: 'none',
   logLevel: 'info',
   define: { 'process.env.NODE_ENV': '"production"' },
+  plugins: [localConfigPlugin(ROOT)],
 };
 
+console.log(configInUse(ROOT) === 'local'
+  ? '[build] firebase config: src/lib/firebase-config.local.js'
+  : '[build] firebase config: committed placeholder (no cloud in this build, see HANDOFF.md)');
+
 async function copyTree(from, to) {
-  if (existsSync(from)) await cp(from, to, { recursive: true });
+  if (!existsSync(from)) throw new Error(`[build] missing source file: ${from}`);
+  await cp(from, to, { recursive: true });
 }
 
 async function buildExtension() {
@@ -77,6 +84,9 @@ async function buildExtension() {
   await copyTree('src/extension/content/content.css', path.join(out, 'content/content.css'));
   await copyTree('styles', path.join(out, 'styles'));
   await copyTree('src/pwa/fonts', path.join(out, 'fonts'));
+
+  const missing = missingExtensionFiles(out);
+  if (missing.length) throw new Error(`[build] the extension names files it does not contain: ${missing.join(', ')}`);
 
   if (watch) {
     await ctx.watch();

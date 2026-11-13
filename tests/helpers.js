@@ -40,7 +40,9 @@ export function memoryFirestore() {
       const stamp = serverNow();
       const { writes } = JSON.parse(init.body);
       commitLog.push(writes.length);
-      for (const { update, updateTransforms = [] } of writes) {
+      const local = (name) => name.replace(/^projects\/[^/]+\/databases\/\([^)]+\)\/documents/, '');
+      for (const { update, updateTransforms = [], delete: del } of writes) {
+        if (del) { docs.delete(local(del)); continue; }
         const fields = { ...update.fields };
         for (const t of updateTransforms) fields[t.fieldPath] = { timestampValue: stamp };
         docs.set(update.name.replace(/^projects\/[^/]+\/databases\/\([^)]+\)\/documents/, ''), fields);
@@ -60,10 +62,31 @@ export function memoryFirestore() {
       }
       const order = q.orderBy?.[0]?.field.fieldPath;
       if (order) rows.sort(([, x], [, y]) => (Object.values(x[order])[0] < Object.values(y[order])[0] ? -1 : 1));
-      if (q.limit) rows = rows.slice(0, q.limit.value);
+      // The real API (checked on the Firestore emulator) wants a plain number and refuses { value: n }.
+      if (q.limit !== undefined && !Number.isInteger(q.limit)) throw new Error("Payload isn't valid for request.");
+      if (q.limit) rows = rows.slice(0, q.limit);
       return rows.map(([p, fields]) => ({ document: { name: `projects/x/databases/(default)/documents${p}`, fields } }));
     }
-    if (method === 'PATCH') { docs.set(path, JSON.parse(init.body).fields); return {}; }
+    // List a collection, one page at a time: GET /users/u/entries?pageSize=n&pageToken=k
+    if (method === 'GET' && path.includes('?') && /\/entries$/.test(path.split('?')[0])) {
+      const [coll, query] = path.split('?');
+      const q = new URLSearchParams(query);
+      const size = Number(q.get('pageSize')) || 300;
+      const from = Number(q.get('pageToken')) || 0;
+      const all = [...docs.keys()].filter((p) => p.startsWith(coll + '/'));
+      const page = all.slice(from, from + size);
+      return { documents: page.map((p) => ({ name: `projects/x/databases/(default)/documents${p}` })),
+        ...(from + size < all.length ? { nextPageToken: String(from + size) } : {}) };
+    }
+    if (method === 'PATCH') {
+      // "?currentDocument.exists=false": create only, as on the Firestore emulator.
+      const [docPath, query = ''] = path.split('?');
+      if (query.includes('currentDocument.exists=false') && docs.has(docPath)) {
+        throw Object.assign(new Error('Document already exists'), { code: 'CONFLICT' });
+      }
+      docs.set(docPath, JSON.parse(init.body).fields);
+      return {};
+    }
     if (method === 'DELETE') { docs.delete(path); return {}; }
     if (docs.has(path)) return { fields: docs.get(path) };
     if (init.allowMissing) return null;
@@ -93,10 +116,15 @@ export function installFakeDom() {
     removeEventListener(t, f) { this.handlers[t] = (this.handlers[t] || []).filter((x) => x !== f); }
     append(...nodes) { for (const n of nodes) { n.remove?.(); n.parent = this; this.children.push(n); } }
     remove() { if (this.parent) { this.parent.children = this.parent.children.filter((c) => c !== this); this.parent = null; } }
-    replaceChildren() { this.children = []; }
-    dispatch(type, ev = {}) { for (const f of [...(this.handlers[type] || [])]) f({ target: this, currentTarget: this, ...ev }); }
+    replaceChildren(...nodes) {
+      this.children = [];
+      this.append(...nodes.map((n) => (typeof n === 'string' ? { nodeType: 3, text: n, remove() {}, } : n)));
+    }
+    dispatch(type, ev = {}) { for (const f of [...(this.handlers[type] || [])]) f({ target: this, currentTarget: this, stopPropagation() {}, preventDefault() {}, ...ev }); }
     click() { this.dispatch('click'); }
-    focus() {}
+    focus() { globalThis.document.activeElement = this; }
+    getAttribute(k) { return this.attrs[k] ?? null; }
+    hasAttribute(k) { return k in this.attrs; }
     contains(n) { for (let x = n; x; x = x.parent) if (x === this) return true; return false; }
     get isConnected() { let x = this; while (x.parent) x = x.parent; return x === globalThis.document?.body; }
     findAll(pred, out = []) {
@@ -105,7 +133,8 @@ export function installFakeDom() {
       return out;
     }
     querySelector() { return new El('stub'); }
-    querySelectorAll() { return []; } // the orb SVG parts: tests never look inside
+    // Only the focusable-controls query is real. The orb SVG parts are never looked at.
+    querySelectorAll(sel = '') { return /button/.test(sel) ? this.findAll((n) => ['button', 'input', 'textarea', 'select'].includes(n.tag) && !n.disabled) : []; }
     get offsetWidth() { return 0; }
     find(pred) {
       if (pred(this)) return this;
@@ -119,6 +148,7 @@ export function installFakeDom() {
   globalThis.document = {
     body,
     createElement: (t) => new El(t),
+    createElementNS: (_ns, t) => new El(t),
     getElementById: (id) => (apps[id] ||= new El('div')),
     querySelectorAll: () => [],
     createTextNode: (text) => ({ nodeType: 3, text }),

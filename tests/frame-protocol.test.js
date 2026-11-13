@@ -40,3 +40,11 @@ test('the host page cannot receive the add form fields', () => {
   assert.match(content, /setTimeout\(showPickerError, 2000\)/);
   assert.doesNotMatch(content, /okey-add-password/);
 });
+
+test('the picker never trusts a hostname or title sent by the page', () => {
+  const picker = readFileSync(new URL('../src/extension/picker/picker.js', import.meta.url), 'utf8');
+  assert.doesNotMatch(picker, /ev\.data\.(hostname|title)/);
+  const content = readFileSync(new URL('../src/extension/content/content.js', import.meta.url), 'utf8');
+  const ctx = content.slice(content.indexOf('function sendPickerContext'), content.indexOf('function onDocClick'));
+  assert.doesNotMatch(ctx, /hostname|title/);
+});

@@ -22,7 +22,9 @@
   color: var(--text);
 }
 .ok-logo svg { width: 22px; height: 22px; color: var(--accent); }
-.ok-header .nb-icon-btn { width: 44px; height: 44px; }
+.nb-btn.ok-danger-link { color: var(--nb-danger); }
+.ok-header .nb-icon-btn { width: 44px; height: 44px; min-width: 44px; flex: 0 0 auto; }
+.ok-header .ok-acct { min-width: 0; flex: 0 1 auto; } /* the chip gives way, the buttons do not */
 .ok-header .ok-add-btn { background: var(--accent); color: #fff; }
 .ok-header .ok-add-btn:hover { background: var(--accent-strong); color: #fff; }
 
@@ -74,9 +76,12 @@
   overflow-x: hidden;
   padding: 4px 16px calc(16px + env(safe-area-inset-bottom));
 }
-.ok-body::-webkit-scrollbar { width: 8px; }
+.ok-body { scrollbar-width: thin; scrollbar-color: var(--purple-200) transparent; }
+.ok-body::-webkit-scrollbar { width: 6px; }
 .ok-body::-webkit-scrollbar-thumb { background: var(--purple-200); border-radius: var(--r-pill); }
 .ok-body::-webkit-scrollbar-track { background: transparent; }
+/* On touch, the small icon buttons in a row get a 44 px hit area. */
+@media (pointer: coarse) { .ok-entry-actions .nb-icon-btn { width: 44px; height: 44px; } }
 
 /* full-bleed screens (welcome/onboarding/lock) */
 .ok-fullscreen {
@@ -123,6 +128,7 @@
 
 /* ---- entry cards (white, floating) ---- */
 .ok-entry {
+  user-select: none; /* a click opens the login or the site; it should not select text */
   display: flex;
   align-items: center;
   gap: 13px;
@@ -144,6 +150,22 @@
     background var(--dur-med);
 }
 .ok-entry:hover { background: var(--purple-50); }
+/* The title and domain are one button; everything else in the row is a sibling of it. */
+.ok-entry-open {
+  display: flex; align-items: center; gap: 13px;
+  flex: 1; min-width: 0;
+  padding: 0; margin: 0;
+  border: none; background: none;
+  font: inherit; color: inherit; text-align: left;
+  cursor: pointer;
+}
+.ok-entry-launch {
+  flex-shrink: 0; padding: 0; margin: 0; border: none; background: none;
+  border-radius: var(--r-md); cursor: pointer; line-height: 0;
+}
+.ok-entry-launch:hover .nb-avatar { box-shadow: 0 0 0 2px var(--accent); }
+.ok-entry-launch:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+.ok-entry-open:focus-visible { outline: 2px solid var(--accent); outline-offset: 6px; border-radius: var(--r-md); }
 .ok-entry-main { flex: 1; min-width: 0; }
 .ok-entry-title {
   font-weight: 800;
@@ -274,6 +296,8 @@
   font-weight: 600;
 }
 .ok-setting-row + .ok-setting-row { border-top: 1px solid var(--hairline); }
+.ok-group .ok-switch-row { padding: 13px 14px !important; border-bottom: 0 !important; font-weight: 600; border-top: 1px solid var(--hairline); }
+.ok-group .ok-switch-row:first-child { border-top: 0; }
 .ok-group { border-radius: var(--r-lg); overflow: hidden; background: var(--surface); box-shadow: var(--shadow-1); }
 
 /* footer status bar */
@@ -297,19 +321,6 @@
 .ok-dot.ok { background: var(--success); box-shadow: 0 0 6px rgba(52,199,154,.5); }
 .ok-dot.syncing { background: var(--accent); animation: nb-breathe 1s infinite; }
 .ok-dot.err { background: var(--danger); }
-
-/* welcome/auth hero */
-.ok-hero-mark {
-  width: 76px; height: 76px;
-  margin: 8vh auto 18px;
-  display: flex; align-items: center; justify-content: center;
-  border-radius: var(--r-lg);
-  color: var(--accent);
-  background: var(--purple-100);
-  box-shadow: var(--shadow-1);
-}
-.ok-hero-mark svg { width: 40px; height: 40px; }
-.ok-auth-tabs { margin: 22px 0 16px; }
 
 /* onboarding tour */
 .ok-tour-stage { flex: 1; display: flex; flex-direction: column; justify-content: center; }
@@ -542,11 +553,11 @@ input[type='file']::file-selector-button:hover { background: var(--accent-soft);
     max-width: 560px;
     margin: 0 auto;
   }
-  /* Forms capped for readability */
+  /* The form is capped by .ok-body. Boxes, strength bar and buttons all fill it, so their edges line up. */
   .nb-input,
   .nb-textarea,
   .nb-select-display {
-    max-width: 520px;
+    max-width: 100%;
   }
   .ok-field-card { width: 100%; max-width: 560px; margin-left: auto; margin-right: auto; }
   .ok-group { width: 100%; max-width: 560px; margin-left: auto; margin-right: auto; }
@@ -611,11 +622,11 @@ input[type='file']::file-selector-button:hover { background: var(--accent-soft);
     align-items: center;
   }
 
-  /* Forms capped for readability in right pane */
+  /* Boxes fill the form (.ok-body caps it), so they line up with the strength bar and the button. */
   .ok-pane-main .nb-input,
   .ok-pane-main .nb-textarea,
   .ok-pane-main .nb-select-display {
-    max-width: 560px;
+    max-width: 100%;
   }
   .ok-pane-main .ok-field-card { max-width: 720px; }
   .ok-pane-main .ok-group { max-width: 720px; }
@@ -653,6 +664,12 @@ input[type='file']::file-selector-button:hover { background: var(--accent-soft);
     margin-left: auto;
     margin-right: auto;
   }
+  /* The main button ends where the boxes end. */
+  .ok-fullscreen .nb-btn-block {
+    max-width: 560px;
+    margin-left: auto;
+    margin-right: auto;
+  }
 }
 
 /* Extension popup stays 420x600 and unchanged */
@@ -663,3 +680,7 @@ input[type='file']::file-selector-button:hover { background: var(--accent-soft);
 /* The media blocks above set `justify-content: center`; this wins for tall
    screens so the top of a scrolling full screen is never cut off. */
 .ok-fullscreen { justify-content: flex-start; }
+
+/* A box that failed validation: red edge and one short line under it. */
+.nb-input[aria-invalid='true'] { box-shadow: 0 0 0 2px var(--nb-danger); }
+.nb-field-error { margin-top: 6px; color: var(--nb-danger); font-size: var(--fs-xs); font-weight: 700; }

@@ -20,7 +20,7 @@ setSessionBridge({ cacheDek, getCachedDek, touchSession, clearSession });
 
 // Wide windows get a list and a detail side by side; every unlocked screen has an address.
 const TWO_PANE = matchMedia('(min-width: 1000px)');
-configureShell({ routing: true, twoPane: () => TWO_PANE.matches });
+configureShell({ routing: true, twoPane: () => TWO_PANE.matches, webApp: true });
 TWO_PANE.addEventListener('change', relayout);
 
 if ('serviceWorker' in navigator) {

@@ -88,3 +88,36 @@ test('confirming runs the callback once, however many times it is pressed', () =
   button.click(); button.click();
   assert.equal(confirmed(), 1);
 });
+test('a failed save shows the error and lets the user press the button again', async () => {
+  const mnemonic = generateRecoveryMnemonic();
+  const words = mnemonic.split(' ');
+  const positions = [2, 5, 9];
+  let calls = 0;
+  const { el } = recoveryReveal(mnemonic, {
+    positions,
+    onConfirmed: async () => { calls++; if (calls === 1) throw new Error('disk full'); },
+  });
+  const boxes = el.findAll((n) => n.tag === 'input');
+  const button = el.find((n) => n.tag === 'button' && n.attrs.type === 'submit');
+  boxes.forEach((b, i) => { b.value = words[positions[i] - 1]; b.dispatch('input'); });
+  button.dispatch('click');
+  await new Promise((r) => setImmediate(r));
+  button.dispatch('click');
+  await new Promise((r) => setImmediate(r));
+  assert.equal(calls, 2, 'second click runs again');
+});
+
+test('the window blur listener is removed once the words are confirmed', async () => {
+  const added = []; const removed = [];
+  globalThis.window = { addEventListener: (n, f) => added.push([n, f]), removeEventListener: (n, f) => removed.push([n, f]) };
+  try {
+    const mnemonic = generateRecoveryMnemonic();
+    const words = mnemonic.split(' ');
+    const { el } = recoveryReveal(mnemonic, { positions: [1, 2, 3], onConfirmed: async () => {} });
+    el.findAll((n) => n.tag === 'input').forEach((b, i) => { b.value = words[i]; b.dispatch('input'); });
+    el.find((n) => n.tag === 'button' && n.attrs.type === 'submit').dispatch('click');
+    await new Promise((r) => setImmediate(r));
+    assert.equal(added.length, 1);
+    assert.deepEqual(removed, added);
+  } finally { delete globalThis.window; }
+});

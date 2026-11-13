@@ -15,6 +15,7 @@
 import { SECURITY, SYNC } from '../../core/constants.js';
 import { bytesToBase64, base64ToBytes } from '../../core/encoding.js';
 import { createFillSessions } from './fill-session.js';
+import { createGeneratedDrafts } from './generated-draft.js';
 
 const K = {
   DEK: 'okey_session_dek',
@@ -140,6 +141,7 @@ export async function clearSession() {
   await chrome.storage.session.remove([K.DEK, K.EXPIRY]);
   // A fill session holds a plaintext password. It must not outlive the lock.
   await createFillSessions(chrome.storage.session).clearAll();
+  await createGeneratedDrafts(chrome.storage.session).clearAll();
   await chrome.alarms.clear(SYNC.AUTO_LOCK_ALARM);
 }
 

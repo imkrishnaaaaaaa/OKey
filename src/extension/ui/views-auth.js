@@ -9,6 +9,7 @@ import { isExtensionContext } from '../../lib/google-auth.js';
 import { h, clear, toast, buzz, pinInput, keyholeOrb } from '../../ui/kit.js';
 import { recoveryReveal } from '../../ui/recovery-ui.js';
 import { restoreFromBackup } from '../../core/backup-restore.js';
+import { wrongPinMessage } from '../../core/pin-messages.js';
 import { I } from '../../ui/icons.js';
 import { setView, goHome, trySync, ctx, resetIdle } from '../../ui/app-core.js';
 import { cacheDek } from '../../ui/session-neutral.js';
@@ -29,9 +30,10 @@ async function routeAfterSignIn(orb) {
     toast("Couldn't check your account. Check your connection and try again.", 'error');
     return false;
   }
+  if (orb.el.isConnected === false) return false; // the user left while we checked
   buzz([10, 30, 10]);
   orb.success();
-  setTimeout(() => setView(next), 520);
+  setTimeout(() => { if (orb.el.isConnected !== false) setView(next); }, 520);
   return true;
 }
 
@@ -41,7 +43,10 @@ function backupButton() {
     onclick: () => setView('restore', { mode: 'backup', back: 'welcome' }) });
 }
 
-export function renderWelcome(c, root) {
+// What the welcome screen asks of Firebase. Tests pass fakes, so they run without a real project.
+const cloudAuth = { ready: () => firebaseReady(), googleReady: () => googleSignInReady(), google: () => signInGoogle(), getUser: () => getCurrentUser() };
+
+export function renderWelcome(c, root, auth = cloudAuth) {
   const orb = keyholeOrb({ size: 108 });
   orb.el.classList.add('nb-bloom');
   const card = h('div', {});
@@ -51,7 +56,7 @@ export function renderWelcome(c, root) {
 
   function buildCard() {
     clear(card);
-    if (!firebaseReady()) {
+    if (!auth.ready()) {
       card.append(
         h('div', { class: 'ok-warn-box', html: I.warn.replace('<svg ', '<svg width="14" height="14" style="vertical-align:-2px;margin-right:6px" ') + '' },
           'Cloud sync isn\'t configured yet — OKey runs fully offline and you can connect an account later in Settings.'),
@@ -69,7 +74,7 @@ export function renderWelcome(c, root) {
         // In the extension the sign-in runs in a new window and this popup closes. Say so first.
         if (isExtensionContext()) toast('A Google window opened. Finish signing in there, then open OKey again.', 'info');
         try {
-          await signInGoogle();
+          await auth.google();
           if (!(await routeAfterSignIn(orb))) b.disabled = false;
         } catch (e) { toast(e.message, 'error'); shake(); b.disabled = false; }
       },
@@ -79,7 +84,7 @@ export function renderWelcome(c, root) {
 
     if (!emailOpen) {
       // No Google button where it cannot work (the extension, until its client id is set).
-      const google = googleSignInReady();
+      const google = auth.googleReady();
       card.append(...(google ? [googleBtn] : []),
         h('button', { class: 'nb-btn nb-btn-block ' + (google ? 'nb-btn-glass' : 'nb-btn-primary'), style: { marginTop: google ? '10px' : '0' }, text: 'Continue with email',
           onclick: () => { emailOpen = true; buildCard(); } }));
@@ -126,7 +131,8 @@ export function renderWelcome(c, root) {
   buildCard();
   // Already signed in (for example the extension finished a Google sign-in while this
   // popup was closed): carry on to restore or onboarding instead of asking again.
-  if (firebaseReady()) getCurrentUser().then((u) => { if (u) routeAfterSignIn(orb); }).catch(() => {});
+  // Ignore the answer if the user already left this screen (for example by choosing offline).
+  if (auth.ready()) auth.getUser().then((u) => { if (u && orb.el.isConnected !== false) routeAfterSignIn(orb); }).catch(() => {});
 }
 
 /* ============================ RESTORE (new device) ============================ */
@@ -143,7 +149,8 @@ export function renderRestore(c, root, opts = {}) {
     class: 'nb-textarea', rows: 4, spellcheck: 'false', autocomplete: 'off',
     placeholder: 'Type or paste your 24 recovery words',
   });
-  const pin = pinInput({ autoFocus: false, onChange: (n) => orb.fill(n) });
+  // The 4th digit of the new PIN moves straight on to the confirm boxes.
+  const pin = pinInput({ autoFocus: false, onChange: (n) => orb.fill(n), onSubmit: () => confirmPin.cells[0].focus() });
   const confirmPin = pinInput({ autoFocus: false, onSubmit: () => go() });
   const btn = h('button', { class: 'nb-btn nb-btn-primary nb-btn-block', text: 'Restore my vault', onclick: () => go() });
   let busy = false;
@@ -197,6 +204,49 @@ export function renderRestore(c, root, opts = {}) {
         onclick: () => setView(opts.back || 'welcome') })
       : h('button', { class: 'nb-btn nb-btn-ghost nb-btn-block', style: { marginTop: '10px' }, text: 'Use a different account',
         onclick: async () => { await signOutUser(); setView('welcome'); } }),
+    fromFile ? null : h('button', { class: 'nb-btn nb-btn-ghost nb-btn-block ok-danger-link', style: { marginTop: '4px' },
+      text: 'Forgot your 24 words?', onclick: () => renderStartFresh(root) }),
+  ));
+}
+
+/**
+ * The 24 words are lost, so the cloud vault can never be opened again. The only way on is to delete it
+ * and make a new one on the same account. The button stays off until the user types DELETE.
+ */
+function renderStartFresh(root) {
+  const box = h('input', { class: 'nb-input', type: 'text', autocomplete: 'off', spellcheck: 'false',
+    placeholder: 'DELETE', 'aria-label': 'Type DELETE to confirm' });
+  const del = h('button', { class: 'nb-btn nb-btn-danger nb-btn-block', text: 'Delete everything and start fresh' });
+  del.disabled = true;
+  let busy = false;
+  box.addEventListener('input', () => { del.disabled = busy || box.value.trim() !== 'DELETE'; });
+  del.addEventListener('click', async () => {
+    if (busy || box.value.trim() !== 'DELETE') return;
+    busy = true; del.disabled = true; del.textContent = 'Deleting…';
+    try {
+      await ctx.cloudSync.startFresh();
+      toast('Your old vault was deleted. Create a new one.', 'success');
+      setView('onboarding');
+    } catch (e) {
+      busy = false; del.disabled = false; del.textContent = 'Delete everything and start fresh';
+      toast(`Could not delete the old vault. Nothing new was made. ${e?.message || ''}`.trim(), 'error');
+    }
+  });
+
+  clear(root);
+  root.append(h('div', { class: 'ok-fullscreen' },
+    h('div', { class: 'nb-col', style: { alignItems: 'center', marginTop: '5vh' } },
+      h('h2', { class: 'text-hero', style: { fontSize: 'var(--nb-fs-2xl)', margin: '0 0 12px' }, text: 'Start fresh?' }),
+      h('p', { class: 'nb-muted', style: { textAlign: 'center', fontSize: 'var(--nb-fs-sm)', lineHeight: '1.6', margin: '0 0 10px', maxWidth: '340px' },
+        text: 'This deletes every saved login in this account. They are deleted forever. No one can bring them back, not even you.' }),
+      h('p', { class: 'nb-muted', style: { textAlign: 'center', fontSize: 'var(--nb-fs-sm)', lineHeight: '1.6', margin: '0 0 18px', maxWidth: '340px' },
+        text: 'Is OKey still open on another device? Then do not do this. On that device go to Settings, Recovery key, Make new. Nothing is lost that way.' })),
+    h('div', { class: 'nb-label', text: 'Type DELETE to confirm' }),
+    box,
+    h('div', { style: { height: '18px' } }),
+    del,
+    h('button', { class: 'nb-btn nb-btn-ghost nb-btn-block', style: { marginTop: '10px' }, text: 'Cancel',
+      onclick: () => setView('restore') }),
   ));
 }
 
@@ -291,13 +341,16 @@ export function renderOnboarding(c, root) {
 
   /* step 3: feature tour */
   function tour(i) {
+    clear(stage); // one slide at a time
     const slide = TOUR[i];
     const dots = h('div', { class: 'ok-dots' },
       ...TOUR.map((_, j) => h('button', {
         class: 'ok-dot-i', 'aria-current': String(j === i), 'aria-label': 'Slide ' + (j + 1),
         onclick: () => tour(j),
       })));
-    const artCls = i === 0 ? 'nb-slide-next' : 'nb-slide-prev';
+    // Slides come in from the right going forward and from the left going back (dots can jump either way).
+    const artCls = i >= (tour.at ?? -1) ? 'nb-slide-next' : 'nb-slide-prev';
+    tour.at = i;
     stage.append(h('div', { class: 'ok-tour-stage ' + artCls },
       h('div', { class: 'ok-tour-art', html: slide.art }),
       h('h3', { class: 'ok-tour-h', text: slide.h }),
@@ -328,7 +381,7 @@ export function renderOnboarding(c, root) {
 }
 
 /* ============================ LOCK ============================ */
-export async function loadLockout() {
+async function loadLockout() {
   const s = await local().get([STORAGE_KEYS.PIN_UI_FAILURES, STORAGE_KEYS.PIN_LOCKED_UNTIL]);
   return {
     count: Number(s[STORAGE_KEYS.PIN_UI_FAILURES]) || 0,
@@ -347,7 +400,7 @@ async function recordFailure(state) {
   return secs;
 }
 
-export async function clearFailures() {
+async function clearFailures() {
   await local().remove([STORAGE_KEYS.PIN_UI_FAILURES, STORAGE_KEYS.PIN_LOCKED_UNTIL]);
 }
 
@@ -359,7 +412,8 @@ export function renderLock(c, root) {
   const orb = keyholeOrb({ size: 92 });
   const pin = pinInput({ autoFocus: true, onChange: (n) => orb.fill(n), onSubmit: () => go() });
   const btn = h('button', { class: 'nb-btn nb-btn-primary nb-btn-block', text: 'Unlock', onclick: () => go() });
-  const err = h('div', { style: { color: 'var(--nb-danger)', minHeight: '20px', fontSize: 'var(--nb-fs-sm)', textAlign: 'center' } });
+  const err = h('div', { role: 'alert', style: { color: 'var(--nb-danger)', minHeight: '20px', marginTop: '14px', fontSize: '14px', fontWeight: '600', textAlign: 'center' } });
+  const say = (msg) => { clear(err); if (msg) err.append(h('span', { html: I.warn.replace('<svg ', '<svg width="14" height="14" style="vertical-align:-2px;margin-right:6px" ') }), document.createTextNode(msg)); };
 
   // One attempt at a time: Enter right after the 4th digit is not a second try.
   // After a success it stays busy, because the screen is about to change.
@@ -375,11 +429,11 @@ export function renderLock(c, root) {
   async function attempt() {
     const st = await state;
     if (Date.now() < st.until) {
-      err.textContent = 'Too many attempts — wait ' + Math.ceil((st.until - Date.now()) / 1000) + 's';
+      say('Too many attempts. Wait ' + Math.ceil((st.until - Date.now()) / 1000) + ' seconds.');
       return false;
     }
     if (pin.value.length < 4) return false;
-    btn.disabled = true; btn.textContent = 'Unlocking…'; err.textContent = '';
+    btn.disabled = true; btn.textContent = 'Unlocking…'; say('');
     try {
       await ctx.vault.unlock(pin.value);
       await clearFailures();
@@ -396,10 +450,10 @@ export function renderLock(c, root) {
       orb.fail();
       if (e.code === 'DECRYPTION_FAILED') {
         const secs = await recordFailure(st);
-        err.textContent = 'Incorrect PIN (' + st.count + ')' + (secs ? ' — locked ' + secs + 's' : '');
+        say(wrongPinMessage(st.count, secs));
         pin.shake();
       } else {
-        err.textContent = e.message || 'Unlock failed';
+        say(e.message || 'Unlock failed');
       }
       btn.disabled = false; btn.textContent = 'Unlock';
       pin.reset();
@@ -423,12 +477,15 @@ export function renderLock(c, root) {
 /* recovery from lock screen */
 function renderRecover(c, root) {
   const ta = h('textarea', { class: 'nb-textarea', rows: 4, placeholder: 'Paste your 24-word recovery key' });
-  const np = pinInput({ autoFocus: false });
+  const np = pinInput({ autoFocus: false, onSubmit: () => np2.cells[0].focus() });
+  const np2 = pinInput({ autoFocus: false });
   const btn = h('button', { class: 'nb-btn nb-btn-primary nb-btn-block', text: 'Recover & set new PIN' });
-  np.setOnSubmit(() => { if (np.value.length === 4) btn.click(); });
+  // Submit from the confirm box. One typo here would lock the user out of their own new PIN.
+  np2.setOnSubmit(() => { if (np2.value.length === 4) btn.click(); });
   btn.addEventListener('click', async () => {
     if (!ta.value.trim()) return toast('Paste your recovery key first', 'error');
     if (np.value.length < SECURITY.MIN_MASTER_PASSWORD_LENGTH) return toast('New PIN needs 4 digits', 'error');
+    if (np.value !== np2.value) { np2.shake(); np2.reset(); return toast('PINs do not match', 'error'); }
     btn.disabled = true; btn.textContent = 'Recovering…';
     try {
       await ctx.vault.recoverWithMnemonic(ta.value);
@@ -452,6 +509,8 @@ function renderRecover(c, root) {
     ta,
     h('div', { class: 'nb-label', style: { marginTop: '16px' }, text: 'New master PIN' }),
     np.el,
+    h('div', { class: 'nb-label', style: { marginTop: '12px' }, text: 'Confirm new PIN' }),
+    np2.el,
     h('div', { style: { height: '18px' } }),
     btn,
   ));

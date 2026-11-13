@@ -74,6 +74,15 @@
   --success: #34c79a;
   --danger: #ef5e73;
   --warning: #f5a623;
+  /* Text-safe versions (4.5:1 on white). Inline styles in the app use these names. */
+  --nb-danger: #c0283f;
+  --nb-success: #15803d;
+  --nb-warning: #a15c00;
+  /* Older inline styles in the app call the same sizes by their nb- names. One source: the plain tokens. */
+  --nb-fs-xs: var(--fs-xs); --nb-fs-sm: var(--fs-sm); --nb-fs-md: var(--fs-md);
+  --nb-fs-lg: var(--fs-lg); --nb-fs-2xl: var(--fs-2xl);
+  --nb-r-lg: var(--r-lg);
+  --nb-font-display: var(--font-display);
 
   /* ---- Radii — the signature trait ---- */
   --r-sm: 12px;
@@ -118,7 +127,6 @@
   --glow-violet: var(--accent-glow);
   --ring-glow: 0 0 0 3px rgba(101, 82, 217, 0.18);
   --scrim: rgba(28, 28, 46, 0.35);
-  --aurora-opacity: 1;
   --vs-brand: var(--accent);
   --vs-success: var(--success);
   --vs-warning: var(--warning);

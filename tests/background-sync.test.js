@@ -78,7 +78,12 @@ test('the factory finds the user, token and per-account cursor', async () => {
   assert.equal(await sync.getLastSyncAt(), null, 'another account has its own cursor');
 });
 
-test('a token that cannot be fetched is treated as signed out, not as a crash', async () => {
+test('a token that cannot be fetched is a network problem, not a crash and not "signed out"', async () => {
   const sync = createCloudSync({ store: new MemoryStorage(), projectId: 'p', getUser: async () => ({ uid: 'u', getIdToken: async () => { throw new Error('offline'); } }) });
+  await assert.rejects(() => sync.cloud.getToken(), { code: 'NETWORK' });
+});
+
+test('no user at all is signed out', async () => {
+  const sync = createCloudSync({ store: new MemoryStorage(), projectId: 'p', getUser: async () => { throw new Error('boom'); } });
   assert.equal(await sync.cloud.getToken(), null);
 });

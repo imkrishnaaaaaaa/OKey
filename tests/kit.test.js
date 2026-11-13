@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { installFakeDom } from './helpers.js';
 
 const dom = installFakeDom();
-const { h, openModal, closeModal, confirmModal, copyValue, setClipboardPolicy, dropdown } = await import('../src/ui/kit.js');
+const { switchRow: __swr, h, toast, openModal, closeModal, confirmModal, copyValue, setClipboardPolicy, dropdown } = await import('../src/ui/kit.js');
 
 const overlays = () => dom.body.children.filter((c) => c.className === 'nb-overlay');
 const button = (label) => dom.body.find((n) => n.tag === 'button' && n.textContent === label);
@@ -182,4 +182,107 @@ test('an open dropdown closes on a click outside, and cleans up if its screen wa
   dd.el.remove();            // the screen changes while it is open
   dom.dispatch('click', { target: dom.body });
   assert.equal(dom.listenerCount('click'), before);
+});
+
+test('a copy that must stay (recovery words) cancels the remote clear of the older copy', async () => {
+  mock.timers.enable({ apis: ['setTimeout'] });
+  const board = fakeClipboard();
+  const calls = [];
+  setClipboardPolicy({ seconds: () => 30, remote: () => calls.push('schedule'), cancel: () => calls.push('cancel') });
+  await copyValue('password');
+  await copyValue('word1 word2', 'Copied', { clearAfter: false });
+  assert.deepEqual(calls, ['schedule', 'cancel']);
+  mock.timers.tick(30_000); await flush();
+  assert.equal(board.text, 'word1 word2');
+  mock.timers.reset();
+  setClipboardPolicy({ seconds: () => 30, remote: null, cancel: null });
+});
+
+// ---- dialog keyboard focus (F74) ----
+const keyOn = (key, extra = {}) => { let stopped = false; dom.dispatch('keydown', { key, preventDefault() { stopped = true; }, ...extra }); return stopped; };
+
+test('a dialog takes focus when it opens, traps Tab, and gives focus back on close', () => {
+  const opener = h('button', { text: 'open' });
+  dom.body.append(opener);
+  opener.focus();
+  const a = h('button', { text: 'A' });
+  const b = h('button', { text: 'B' });
+  const m = openModal([a, b]);
+  assert.equal(dom.activeElement, a, 'first control has focus');
+  b.focus();
+  assert.equal(keyOn('Tab'), true, 'Tab on the last control is caught');
+  assert.equal(dom.activeElement, a, 'and wraps to the first');
+  assert.equal(keyOn('Tab', { shiftKey: true }), true, 'Shift+Tab on the first control is caught');
+  assert.equal(dom.activeElement, b, 'and wraps to the last');
+  m.close();
+  assert.equal(dom.activeElement, opener, 'focus returns to the opener');
+});
+
+test('a destructive confirm starts on Cancel, so Enter cannot delete', () => {
+  confirmModal('Delete it?', { danger: true, confirmLabel: 'Delete' });
+  assert.equal(dom.activeElement.textContent, 'Cancel');
+  closeModal();
+});
+
+test('h() sets CSS custom properties with setProperty, so --av-hue really applies', () => {
+  const real = document.createElement;
+  const set = [];
+  document.createElement = (t) => { const el = real(t); el.style = { setProperty: (k, v) => set.push([k, v]) }; return el; };
+  try { h('div', { style: { '--av-hue': '200', color: 'red' } }); } finally { document.createElement = real; }
+  assert.deepEqual(set, [['--av-hue', '200']]);
+});
+
+// ---- profile photo (F102) ----
+test('the profile photo is asked for with no referrer, and falls back to the first letter if it fails', async () => {
+  const { avatarImage } = await import('../src/ui/kit.js');
+  const av = avatarImage('https://lh3.googleusercontent.com/a/x', 'M', { class: 'ok-acct-img' });
+  const img = av.find((n) => n.tag === 'img');
+  assert.equal(img.attrs.referrerpolicy, 'no-referrer', 'Google refuses the image when the page address is sent');
+  img.dispatch('error');
+  assert.equal(av.find((n) => n.tag === 'img'), null, 'the broken image is gone');
+  assert.match(av.textContent + av.children.map((c) => c.text ?? '').join(''), /M/, 'the letter shows instead');
+  const plain = avatarImage('', 'Q', { class: 'ok-acct-img' });
+  assert.equal(plain.find((n) => n.tag === 'img'), null);
+});
+
+// ---- one toast at a time (F112) ----
+test('the same message twice gives one pill, and a new message replaces the old one', () => {
+  mock.timers.enable({ apis: ['setTimeout'] });
+  try {
+    const pills = () => dom.body.findAll((n) => n.className?.startsWith?.('nb-toast ')).length;
+    dom.body.findAll((n) => n.className?.startsWith?.('nb-toast ')).forEach((n) => n.remove()); // leftovers of earlier tests
+    toast('Same', 'error'); toast('Same', 'error');
+    assert.equal(pills(), 1, 'same text: one pill');
+    toast('Different', 'info');
+    assert.equal(pills(), 1, 'a new message replaces the old pill');
+  } finally { mock.timers.reset(); }
+});
+
+test('dialogs have an accessible name: the heading, or the message of a confirm (F111)', () => {
+  const m = openModal([h('h3', { text: 'Change master PIN' }), h('p', { text: 'x' })]);
+  const heading = m.el.find((n) => n.tag === 'h3');
+  assert.ok(heading.id, 'the heading has an id');
+  assert.equal(m.el.attrs['aria-labelledby'], heading.id);
+  closeModal();
+  confirmModal('Delete this login?', { danger: true });
+  const dlg = dom.body.find((n) => n.attrs?.role === 'dialog');
+  assert.equal(dlg.attrs['aria-label'], 'Delete this login?');
+  closeModal();
+});
+
+test('timeAgo says how long ago in plain words', async () => {
+  const { timeAgo } = await import('../src/ui/kit.js');
+  const now = 1_000_000_000;
+  assert.equal(timeAgo(now - 20_000, now), 'just now');
+  assert.equal(timeAgo(now - 60_000, now), '1 min ago');
+  assert.equal(timeAgo(now - 5 * 60_000, now), '5 min ago');
+  assert.equal(timeAgo(now - 3 * 3_600_000, now), '3 hours ago');
+  assert.equal(timeAgo(now - 3 * 86_400_000, now), '3 days ago');
+  assert.equal(timeAgo(0, now), 'never');
+});
+
+test('a switch row carries the class the Settings card styles, so it lines up with the other rows (F113)', () => {
+  const row = switchRowFor();
+  assert.match(row.className, /ok-switch-row/);
+  function switchRowFor() { return __swr('Label', true, () => {}, 'hint'); }
 });

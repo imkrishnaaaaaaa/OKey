@@ -25,7 +25,7 @@
 
 /* toasts clear the footer */
 body:has(.ok-footer) .nb-toast-container {
-  bottom: calc(64px + env(safe-area-inset-bottom));
+  bottom: calc(136px + env(safe-area-inset-bottom)); /* above the footer and the primary button */
 }
 
 /* tablet: wider column for forms */

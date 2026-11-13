@@ -16,10 +16,14 @@ export function createFillSessions(storage, { ttlMs = TTL_MS, now = Date.now } =
   const key = (tabId) => `${PREFIX}${tabId}`;
 
   return {
-    /** `submitted`: the login form was already submitted once in this session. */
-    async set(tabId, origin, cred, { submitted = false } = {}) {
+    /**
+     * `submitted`: the login form was already submitted once in this session.
+     * `picked`: from the "Other logins" list (the worker may release it on a different site).
+     * `userClicked`: the user clicked this login in the picker (only then may OKey press Next or Sign in).
+     */
+    async set(tabId, origin, cred, { submitted = false, picked = false, userClicked = false } = {}) {
       if (!origin) throw new Error('A fill session needs the origin of the page');
-      await storage.set({ [key(tabId)]: { cred, origin, submitted, timestamp: now() } });
+      await storage.set({ [key(tabId)]: { cred, origin, submitted, picked, userClicked, timestamp: now() } });
     },
 
     /** The session for this tab, only if it is fresh and the page is on the same origin. */

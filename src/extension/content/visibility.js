@@ -60,7 +60,9 @@ export const pageApi = () => ({
   rect: (n) => n.getBoundingClientRect(),
   parent: (n) => n.parentElement,
   // An input inside a shadow root is reported as its host by elementFromPoint, so the host counts too.
-  contains: (a, b) => a.contains(b) || ((h) => !!h && (h === b || h.contains(b)))(a.getRootNode?.().host),
+  // A floating label drawn over the box counts as the box, because a click on a label goes to its input.
+  contains: (a, b) => a.contains(b) || ((h) => !!h && (h === b || h.contains(b)))(a.getRootNode?.().host)
+    || (!!b.closest && b.closest('label')?.control === a),
   at: (x, y) => document.elementFromPoint(x, y),
   view: { w: innerWidth, h: innerHeight, scrollX: scrollX, scrollY: scrollY },
 });

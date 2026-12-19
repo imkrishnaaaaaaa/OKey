@@ -4,20 +4,77 @@
 
 OKey is a zero-knowledge password and 2FA manager: a Chrome extension (MV3) and a PWA that share one core. Local-first, cloud sync optional, end-to-end encrypted (Argon2id PIN wrap, AES-256-GCM, 24-word recovery key). The cloud only ever sees ciphertext.
 
-Status date: 2026-11-13. Branch `before-final`. All changes below are staged, not committed.
+Status date: 2026-12-19. Branch `krishna/okey/release`, made from `origin/before-final` (commit `43a70c7`). The autofill fixes of 2026-12-19 are in the working tree, not committed.
+
+Branches:
+
+| Branch | What it holds |
+|---|---|
+| `krishna/okey/release` | The current work. Not pushed yet. |
+| `krishna/backup/pwa-july-local` | One commit from 2026-07-05 (`cbca596`, PWA mobile layout with a bottom nav). It was never pushed and was made before the November redesign, so it clashes with every file it touches. Kept so the work is not lost. |
+| `before-final` (local) | Still points at that July commit. `origin/before-final` is the November work. |
+| `main`, `master` | Old. `main` has only the first commit. |
 
 ---
 
-## Where things stand
+## Next steps, in order
+
+1. **Try the autofill fixes in real Chrome.** Nobody has run them in a browser yet. Run `npm run build`, reload OKey on `chrome://extensions`, then check each line of "Autofill check list" below.
+2. **Commit and push `krishna/okey/release`** once step 1 passes.
+3. **Decide about the July PWA layout** on `krishna/backup/pwa-july-local`. The November redesign does not have its bottom nav. Either copy the idea into the new `src/pwa/app.js` by hand, or delete the branch.
+4. **Split code boxes** (six boxes, one digit each). OKey shows no icon on them now, but it does not yet put one digit into each box during a fill session. Google uses one box, so Google is not affected.
+5. **Cloud work** (set aside by the owner on 2026-12-19): the "Not verified yet" items 1 to 3 and the Console steps.
+6. The milestones under "Pending work".
+
+### Autofill check list (step 1)
+
+Use a test login saved as `google.com`, with a TOTP secret, and a Google account that asks for a code.
+
+| Check | Expected |
+|---|---|
+| Open `accounts.google.com` with the vault locked, click the email box | The lock icon shows. A click on it asks for the PIN. |
+| Unlocked, click the lock icon once | The email is filled and "Next" is pressed (not "Forgot email?"). |
+| Password page | The password is filled and "Next" is pressed (not "Forgot password?"). |
+| 2-Step Verification page with the code box | The code is filled and "Next" is pressed (not "Try another way"). |
+| All three pages | Done within 60 seconds of the click. If the code page comes later, the session has ended and nothing is filled. Note how long it took. |
+| A site with six one-digit code boxes | No lock icon on the boxes. |
+| A login form where the Sign in button is grey until you type | OKey waits up to 1.5 seconds for it, then presses it. |
+| A page with a cookie banner that has "Accept and continue" | OKey never presses the banner button. |
+
+If a step fails, open DevTools on the page and look for the element OKey should have pressed. The button choice lives in `src/extension/content/submit-button.js` (the `GO` and `NOT` word lists).
+
+---
+
+## Autofill fixes (2026-12-19)
+
+The owner reported four problems: Google's login page was not recognised, the lock icon sat on small code boxes, fill and auto-submit did not work, and email then password then code logins were not handled. Causes and fixes:
+
+| Problem | Cause | Fix |
+|---|---|---|
+| Google email box had no icon | A box without a password box beside it got the icon only if OKey knew a login for the site. With the vault locked that answer was "no". | Locked now counts as "maybe", so the icon shows and a click asks for the PIN. |
+| One click opened the list instead of filling | One-click fill needed the exact host. A login saved as `google.com` is not the exact host of `accounts.google.com`. | New `oneClick` flag in `src/extension/background/credentials.js`: the login's domain is the page's host or a parent of it. A sibling such as `mail.google.com` still opens the list. Fill on page load still needs the exact host. |
+| Next was never pressed on Google | The button search went only 5 parents up. On Google "Next" is 13 parents above the email box, with "Forgot email?" and a hidden captcha button closer. | New `src/extension/content/submit-button.js`: climbs up to 15 parents and picks by the button's words. Waits up to 1.5 seconds for a disabled button to turn on. |
+| Empty password could be sent | When the password box sat outside the email box's form, OKey pressed Sign in after the email. | If a visible empty password box is on the page, OKey waits and the polling fills it, then presses Sign in. |
+| Google's code box was not seen | Google names it `totpPin`. The word check did not split camelCase, so "totp" was not found. | `isOtpFieldLike` splits camelCase names into words. |
+| Code page was not submitted | The code step shared the "already submitted" flag with the password step. | The fill guard has a third step, `code`, that submits once on its own. |
+| Lock icon on small code boxes | Boxes with `maxlength` 1 or 2 were treated as normal boxes, even as password boxes. | `isDigitBox` in `field-kinds.js`: no icon, never a password. No icon on any box narrower than 80 px. |
+| A floating label made a box "covered" | The covered-box check refused a box when its own label sat on top. | A `<label>` for that box counts as the box (`visibility.js`). |
+| "Filled by OKey" with nothing filled | The toast ran every time. | It now says "OKey found no box it could fill here". |
+
+Tests: 12 new tests in `tests/submit-button.test.js`, `tests/field-rules.test.js`, `tests/credentials.test.js` and `tests/visibility.test.js`. The Google test copies the button layout of the real `accounts.google.com` page.
+
+---
+
+## Where things stand (review round, 2026-11-13)
 
 The review round is finished. Findings F1 to F117 are closed: each one was fixed by the worker and verified by the reviewer, most of them in a real Chrome with real mouse and key events. The review log (`conversation.md`) is kept on disk only, it is in `.gitignore` because it holds test accounts and local paths.
 
-Checks on the staged state:
+Checks, updated 2026-12-19 on `krishna/okey/release`:
 
 | Check | Result |
 |---|---|
-| `npm test` | 406 pass |
-| `npm run test:rules` (Firestore emulator) | 8 pass |
+| `npm test` | 418 pass |
+| `npm run test:rules` (Firestore emulator) | 8 pass on 2026-11-13, not run again |
 | `npm run build` | green, `dist/extension` and `dist/pwa` |
 | Secrets | none staged, none in git history (`git log -S AIza` is empty) |
 
@@ -25,7 +82,7 @@ Checks on the staged state:
 
 | Area | What changed |
 |---|---|
-| Autofill safety | Fill only on a real user click. One single click fills the one exact match, a double click opens the picker. Auto-submit (on by default) only after a user click, once per step, never on page load. Hidden, faint, off-page or covered boxes are never filled. |
+| Autofill safety | Fill only on a real user click. One single click fills the one login saved for this host or a parent domain, a double click opens the picker. Auto-submit (on by default) only after a user click, once per step, never on page load. Hidden, faint, off-page or covered boxes are never filled. |
 | Page attacks | The badge lives in a closed shadow root with inline `!important` placement. A badge click counts only if the browser reports it visible (IntersectionObserver v2) and it keeps its own size. A pick in the picker counts only after the panel was visible for 300 ms. "Other logins" need a second "Fill anyway" step. A forged picker frame is answered only while a real panel is open. |
 | Generated passwords | The worker keeps a generated password for 10 minutes and the next page offers "Save the new password for <site>?". The page never sees it again. |
 | Click rule (popup and PWA) | Click the letter icon: copies the password, then opens the site. Click the row: opens the details. No double clicks. |
@@ -42,7 +99,7 @@ Nobody could run these here. They need a real signed-in account or a real site.
 1. **Real sync with a signed-in account.** The `limit` fix is proven only on the emulator. Sign in on the PWA and the extension, add a login on one, check it arrives on the other. Then check Firebase Console, Firestore, Data, `users/<uid>/entries/...`.
 2. **"Forgot your 24 words?" live.** Use a throwaway Google account, it really deletes everything.
 3. **Google sign-in inside the extension.** Needs the OAuth client below.
-4. **Autofill on real sites** (Google, ServiceNow and others) and two exact matches on one page.
+4. **Autofill on real sites** (Google, ServiceNow and others) and two matches on one page. See "Autofill check list" above.
 5. **Clipboard clear after the popup closes** (the worker's offscreen document).
 6. **Phones and touch.** Long press, coarse pointer sizes, PWA install.
 
@@ -80,6 +137,7 @@ All open as listed in `todo.md`: sharing and emergency access, more item types, 
 - The badge on web pages still uses the old padlock mark (`SVG_KEY` in `src/extension/content/content.js`).
 - Old logo files are unused now: `assets/okey-mark.svg`, `assets/logo.svg`, `assets/okey-icon-tile.svg`, `assets/okey-icon-maskable.svg`. Remove when ready.
 - In two-pane PWA the toast is centred on the window, not on the right pane.
+- Split code boxes (six boxes, one digit each) are not filled yet. See "Next steps" item 4.
 - A page that draws a sticky header over the badge makes badge clicks be refused until the badge is clear. This is the price of the covered-badge check.
 - The icon PNGs were rendered once from `assets/okey-orb.svg` with headless Chrome. There is no script in the repo for it. Re-render the same way if the mark changes.
 
@@ -164,6 +222,8 @@ The extension id is fixed by the `key` in `src/extension/manifest.json`: `fmegec
 | `firebase.json` | Rules path and emulator port for `npm run test:rules` and deploy |
 | `src/extension/background/service-worker.js` | Message gate, fill sessions, generated-password drafts, clipboard clear |
 | `src/extension/content/content.js` | Badge, fill, auto-submit, picker frame |
+| `src/extension/content/submit-button.js` | Which button OKey presses after a fill |
+| `src/extension/content/field-kinds.js`, `fill-guard.js` | Box types (login, code, digit) and the once-per-step submit rule |
 | `src/extension/content/badge-host.js`, `visibility.js` | Shadow-root badge and the visibility checks |
 | `src/extension/ui/views-auth.js` | Welcome, restore, start fresh, onboarding, lock |
 | `src/extension/ui/views-vault.js` | List, detail, edit, generator, settings |

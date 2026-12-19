@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { isReallyVisible, badgeLooksIntact } from '../src/extension/content/visibility.js';
+import { isReallyVisible, badgeLooksIntact, pageApi } from '../src/extension/content/visibility.js';
 
 /** A tiny page: each node has style, rect and parent. at(x, y) says which node is on top at a point. */
 function page(nodes, { topAt } = {}) {
@@ -138,4 +138,14 @@ test('a badge click needs the browser to have reported the badge visible (F117)'
   assert.match(content, /function badgeClickAllowed\(badge\) \{\s*\n\s*if \(badgeSeen\.get\(badge\) === true && badgeLooksIntact/);
   assert.match(content, /badgeObserver\?\.observe\(badge\)/);
   assert.match(content, /badgeObserver\?\.unobserve\(badge\)/);
+});
+
+test('a floating label drawn over a box counts as the box, any other cover does not', () => {
+  Object.assign(globalThis, { innerWidth: 1000, innerHeight: 800, scrollX: 0, scrollY: 0 });
+  const box = { contains: () => false, getRootNode: () => ({}) };
+  const node = (control) => ({ closest: (sel) => (sel === 'label' && control !== undefined ? { control } : null) });
+  const { contains } = pageApi();
+  assert.equal(contains(box, node(box)), true, 'its own <label for> sends the click to the box');
+  assert.equal(contains(box, node({})), false, 'a label of some other box');
+  assert.equal(contains(box, node(undefined)), false, 'a div laid over the box');
 });

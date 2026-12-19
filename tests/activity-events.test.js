@@ -33,7 +33,7 @@ test('the lock icon waits for a possible second click, ignores script clicks, an
   assert.match(content, /if \(!e\.isTrusted\) return;[\s\S]{0,80}onBadgeClick/);
   assert.match(content, /e\.shiftKey/);
   assert.match(content, /badgeAction\(\{/);
-  assert.match(content, /fillAndRememberCredential\(el, exact\[0\]\.id, false, true\)/, 'a click on the icon is a user click');
+  assert.match(content, /fillAndRememberCredential\(el, mine\[0\]\.id, false, true\)/, 'a click on the icon is a user click');
 });
 
 test('the content script uses the full visibility check before it fills any box (F93)', () => {

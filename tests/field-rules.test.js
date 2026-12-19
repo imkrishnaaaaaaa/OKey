@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { isOtpFieldLike, isNewPasswordField, looksLikeLoginBox, guessUsername } from '../src/extension/content/field-kinds.js';
+import { isOtpFieldLike, isNewPasswordField, looksLikeLoginBox, guessUsername, isDigitBox } from '../src/extension/content/field-kinds.js';
 import { createFillGuard, mayAutoSubmit, sessionWindowOpen, badgeAction } from '../src/extension/content/fill-guard.js';
 
 const input = (over = {}) => ({ tagName: 'INPUT', type: 'text', name: '', id: '', autocomplete: '', ...over });
@@ -160,4 +160,31 @@ test('the login name on a sign-up form is the first filled email or username box
   assert.equal(guessUsername([name]), '', 'a name box is not a login name');
   assert.equal(guessUsername([input({ name: 'username', value: 'ada' })]), 'ada');
   assert.equal(guessUsername([]), '');
+});
+
+test('camelCase code box names are split into words (Google names its 2FA box totpPin)', () => {
+  for (const over of [{ name: 'totpPin', id: 'totpPin' }, { name: 'otpCode' }, { id: 'mfaToken' }, { name: 'loginCode' }])
+    assert.equal(isOtpFieldLike(input({ type: 'tel', ...over })), true, JSON.stringify(over));
+  for (const over of [{ name: 'promoCode' }, { name: 'securityCode' }, { name: 'authenticationMethod' }, { name: 'phonePin' }])
+    assert.equal(isOtpFieldLike(input(over)), false, JSON.stringify(over));
+});
+
+test('a box for one or two characters is a digit box: no lock icon, no password', () => {
+  assert.equal(isDigitBox(input({ maxLength: 1 })), true, 'one digit of a split code');
+  assert.equal(isDigitBox(input({ type: 'password', maxLength: 1 })), true, 'one digit of a PIN');
+  assert.equal(isDigitBox(input({ maxLength: -1 })), false, 'no limit set (the browser says -1)');
+  assert.equal(isDigitBox(input({ maxLength: 64 })), false);
+  assert.equal(isDigitBox(input()), false);
+});
+
+test('email, password and 2FA code steps each submit once, so the code step is not blocked by the password step', () => {
+  const guard = createFillGuard();
+  guard.markSubmitted('username');
+  guard.markSubmitted('final');
+  assert.equal(guard.canSubmit('code'), true, 'the code page still gets its Next press');
+  guard.markSubmitted('code');
+  assert.equal(guard.canSubmit('code'), false, 'a wrong code is not sent again');
+  guard.reset();
+  assert.equal(guard.canSubmit('code'), true);
+  assert.equal(createFillGuard({ submitted: true }).canSubmit('code'), true, 'a restored session after the password page still allows the code');
 });

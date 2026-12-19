@@ -37,9 +37,11 @@ export function listSiteCredentials(vault, url) {
   const rankedIds = new Set(ranked.map((m) => m.id));
   return {
     // exact: the page's host is the login's own host (not a parent or sibling subdomain).
+    // oneClick: the login was saved for this host or a parent domain ("google.com" on
+    // accounts.google.com), so a click on the lock icon may fill it. A sibling (mail.google.com) may not.
     matches: ranked.map((m) => {
       const e = all.find((x) => x.id === m.id);
-      return e && { ...summary(e), exact: m.confidence >= 95 };
+      return e && { ...summary(e), exact: m.confidence >= 95, oneClick: m.confidence >= 80 };
     }).filter(Boolean),
     others: all.filter((e) => !rankedIds.has(e.id)).slice(0, OTHERS_SHOWN).map(summary),
   };

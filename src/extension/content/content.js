@@ -10,7 +10,8 @@
  */
 
 import { findFillTargets } from './fill-targets.js';
-import { isOtpFieldLike, isNewPasswordField, looksLikeLoginBox, guessUsername } from './field-kinds.js';
+import { isOtpFieldLike, isNewPasswordField, looksLikeLoginBox, guessUsername, isDigitBox } from './field-kinds.js';
+import { findSubmitButton, pageButtonApi } from './submit-button.js';
 import { createFillGuard, mayAutoSubmit, sessionWindowOpen, badgeAction } from './fill-guard.js';
 import { isReallyVisible, pageApi, badgeLooksIntact, visibleLongEnough } from './visibility.js';
 import { createBadgeHost, setHostStyle } from './badge-host.js';
@@ -77,7 +78,7 @@ const SVG_KEY =
   '</svg>';
 
 function isPasswordField(el) {
-  return el.tagName === 'INPUT' && el.type === 'password';
+  return el.tagName === 'INPUT' && el.type === 'password' && !isDigitBox(el);
 }
 function isUsernameField(el) {
   if (el.tagName !== 'INPUT') return false;
@@ -99,60 +100,15 @@ function isButtonLike(el) {
   return buttonKeywords.includes(val) || /log\s*in|sign\s*in|submit|continue|next|proceed|verify|confirm/i.test(val);
 }
 
-function findSubmitButton(anchorEl) {
-  const selectors = [
-    'button[jsname="LgbsSe"]', 'button.VfPpkd-LgbsSe',
-    'button[type="submit"]', 'input[type="submit"]',
-    'button[id*="login" i]', 'button[id*="signin" i]', 'button[id*="submit" i]', 'button[id*="next" i]', 'button[id*="continue" i]',
-    'input[type="button"][value*="Login" i]', 'input[type="button"][value*="Sign" i]', 'input[type="button"][value*="Next" i]', 'input[type="button"][value*="Continue" i]',
-    'button.btn-primary', 'button.button-primary', 'button.submit', 'button.login'
-  ];
-  const keywords = [/log\s*in/i, /sign\s*in/i, /next/i, /continue/i, /submit/i, /confirm/i, /verify/i];
-
-  // 1. Search up the DOM tree (up to 5 levels) to check the closest containers
-  let parent = anchorEl.parentElement;
-  for (let i = 0; i < 5 && parent; i++) {
-    // Check standard submit or matching selectors in the parent container
-    for (const sel of selectors) {
-      const btn = parent.querySelector(sel);
-      if (btn) return btn;
-    }
-    // Check all buttons inside the parent for matching text
-    const buttons = parent.querySelectorAll('button, input[type="button"], input[type="submit"], [role="button"]');
-    for (const btn of buttons) {
-      const text = btn.tagName === 'INPUT' ? btn.value : btn.textContent;
-      if (keywords.some(regex => regex.test(text))) {
-        return btn;
-      }
-    }
-    parent = parent.parentElement;
-  }
-
-  // 2. Fallback to anchorEl.form if exists
-  const form = anchorEl.form;
-  if (form) {
-    for (const sel of selectors) {
-      const btn = form.querySelector(sel);
-      if (btn) return btn;
-    }
-    const buttons = form.querySelectorAll('button, input[type="button"], input[type="submit"], [role="button"]');
-    for (const btn of buttons) {
-      const text = btn.tagName === 'INPUT' ? btn.value : btn.textContent;
-      if (keywords.some(regex => regex.test(text))) {
-        return btn;
-      }
-    }
-  }
-
-  // No page-wide search: a button far from this form is not this form's button.
-  return null;
-}
-
-function submitForm(anchorEl) {
-  const btn = findSubmitButton(anchorEl);
+function submitForm(anchorEl, triesLeft = 10) {
+  const btn = findSubmitButton(anchorEl, pageButtonApi());
   if (btn) {
-    // A disabled button is the site saying "not yet". Never force it open.
-    if (btn.disabled || btn.getAttribute('aria-disabled') === 'true') return;
+    // A disabled button is the site saying "not yet". Many sites enable it a moment after
+    // the value arrives, so wait up to 1.5 seconds for that. Never force it open.
+    if (btn.disabled || btn.getAttribute('aria-disabled') === 'true') {
+      if (triesLeft > 0) setTimeout(() => submitForm(anchorEl, triesLeft - 1), 150);
+      return;
+    }
     btn.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }));
     btn.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, cancelable: true }));
     btn.click();
@@ -170,9 +126,9 @@ function submitForm(anchorEl) {
 }
 
 /**
- * Auto-submit once per step of a login. 'username' is the first step of a
- * two-step login (no password box yet). 'final' is the password or code step,
- * and is remembered for later pages of the session.
+ * Auto-submit once per step of a login. 'username' is the email-first step (no
+ * password box yet). 'final' is the password step, remembered for later pages of
+ * the session. 'code' is the 2FA code step.
  */
 function submitOnce(el, step = 'final') {
   if (!mayAutoSubmit({ enabled: settings.autoSubmitEnabled, userClicked: activeSessionUserClicked, filled: true, allowed: guard.canSubmit(step) })) return;
@@ -194,7 +150,8 @@ function siteHasLogin() {
   if (!siteLoginAnswer || Date.now() - siteLoginAt > 10_000) {
     siteLoginAt = Date.now();
     siteLoginAnswer = chrome.runtime.sendMessage({ type: MSG.GET_SITE_CREDENTIALS })
-      .then((r) => !!r && !r.locked && !r.insecure && (r.matches?.length || 0) > 0)
+      // Locked: OKey cannot tell yet, so show the icon. A click on it asks for the PIN.
+      .then((r) => !!r && !r.insecure && (r.locked || (r.matches?.length || 0) > 0))
       .catch(() => false);
   }
   return siteLoginAnswer;
@@ -204,9 +161,9 @@ function attach(el, vouched = false) {
   if (tracked.has(el) || el.dataset.okeyIgnore) return;
   if (isButtonLike(el)) return;
 
-  // NEVER badge one-time-code inputs — filling happens as part of the
-  // credential fill, and a lock icon on an OTP box is pure noise (owner ask).
-  if (isTotpField(el)) { el.dataset.okeyIgnore = '1'; return; }
+  // Never badge a 2FA code box or one digit of a split code. OKey fills codes by itself
+  // during a fill session, and a lock icon on a small code box covers the digits.
+  if (isTotpField(el) || isDigitBox(el)) { el.dataset.okeyIgnore = '1'; return; }
 
   // Usernames only matter inside forms that also hold a password, which leaves out
   // search bars, newsletter boxes and comment fields. The exception is a box that
@@ -244,7 +201,8 @@ function attach(el, vouched = false) {
 
   const reposition = () => {
     const r = el.getBoundingClientRect();
-    if (r.width < 40 || r.height < 12 || el.offsetParent === null) { setHostStyle(badge, [['display', 'none']]); return; }
+    // Narrower than 80 px: the icon would cover what is typed, so leave the box alone.
+    if (r.width < 80 || r.height < 12 || el.offsetParent === null) { setHostStyle(badge, [['display', 'none']]); return; }
     const size = r.height < 30 ? 18 : 22; // scale to input — sized for circle badge
     setHostStyle(badge, [
       ['width', `${size}px`], ['height', `${size}px`],
@@ -457,10 +415,10 @@ function onBadgeClick(el, badge) {
 /** One exact match: fill it (and submit, as the setting says). Otherwise show the search view. */
 async function badgeSingleClick(el, badge) {
   const res = await chrome.runtime.sendMessage({ type: MSG.GET_SITE_CREDENTIALS }).catch(() => null);
-  const exact = (res?.matches || []).filter((m) => m.exact === true);
+  const mine = (res?.matches || []).filter((m) => m.oneClick === true);
   const locked = !res || res.locked || res.insecure;
-  if (badgeAction({ locked, exactCount: exact.length, double: false }) === 'fill') {
-    fillAndRememberCredential(el, exact[0].id, false, true); // a click on the icon is a user click
+  if (badgeAction({ locked, exactCount: mine.length, double: false }) === 'fill') {
+    fillAndRememberCredential(el, mine[0].id, false, true); // a click on the icon is a user click
   } else {
     openPanel(el, badge);
   }
@@ -712,9 +670,17 @@ async function fillAndRememberCredential(anchorEl, id, picked, userClicked = fal
   chrome.runtime.sendMessage({ type: MSG.SET_ACTIVE_FILLING_SESSION, cred, picked: activeSessionPicked, userClicked: activeSessionUserClicked }).catch(() => {});
   const { user, password } = fillCredential(anchorEl, cred);
   startAutofillPolling();
-  // Press Next or Sign in only when a box was really filled. No password box on this
-  // page yet means this is the username step of a two-step login.
-  if ((user && cred.username) || (password && cred.password)) submitOnce(anchorEl, password ? 'final' : 'username');
+  // Press Next or Sign in only when a box was really filled.
+  if (!(user && cred.username) && !(password && cred.password)) return;
+  // A visible password box outside this form: the polling fills it and presses Sign in.
+  // Pressing now would send the form with an empty password.
+  if (!password && passwordBoxWaiting()) return;
+  // No password box on the page yet means this is the email-first step.
+  submitOnce(anchorEl, password ? 'final' : 'username');
+}
+
+function passwordBoxWaiting() {
+  return [...document.querySelectorAll('input')].some((e) => isPasswordField(e) && pollFillable(e) && !e.value && !isNewPasswordField(e));
 }
 
 /** Fill the username, password and code boxes that belong to the clicked box. */
@@ -723,10 +689,11 @@ function fillCredential(anchorEl, cred) {
   const { user, password, totp } = findFillTargets(anchorEl, scope, {
     username: isUsernameField, password: isPasswordField, totp: isTotpField, fillable: isVisiblyFillable,
   });
-  if (user && cred.username) { guard.markFilled(user); setValue(user, cred.username); }
-  if (password && cred.password && !isNewPasswordField(password)) { guard.markFilled(password); setValue(password, cred.password); }
-  if (totp && cred.totpCode) { guard.markFilled(totp); setValue(totp, cred.totpCode); }
-  toast('Filled by OKey');
+  let any = false;
+  if (user && cred.username) { guard.markFilled(user); setValue(user, cred.username); any = true; }
+  if (password && cred.password && !isNewPasswordField(password)) { guard.markFilled(password); setValue(password, cred.password); any = true; }
+  if (totp && cred.totpCode) { guard.markFilled(totp); setValue(totp, cred.totpCode); any = true; }
+  toast(any ? 'Filled by OKey' : 'OKey found no box it could fill here');
   return { user, password, totp };
 }
 
@@ -808,7 +775,7 @@ function startAutofillPolling() {
         if (fresh?.totpCode) {
           setValue(el, fresh.totpCode);
           toast('Autofilled by OKey');
-          submitOnce(el);
+          submitOnce(el, 'code'); // its own step: the password step already submitted
         }
         endFillSession();
         return;

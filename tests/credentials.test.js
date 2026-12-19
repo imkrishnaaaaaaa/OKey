@@ -98,3 +98,17 @@ test('a match says whether the host is exact, so a load-time fill can skip sibli
   assert.equal(listSiteCredentials(v, 'https://accounts.example.com/login').matches[0].exact, true);
   assert.equal(listSiteCredentials(v, 'https://shop.example.com/login').matches[0].exact, false, 'a sibling subdomain still lists, but is not exact');
 });
+
+test('a click on the lock icon may fill a login saved for this host or a parent domain, not a sibling', async () => {
+  const v = new Vault(new MemoryStorage());
+  await v.setup('1234');
+  await v.addEntry({ siteName: 'Google', domain: 'google.com', username: 'me', password: 'P' });
+  const page = (url) => listSiteCredentials(v, url).matches[0];
+  assert.equal(page('https://accounts.google.com/v3/signin/identifier').oneClick, true, 'google.com covers accounts.google.com');
+  assert.equal(page('https://accounts.google.com/v3/signin/identifier').exact, false, 'a fill on page load still needs the exact host');
+
+  const w = new Vault(new MemoryStorage());
+  await w.setup('1234');
+  await w.addEntry({ siteName: 'Mail', domain: 'mail.google.com', username: 'me', password: 'P' });
+  assert.equal(listSiteCredentials(w, 'https://accounts.google.com/').matches[0].oneClick, false, 'a sibling subdomain needs a pick in the list');
+});

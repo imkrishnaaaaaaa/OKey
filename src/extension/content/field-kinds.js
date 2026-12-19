@@ -19,12 +19,23 @@ export function pageAutocomplete(el) {
   return el.dataset?.okeyAutocomplete ?? el.autocomplete ?? '';
 }
 
+// "totpPin" becomes "totp pin", so camelCase names split into words (Google's code box is totpPin).
+const words = (s) => String(s || '').replace(/([a-z0-9])([A-Z])/g, '$1 $2').toLowerCase();
+
 export function isOtpFieldLike(el) {
   if (el.tagName !== 'INPUT') return false;
   if (!['text', 'number', 'tel'].includes(el.type)) return false;
   if (pageAutocomplete(el) === 'one-time-code') return true;
-  const hay = `${el.name || ''} ${el.id || ''}`.toLowerCase();
+  const hay = `${words(el.name)} ${words(el.id)}`;
   return OTP_WORD.test(hay) || OTP_PHRASE.test(hay);
+}
+
+/**
+ * A box that holds one or two characters: one digit of a split code or PIN.
+ * It never gets the lock icon and never gets a whole password.
+ */
+export function isDigitBox(el) {
+  return el.maxLength > 0 && el.maxLength <= 2;
 }
 
 /** "Choose a new password" boxes must not be filled with the saved one. */

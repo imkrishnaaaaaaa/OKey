@@ -1,8 +1,9 @@
-# OKey 2.0 — Architecture
+# OKey: Architecture
 
-Zero-knowledge vault · Firebase Auth · Firestore sync · Nebula UI.
+Version `2.3.0`. Zero-knowledge vault, Firebase Auth, Firestore sync, light-only UI.
 The server is untrusted: it stores ciphertext plus non-sensitive metadata and
-can never read a single secret.
+can never read a single secret. Target platforms: Chrome extension (MV3), PWA
+(Cloudflare Pages), and future Android wrapper (Capacitor).
 
 ---
 
@@ -78,16 +79,23 @@ order:   meta check → pull → merge → push → save ledger → move cursor
 meta:    CloudSync._syncMeta(uid) runs first, once per account + salt + recoveryVersion
            - other salt in the cloud            → VAULT_EXISTS, nothing is written
            - cloud recoveryVersion is higher    → copy its wrappedRecovery here, never push over it
-           - no meta / legacy wrappedMaster / our recoveryVersion is higher → upload ours
+           - no meta                            → create-only write (currentDocument.exists=false)
+           - legacy wrappedMaster or higher local recoveryVersion → compare-and-set update (currentDocument.updateTime)
+           - on CONFLICT, re-read meta once and decide again
 pull:    runQuery entries where syncedAt >= cursor, ordered by syncedAt, 500 per page → mergeRemoteRecords()
            syncedAt is set by Firestore (updateTransforms REQUEST_TIME), so no device clock is involved.
            Entries from one commit share a syncedAt: a page must stay bigger than one commit (50 writes).
            The cursor is the last syncedAt seen (okey_sync_cursor_<uid>).
 push:    ledger okey_pushed_<uid> (id → "version:updatedAt") says what the cloud holds.
            Only entries that differ from it are sent, in :commit batches of 50 (full-document writes).
+prune:   after saving the ledger and moving the cursor, tombstones older than 30 days
+           (SYNC.TOMBSTONE_RETENTION_DAYS) are dropped locally and best-effort deleted from Firestore.
 failure: any failed step throws before the cursor moves. The next sync repeats the same work.
            There is no offline queue and no realtime listener.
-merge:   last-writer-wins by (version, updatedAt)
+merge:   last-writer-wins by (version, updatedAt, updatedBy device id)
+rekey:   Vault.rekey() generates a new DEK and salt, re-encrypts every entry, then
+           CloudSync.rekeyCloud() deletes vault/meta, recreates it (mustNotExist), pushes all entries,
+           and resets the cursor to SYNC_EPOCH.
 ```
 
 New device: sign in → type the 24 words → choose a local PIN (`restoreFromCloud` →
@@ -110,38 +118,19 @@ users/{uid}/entries/{id}
   // Own collection, not under vault/. Firestore doc paths need an even
   // segment count, so users/{uid}/vault/entries/{id} is not a valid doc path.
   id: string · domain: string · folder: string · entryType: "password"|"totp"
-  version: number · isDeleted: bool · updatedAt: ts
+  version: number · isDeleted: bool · updatedAt: ts · updatedBy: string
   displayOrder: number · isPinned: bool · payload: string  // GCM b64, ≤100KB
 ```
 
 ## 7 · Security rules (shipped as `firestore.rules`)
 
-```
-rules_version = '2';
-service cloud.firestore {
-  match /databases/{db}/documents {
-    function isOwner(uid) { return request.auth != null && request.auth.uid == uid; }
+See [firestore.rules](../firestore.rules) for the live ruleset tested by
+`npm run test:rules` (`tests/rules/firestore-rules.test.mjs`). Summary:
 
-    match /users/{uid} {
-      allow get, update: if isOwner(uid);
-      allow create: if isOwner(uid) && request.resource.data.keys().hasOnly(['email','createdAt','displayName']);
-      allow delete: if false; // account deletion handled out-of-band
-
-      match /vault/{docId} {
-        allow read, delete: if isOwner(uid);
-        allow create, update: if isOwner(uid)
-          && !request.resource.data.keys().hasAny(['wrappedMaster']);
-      }
-
-      match /entries/{entryId} {
-        allow read, delete: if isOwner(uid);
-        allow create, update: if isOwner(uid)
-          && request.resource.data.get('payload', '').size() <= 102400;
-      }
-    }
-  }
-}
-```
+- Every path under `users/{uid}` requires `request.auth.uid == uid`.
+- `users/{uid}` allows `get`, constrained `create`, `update`, and owner `delete` (for in-app account deletion after re-authentication).
+- `users/{uid}/vault/{docId}` allows only `meta` and `settings`, rejects `wrappedMaster`, caps keys and field sizes, blocks lower `recoveryVersion`, and blocks changing `salt` in place.
+- `users/{uid}/entries/{entryId}` requires `d.id == entryId`, string `payload` up to 102,400 chars, integer `version`, and blocks lower `version` updates.
 
 ## 8 · Module boundaries
 

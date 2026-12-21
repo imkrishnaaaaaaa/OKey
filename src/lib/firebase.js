@@ -14,6 +14,7 @@ import {
   getAuth, initializeAuth, indexedDBLocalPersistence, onAuthStateChanged, signInWithPopup, signInWithRedirect,
   getRedirectResult, GoogleAuthProvider, signInWithCredential,
   createUserWithEmailAndPassword, signInWithEmailAndPassword, signOut,
+  EmailAuthProvider, reauthenticateWithCredential, reauthenticateWithPopup, deleteUser,
 } from 'firebase/auth';
 import { FIREBASE_CONFIG, GOOGLE_EXTENSION_CLIENT_ID } from './firebase-config.js';
 import { isExtensionContext, googleSignInAvailable, signInGoogleViaWindow } from './google-auth.js';
@@ -134,6 +135,46 @@ export async function signOutUser() {
   if (auth) await signOut(auth);
 }
 
+/** Provider IDs on the signed-in account (for example 'password' or 'google.com'). */
+export function getAuthProviders() {
+  if (!auth?.currentUser) return [];
+  return (auth.currentUser.providerData || []).map((p) => p.providerId);
+}
+
+/**
+ * Confirm the signed-in user before account deletion.
+ * Firebase refuses deleteUser() without a fresh sign-in.
+ */
+export async function reauthenticateUser({ password = '' } = {}) {
+  if (!auth?.currentUser) throw new Error('Not signed in');
+  const user = auth.currentUser;
+  const providers = getAuthProviders();
+  try {
+    if (providers.includes('password')) {
+      if (!password) throw new Error('Enter your account password to continue');
+      await reauthenticateWithCredential(user, EmailAuthProvider.credential(user.email, password));
+      return;
+    }
+    if (isExtensionContext()) {
+      throw new Error('Google re-login for account deletion is not available in the extension popup. Open the OKey web app to delete your account.');
+    }
+    await reauthenticateWithPopup(user, new GoogleAuthProvider());
+  } catch (e) {
+    if (e?.code) throw humanizeAuthError(e);
+    throw e;
+  }
+}
+
+/** Permanently delete the signed-in Firebase Auth user (call after reauthenticateUser). */
+export async function deleteAuthUser() {
+  if (!auth?.currentUser) throw new Error('Not signed in');
+  try {
+    await deleteUser(auth.currentUser);
+  } catch (e) {
+    throw humanizeAuthError(e);
+  }
+}
+
 function humanizeAuthError(e) {
   const code = e?.code || '';
   const map = {
@@ -151,6 +192,7 @@ function humanizeAuthError(e) {
     'auth/unauthorized-domain': 'This domain isn\'t authorized in the Firebase console yet',
     'auth/operation-not-allowed': 'Enable this sign-in method in the Firebase console',
     'auth/network-request-failed': 'Network trouble — check your connection',
+    'auth/requires-recent-login': 'Please sign in again before deleting your account',
   };
   return new Error(map[code] || 'Sign-in failed — check your connection');
 }

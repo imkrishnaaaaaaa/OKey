@@ -12,7 +12,7 @@ service cloud.firestore {
       allow create: if isOwner(uid)
         && request.resource.data.keys().hasOnly(['email', 'createdAt', 'displayName']);
       allow update: if isOwner(uid);
-      allow delete: if false; // account deletion handled out-of-band
+      allow delete: if isOwner(uid);
 
       // vault holds the meta and settings docs. The PIN wrap (wrappedMaster)
       // must never be stored here: a 4-digit PIN can be guessed offline.
@@ -35,6 +35,12 @@ service cloud.firestore {
         allow create: if isOwner(uid) && validEntry(entryId);
         allow update: if isOwner(uid) && validEntry(entryId)
           && request.resource.data.version >= resource.data.get('version', 0);
+      }
+
+      // Read-only device inventory (name, platform, last seen time). No secrets.
+      match /devices/{deviceId} {
+        allow read, delete: if isOwner(uid);
+        allow create, update: if isOwner(uid) && validDevice(deviceId);
       }
     }
 
@@ -61,6 +67,15 @@ service cloud.firestore {
         && d.id == entryId
         && d.payload is string && d.payload.size() <= 102400
         && d.version is int;
+    }
+
+    function validDevice(deviceId) {
+      let d = request.resource.data;
+      return d.keys().hasOnly(['id', 'name', 'platform', 'lastSeenAt'])
+        && d.id == deviceId
+        && d.name is string && d.name.size() <= 120
+        && d.platform is string && d.platform.size() <= 40
+        && d.lastSeenAt is string && d.lastSeenAt.size() <= 64;
     }
   }
 }

@@ -14,6 +14,9 @@ export const APP = Object.freeze({
   /** Bumped when an individual entry's schema changes. */
   ENTRY_SCHEMA_VERSION: 1,
   MAX_ENTRIES: 10000,
+  MAX_PASSWORD_HISTORY: 10,
+  MAX_ATTACHMENT_BYTES: 32000,
+  MAX_ATTACHMENTS: 3,
 });
 
 /**
@@ -116,6 +119,8 @@ export const DEFAULT_SETTINGS = Object.freeze({
   showRecents: true,
   recentsMaxCount: 10,
   faviconsEnabled: FAVICON.ENABLED,
+  breachCheckEnabled: false,
+  diagnosticsEnabled: false,
   autoSubmitEnabled: true, // a click on the lock icon is a deliberate action, so OKey presses Next or Sign in after it fills
   autoFillSingleMatch: false,
   theme: 'system',
@@ -148,16 +153,22 @@ export const STORAGE_KEYS = Object.freeze({
   THEME: 'okey_theme',
   SETUP_COMPLETE: 'okey_setup_complete',
   FAVICON_CACHE: 'okey_favicon_cache',
+  BREACH_CACHE: 'okey_breach_cache',
   BIOMETRIC_CRED_ID: 'okey_biometric_cred_id',
   BIOMETRIC_WRAPPED: 'okey_biometric_wrapped',
   SCHEMA_MIGRATED: 'okey_schema_migrated',
   FAILED_UNLOCK_ATTEMPTS: 'okey_failed_unlocks',
   PIN_UI_FAILURES: 'okey_pin_ui_failures',
   PIN_LOCKED_UNTIL: 'okey_pin_locked_until',
+  DEVICE_ID: 'okey_device_id',
+  DIAGNOSTICS_LOG: 'okey_diagnostics_log',
 });
 
 export const ENTRY_TYPES = Object.freeze({
   PASSWORD: 'password',
   TOTP: 'totp',
+  NOTE: 'note',
+  CARD: 'card',
+  IDENTITY: 'identity',
 });
 

@@ -37,3 +37,36 @@ body:has(.ok-footer) .nb-toast-container {
 @media (min-width: 1000px) {
   .pwa-shell { max-width: none; width: 100%; }
 }
+
+/* status, install, and update banners (fixed overlay so shell stays 100dvh) */
+.ok-pwa-bars {
+  position: fixed;
+  top: max(8px, env(safe-area-inset-top));
+  left: 50%;
+  transform: translateX(-50%);
+  width: calc(100% - 24px);
+  max-width: 480px;
+  z-index: 950;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.ok-pwa-bars:empty { display: none; }
+.ok-pwa-bar[hidden] { display: none; }
+.ok-pwa-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 12px;
+  border-radius: var(--r-md);
+  background: var(--surface);
+  box-shadow: var(--shadow-1);
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  color: var(--text);
+}
+.ok-pwa-offline { background: rgba(217, 130, 0, 0.14); color: #8c5300; }
+.ok-pwa-update { background: var(--accent-soft); color: var(--accent-strong); }
+.ok-pwa-bar-text { flex: 1; min-width: 0; line-height: 1.4; }
+.ok-pwa-bar-actions { display: flex; align-items: center; gap: 8px; flex: 0 0 auto; }

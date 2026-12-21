@@ -19,3 +19,5 @@
  * (extension: chrome.storage.session; PWA: in-memory + sessionStorage marker).
  * Same shape as StorageAdapter.
  */
+
+export {};

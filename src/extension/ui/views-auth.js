@@ -10,6 +10,7 @@ import { h, clear, toast, buzz, pinInput, keyholeOrb } from '../../ui/kit.js';
 import { recoveryReveal } from '../../ui/recovery-ui.js';
 import { restoreFromBackup } from '../../core/backup-restore.js';
 import { wrongPinMessage } from '../../core/pin-messages.js';
+import { hasBiometricUnlock, isWebAuthnSupported, unlockWithBiometric } from '../../core/biometric.js';
 import { I } from '../../ui/icons.js';
 import { setView, goHome, trySync, ctx, resetIdle } from '../../ui/app-core.js';
 import { cacheDek } from '../../ui/session-neutral.js';
@@ -461,6 +462,34 @@ export function renderLock(c, root) {
     }
   }
 
+  const bioBtn = h('button', {
+    class: 'nb-btn nb-btn-glass nb-btn-block',
+    style: { marginTop: '10px', display: 'none' },
+    text: 'Use biometric unlock',
+    onclick: async () => {
+      if (busy) return;
+      busy = true;
+      say('');
+      try {
+        const dek = await unlockWithBiometric({ store: local() });
+        try { await ctx.vault.unlockWithDek(dek); } finally { dek.fill(0); }
+        await clearFailures();
+        await cacheDek(ctx.vault.exportDek(), ctx.settings.autoLockTimeout);
+        resetIdle();
+        orb.success();
+        goHome();
+        trySync().catch(() => {});
+      } catch (e) {
+        busy = false;
+        orb.fail();
+        say(e.message || 'Biometric unlock failed. Use your PIN instead.');
+      }
+    },
+  });
+  if (isWebAuthnSupported()) {
+    hasBiometricUnlock(local()).then((ok) => { if (ok) bioBtn.style.display = ''; }).catch(() => {});
+  }
+
   root.append(h('div', { class: 'ok-fullscreen', style: { justifyContent: 'center' } },
     orb.el,
     h('h1', { class: 'text-hero', style: { fontSize: 'var(--nb-fs-2xl)', textAlign: 'center', margin: '26px 0 6px', letterSpacing: '-.02em' }, text: greeting }),
@@ -469,6 +498,7 @@ export function renderLock(c, root) {
     err,
     h('div', { style: { height: '16px' } }),
     btn,
+    bioBtn,
     h('button', { class: 'nb-btn nb-btn-ghost nb-btn-block', style: { marginTop: '10px' }, text: 'Use recovery key',
       onclick: () => renderRecover(c, root) }),
   ));

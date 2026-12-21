@@ -1,3 +1,5 @@
+> Historical spec (2026-12-21): All pending tasks now live in [BACKLOG.md](BACKLOG.md). Current design is light-only (no dark mode ships, and the old dark charcoal base ramp below is stale). Current version is `2.3.0`.
+
 # OKEY 2.0 — PRODUCT SPEC ("Nebula")
 
 Status: APPROVED by owner 2026-08-23 · This file replaces the v1 audit entirely.

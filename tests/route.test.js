@@ -9,6 +9,8 @@ test('each unlocked screen has an address', () => {
   assert.equal(hashFor('edit', []), '#/new');
   assert.equal(hashFor('generator'), '#/generator');
   assert.equal(hashFor('settings'), '#/settings');
+  assert.equal(hashFor('health'), '#/health');
+  assert.equal(hashFor('diagnostics'), '#/diagnostics');
 });
 
 test('screens before the vault is open have no address', () => {
@@ -16,7 +18,7 @@ test('screens before the vault is open have no address', () => {
 });
 
 test('an address gives back the same screen and id', () => {
-  for (const [view, args] of [['list', []], ['detail', ['abc']], ['edit', ['abc']], ['edit', []], ['generator', []], ['settings', []]]) {
+  for (const [view, args] of [['list', []], ['detail', ['abc']], ['edit', ['abc']], ['edit', []], ['generator', []], ['settings', []], ['health', []], ['diagnostics', []]]) {
     assert.deepEqual(viewFromHash(hashFor(view, args)), { view, args }, view);
   }
 });

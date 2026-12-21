@@ -126,8 +126,8 @@ export async function deriveKek(secret, salt, params = null) {
 async function derivePbkdf2(secretBytes, salt, params) {
   const iterations = params?.iterations ?? KDF.PBKDF2_ITERATIONS;
   const hash = params?.hash ?? KDF.PBKDF2_HASH;
-  const base = await globalThis.crypto.subtle.importKey('raw', secretBytes, 'PBKDF2', false, ['deriveBits']);
-  const bits = await globalThis.crypto.subtle.deriveBits({ name: 'PBKDF2', salt, iterations, hash }, base, 256);
+  const base = await globalThis.crypto.subtle.importKey('raw', /** @type {Uint8Array<ArrayBuffer>} */ (secretBytes), 'PBKDF2', false, ['deriveBits']);
+  const bits = await globalThis.crypto.subtle.deriveBits({ name: 'PBKDF2', salt: /** @type {Uint8Array<ArrayBuffer>} */ (salt), iterations, hash }, base, 256);
   return { kek: new Uint8Array(bits), kdfParams: { type: 'pbkdf2', iterations, hash } };
 }
 
@@ -145,14 +145,15 @@ export function _resetArgon2Probe() {
  */
 export function cleanKdfParams(p) {
   if (!p || typeof p !== 'object') return null;
+  const o = /** @type {Record<string, any>} */ (p);
   const int = (v, lo, hi) => Number.isInteger(v) && v >= lo && v <= hi;
-  if (p.type === 'argon2id') {
-    if (!int(p.time, 2, 20) || !int(p.memoryKiB, 19456, 1048576) || !int(p.parallelism, 1, 8)) return null;
-    return { type: 'argon2id', time: p.time, memoryKiB: p.memoryKiB, parallelism: p.parallelism };
+  if (o.type === 'argon2id') {
+    if (!int(o.time, 2, 20) || !int(o.memoryKiB, 19456, 1048576) || !int(o.parallelism, 1, 8)) return null;
+    return { type: 'argon2id', time: o.time, memoryKiB: o.memoryKiB, parallelism: o.parallelism };
   }
-  if (p.type === 'pbkdf2') {
-    if (!int(p.iterations, 210000, 10_000_000)) return null;
-    return { type: 'pbkdf2', iterations: p.iterations, hash: KDF.PBKDF2_HASH };
+  if (o.type === 'pbkdf2') {
+    if (!int(o.iterations, 210000, 10_000_000)) return null;
+    return { type: 'pbkdf2', iterations: o.iterations, hash: KDF.PBKDF2_HASH };
   }
   return null;
 }

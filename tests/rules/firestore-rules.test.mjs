@@ -120,3 +120,29 @@ test('start fresh: the owner deletes the whole vault (entries over many pages); 
   await s.pushMeta(uid, { ...META, salt: 'NEW' }, { mustNotExist: true });
   assert.equal((await s.pullMeta(uid)).salt, 'NEW');
 });
+
+test('in-app account deletion: only the owner can delete their user doc', async () => {
+  const uid = freshUid();
+  const res = await fetch(`http://${HOST}/v1/projects/${PID}/databases/(default)/documents/users/${uid}`, {
+    method: 'POST', headers: { Authorization: `Bearer ${tokenFor(uid)}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ fields: { email: { stringValue: 'a@b.c' }, createdAt: { stringValue: new Date().toISOString() }, displayName: { stringValue: 'A' } } }),
+  });
+  assert.ok(res.status === 200 || res.status === 404 || res.status === 405);
+  await raw(uid, '', { fields: { email: { stringValue: 'a@b.c' }, createdAt: { stringValue: new Date().toISOString() }, displayName: { stringValue: 'A' } } });
+  await assert.rejects(storeFor('intruder').deleteUserDoc(uid), (e) => e.code === 'FORBIDDEN');
+  await storeFor(uid).deleteUserDoc(uid);
+});
+
+test('device list: owner can write and read own devices; intruder is refused', async () => {
+  const uid = freshUid();
+  const s = storeFor(uid);
+  const dev = { id: 'dev-1', name: 'Chrome Extension (macOS)', platform: 'macOS', lastSeenAt: new Date().toISOString() };
+  await s.pushDevice(uid, dev);
+  const list = await s.listDevices(uid);
+  assert.equal(list.length, 1);
+  assert.equal(list[0].id, 'dev-1');
+  await assert.rejects(storeFor('intruder').listDevices(uid), (e) => e.code === 'FORBIDDEN');
+  await assert.rejects(storeFor('intruder').pushDevice(uid, dev), (e) => e.code === 'FORBIDDEN');
+  await s.deleteDevices(uid);
+  assert.deepEqual(await s.listDevices(uid), []);
+});

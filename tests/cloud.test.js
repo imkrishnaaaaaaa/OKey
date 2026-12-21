@@ -105,7 +105,7 @@ test('runQuery delta maps documents to at-rest records and returns the last sync
     { done: true },
   ]));
   const { records, cursor } = await store.pullEntriesDelta(UID, '2030-01-01T00:00:00.000Z');
-  assert.deepEqual(records, [{ id: 'abc', domain: 'x.com', version: 3, isDeleted: false, updatedAt: '2026-02-01T00:00:00.000Z', displayOrder: 1, isPinned: false, folder: '', entryType: 'password', payload: 'P', syncedAt: '2030-01-01T00:00:05.250Z' }]);
+  assert.deepEqual(records, [{ id: 'abc', domain: 'x.com', version: 3, isDeleted: false, updatedAt: '2026-02-01T00:00:00.000Z', updatedBy: '', displayOrder: 1, isPinned: false, folder: '', entryType: 'password', payload: 'P', syncedAt: '2030-01-01T00:00:05.250Z' }]);
   assert.equal(cursor, '2030-01-01T00:00:05.250Z');
   const q = JSON.parse(calls[0].init.body).structuredQuery;
   assert.equal(q.where.fieldFilter.op, 'GREATER_THAN_OR_EQUAL');

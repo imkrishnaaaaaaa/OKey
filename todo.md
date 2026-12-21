@@ -1,3 +1,5 @@
+> Moved (2026-12-21): All pending tasks are now tracked in one place: [BACKLOG.md](BACKLOG.md). This file is kept only as historical context.
+
 # OKey - Remaining / Future Work
 
 Direction agreed on 2026-10-31:

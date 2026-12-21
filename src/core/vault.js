@@ -22,7 +22,7 @@
  *   Only `domain` is cleartext metadata (searchable, per product decision).
  */
 
-import { APP, STORAGE_KEYS, ENTRY_TYPES, SECURITY } from './constants.js';
+import { APP, STORAGE_KEYS, ENTRY_TYPES, SECURITY, SYNC } from './constants.js';
 import {
   generateDek, importAesKey, encryptJson, decryptJson, wrapKeyMaterial, unwrapKeyMaterial,
   generateSalt, secureWipe,
@@ -35,7 +35,7 @@ import { generateUuid, nowIso, deepClone } from './util.js';
 import { VaultLockedError, DecryptionError, ValidationError } from './errors.js';
 
 /** Fields kept cleartext in the at-rest record (everything else is encrypted). */
-const META_KEYS = ['id', 'domain', 'entryType', 'version', 'isDeleted', 'updatedAt', 'displayOrder', 'isPinned', 'folder'];
+const META_KEYS = ['id', 'domain', 'entryType', 'version', 'isDeleted', 'updatedAt', 'updatedBy', 'displayOrder', 'isPinned', 'folder'];
 
 // One promise line per storage object. See Vault._persist.
 const persistLines = new WeakMap();
@@ -50,6 +50,8 @@ export class Vault {
     /** id -> at-rest record we could not decrypt. Kept and written back so a save never erases them. */
     this._undecryptable = new Map();
     this._legacyIds = new Set(); // entries found without a sealed domain at unlock (see _resealLegacy)
+    this._prunedIds = new Set(); // tombstones intentionally removed so disk merge does not resurrect them
+    this._deviceIdCache = null;
     this._undecryptableNotice = 0;
     this._unlocked = false;
     /** @type {Uint8Array|null} */ this._salt = null;
@@ -128,7 +130,7 @@ export class Vault {
    * recovery wrap stays valid). Nothing is written if the words or PIN are bad.
    * @param {string} mnemonic the 24 recovery words
    * @param {string} newPin PIN for this device only; the cloud never sees it
-   * @param {{salt:string,kdfParams:Object,wrappedRecovery:string,formatVersion?:number}} metadata cloud meta
+   * @param {{salt:string,kdfParams:Object,wrappedRecovery:string,recoveryVersion?:number,formatVersion?:number}} metadata cloud meta
    * @param {Array} entries at-rest records from the cloud
    */
   async restoreWithRecovery(mnemonic, newPin, metadata, entries) {
@@ -244,14 +246,26 @@ export class Vault {
    * could change it. Seal them once, with a new version so the next sync uploads the sealed copy.
    * @private
    */
+  async _deviceId() {
+    if (this._deviceIdCache) return this._deviceIdCache;
+    const saved = (await this.storage.get(STORAGE_KEYS.DEVICE_ID))[STORAGE_KEYS.DEVICE_ID];
+    if (saved) { this._deviceIdCache = String(saved); return this._deviceIdCache; }
+    const id = generateUuid();
+    await this.storage.set({ [STORAGE_KEYS.DEVICE_ID]: id });
+    this._deviceIdCache = id;
+    return id;
+  }
+
   async _resealLegacy() {
     const ids = this._legacyIds;
     this._legacyIds = new Set();
     if (!ids.size) return;
+    const by = await this._deviceId();
     for (const e of this._entries) {
       if (!ids.has(e.id)) continue;
       e.version += 1;
       e.updatedAt = nowIso();
+      e.updatedBy = by;
     }
     await this._persist();
   }
@@ -386,6 +400,9 @@ export class Vault {
    */
   async rekey(masterPassword) {
     this._assertUnlocked();
+    if (this._undecryptable.size > 0) {
+      throw new ValidationError(`Cannot rekey while ${this._undecryptable.size} unreadable item(s) exist, because they cannot be re-encrypted.`);
+    }
     // Verify password before destructive op.
     const c = await this._loadContainer();
     const { kek: verifyKek } = await deriveKek(masterPassword, c.salt, c.kdfParams);
@@ -413,6 +430,13 @@ export class Vault {
     this._salt = salt;
     this._kdfParams = kdfParams;
     this._payloadCache.clear(); // force re-encryption of every entry
+    const by = await this._deviceId();
+    const ts = nowIso();
+    for (const e of this._entries) {
+      e.version += 1;
+      e.updatedAt = ts;
+      e.updatedBy = by;
+    }
 
     await this.storage.set({
       [STORAGE_KEYS.VAULT_SALT]: bytesToBase64(salt),
@@ -480,7 +504,7 @@ export class Vault {
       throw new ValidationError(`Maximum of ${APP.MAX_ENTRIES} entries reached`);
     }
     const entry = createEntry(
-      { ...data, displayOrder: data.displayOrder ?? this._entries.length },
+      { ...data, displayOrder: data.displayOrder ?? this._entries.length, updatedBy: await this._deviceId() },
       generateUuid,
       nowIso,
     );
@@ -501,11 +525,12 @@ export class Vault {
   async addEntries(list) {
     this._assertUnlocked();
     const failed = [];
+    const by = await this._deviceId();
     let added = 0;
     for (let index = 0; index < list.length; index++) {
       try {
         if (this._entries.filter((e) => !e.isDeleted).length >= APP.MAX_ENTRIES) throw new ValidationError(`Maximum of ${APP.MAX_ENTRIES} entries reached`);
-        const entry = createEntry({ ...list[index], displayOrder: list[index].displayOrder ?? this._entries.length }, generateUuid, nowIso);
+        const entry = createEntry({ ...list[index], displayOrder: list[index].displayOrder ?? this._entries.length, updatedBy: by }, generateUuid, nowIso);
         validateEntry(entry);
         assertFitsInCloud(entry);
         this._checkDuplicateName(entry.siteName);
@@ -524,8 +549,12 @@ export class Vault {
     this._assertUnlocked();
     const e = this._entries.find((x) => x.id === id && !x.isDeleted);
     if (!e) throw new ValidationError('Entry not found');
-    const merged = createEntry({ ...e, ...updates, id: e.id, createdAt: e.createdAt }, generateUuid, nowIso);
+    const merged = createEntry({ ...e, ...updates, id: e.id, createdAt: e.createdAt, passwordHistory: updates.passwordHistory ?? e.passwordHistory }, generateUuid, nowIso);
+    if (e.password && updates.password !== undefined && updates.password !== e.password) {
+      merged.passwordHistory = [{ password: e.password, changedAt: nowIso() }, ...(e.passwordHistory || [])].slice(0, APP.MAX_PASSWORD_HISTORY);
+    }
     merged.updatedAt = nowIso();
+    merged.updatedBy = await this._deviceId();
     merged.version = e.version + 1;
     validateEntry(merged);
     assertFitsInCloud(merged);
@@ -541,17 +570,18 @@ export class Vault {
     this._assertUnlocked();
     const e = this._entries.find((x) => x.id === id);
     if (!e) throw new ValidationError('Entry not found');
-    tombstone(e);
+    tombstone(e, await this._deviceId());
     await this._persist();
   }
 
   async deleteEntries(ids) {
     this._assertUnlocked();
     const set = new Set(ids);
+    const by = await this._deviceId();
     let changed = false;
     for (const e of this._entries) {
       if (set.has(e.id) && !e.isDeleted) {
-        tombstone(e);
+        tombstone(e, by);
         changed = true;
       }
     }
@@ -573,11 +603,13 @@ export class Vault {
 
   async reorderEntries(orderUpdates) {
     this._assertUnlocked();
+    const by = await this._deviceId();
     for (const { id, displayOrder } of orderUpdates) {
       const e = this._entries.find((x) => x.id === id);
       if (e) {
         e.displayOrder = displayOrder;
         e.updatedAt = nowIso();
+        e.updatedBy = by;
         e.version += 1;
       }
     }
@@ -627,8 +659,33 @@ export class Vault {
   }
 
   /**
-   * Merge remote records into the local vault (last-writer-wins by version then
-   * updatedAt). Remote payloads are decrypted with the shared DEK.
+   * Drop tombstones older than retentionDays so deleted entries do not pile up forever.
+   * Returns the removed ids so sync can hard-delete them from the cloud too.
+   */
+  async pruneTombstones({ retentionDays = SYNC.TOMBSTONE_RETENTION_DAYS, now = Date.now() } = {}) {
+    this._assertUnlocked();
+    const cutoff = now - retentionDays * 86400_000;
+    const removed = [];
+    const kept = [];
+    for (const e of this._entries) {
+      const ts = Date.parse(e.updatedAt || '');
+      if (e.isDeleted && Number.isFinite(ts) && ts < cutoff) {
+        removed.push(e.id);
+        this._prunedIds.add(e.id);
+        this._payloadCache.delete(e.id);
+      } else {
+        kept.push(e);
+      }
+    }
+    if (!removed.length) return [];
+    this._entries = kept;
+    await this._persist();
+    return removed;
+  }
+
+  /**
+   * Merge remote records into the local vault (last-writer-wins by version,
+   * updatedAt, then updatedBy device id). Remote payloads are decrypted with the shared DEK.
    * @param {Array} remoteRecords
    * @returns {Promise<{ applied: number }>}
    */
@@ -639,17 +696,15 @@ export class Vault {
     for (const rec of remoteRecords || []) {
       if (!rec || !rec.id) continue;
       const local = byId.get(rec.id);
-      const remoteNewer =
-        !local ||
-        rec.version > local.version ||
-        (rec.version === local.version && rec.updatedAt > local.updatedAt);
-      if (!remoteNewer) continue;
+      if (!isRemoteNewer(rec, local)) continue;
+      const before = local ? { v: local.version, at: local.updatedAt, by: local.updatedBy } : null;
       const info = {};
       const decoded = await this._recordToEntry(rec, info);
       if (!decoded) continue;
-      // The user may have saved while we were decrypting. Look again before replacing.
+      // The user may have saved while we were decrypting. Keep their fresh edit on a same-version tie.
       const now = byId.get(rec.id);
-      if (now && !(rec.version > now.version || (rec.version === now.version && rec.updatedAt > now.updatedAt))) continue;
+      if (now && before && (now.version !== before.v || now.updatedAt !== before.at || now.updatedBy !== before.by) && rec.version <= now.version) continue;
+      if (!isRemoteNewer(rec, now)) continue;
       this._undecryptable.delete(rec.id);
       // Keep the remote ciphertext, or _persist would write our old payload under the new version.
       if (info.legacy) this._payloadCache.delete(rec.id); else this._payloadCache.set(rec.id, { version: rec.version, record: rec });
@@ -726,6 +781,7 @@ export class Vault {
           version: rec.version,
           isDeleted: rec.isDeleted,
           updatedAt: rec.updatedAt,
+          updatedBy: rec.updatedBy,
           displayOrder: rec.displayOrder,
           isPinned: rec.isPinned,
           folder: rec.folder,
@@ -781,12 +837,13 @@ export class Vault {
     const { [STORAGE_KEYS.VAULT_DATA]: onDisk = [] } = await this.storage.get(STORAGE_KEYS.VAULT_DATA);
     const at = new Map(records.map((r, i) => [r.id, i]));
     for (const d of onDisk) {
-      if (!d?.id) continue;
+      if (!d?.id || this._prunedIds.has(d.id)) continue;
       if (!at.has(d.id)) { records.push(d); continue; }
       const ours = records[at.get(d.id)];
       if ((d.version || 0) > (ours.version || 0)) records[at.get(d.id)] = d;
     }
     await this.storage.set({ [STORAGE_KEYS.VAULT_DATA]: records });
+    this._prunedIds.clear();
   }
 
   _assertUnlocked() {
@@ -812,9 +869,9 @@ function withMeta(entry, payload) {
 /** Fields that go into the encrypted payload (everything not cleartext metadata). */
 function payloadFields(entry) {
   const { id, domain, siteName, nickname, tags, matchPatterns, isFavorite, createdAt, lastUsedAt,
-    username, password, totpSecret, totpDigits, totpPeriod, totpAlgorithm, notes, customFields, schemaVersion } = entry;
+    username, password, passwordHistory, totpSecret, totpDigits, totpPeriod, totpAlgorithm, notes, card, identity, attachments, customFields, schemaVersion } = entry;
   return { id, domain, siteName, nickname, tags, matchPatterns, isFavorite, createdAt, lastUsedAt,
-    username, password, totpSecret, totpDigits, totpPeriod, totpAlgorithm, notes, customFields, schemaVersion };
+    username, password, passwordHistory, totpSecret, totpDigits, totpPeriod, totpAlgorithm, notes, card, identity, attachments, customFields, schemaVersion };
 }
 
 // The cloud rules refuse a sealed payload over 102,400 characters. Base64 makes the
@@ -826,16 +883,27 @@ function assertFitsInCloud(entry) {
   const size = (v) => new TextEncoder().encode(JSON.stringify(v ?? '')).length;
   const total = size(payloadFields(entry));
   if (total <= MAX_JSON_BYTES) return;
-  const parts = { notes: entry.notes, password: entry.password, 'custom fields': entry.customFields, 'the authenticator secret': entry.totpSecret, username: entry.username };
+  const parts = { notes: entry.notes, password: entry.password, 'password history': entry.passwordHistory, attachments: entry.attachments, 'custom fields': entry.customFields, 'the authenticator secret': entry.totpSecret, username: entry.username };
   const [biggest] = Object.entries(parts).sort((a, b) => size(b[1]) - size(a[1]))[0];
   throw new ValidationError(`This login is too big to sync (${Math.round(total / 1000)} KB, the limit is about 74 KB). The biggest part is ${biggest}. Shorten it and save again.`);
 }
 
+/** True when a remote record beats the local one (version, updatedAt, then device id tie-break). */
+function isRemoteNewer(rec, local) {
+  if (!local) return true;
+  if (rec.version !== local.version) return rec.version > local.version;
+  const rAt = rec.updatedAt || '';
+  const lAt = local.updatedAt || '';
+  if (rAt !== lAt) return rAt > lAt;
+  return String(rec.updatedBy || '') > String(local.updatedBy || '');
+}
+
 /** A deleted entry stays only so other devices learn about the delete. It keeps no secret. */
-function tombstone(e) {
+function tombstone(e, updatedBy = '') {
   e.isDeleted = true;
-  e.username = ''; e.password = ''; e.notes = ''; e.totpSecret = ''; e.customFields = []; e.tags = [];
+  e.username = ''; e.password = ''; e.passwordHistory = []; e.notes = ''; e.card = null; e.identity = null; e.attachments = []; e.totpSecret = ''; e.customFields = []; e.tags = [];
   e.updatedAt = nowIso();
+  e.updatedBy = updatedBy;
   e.version += 1;
 }
 

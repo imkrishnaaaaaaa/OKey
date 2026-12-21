@@ -23,5 +23,7 @@ jobs:
           test -f dist/extension/picker/picker.html
           test -f dist/extension/offscreen/offscreen.html
           test -f dist/pwa/sw.js
+          test -f dist/pwa/_headers
+          node -e "const fs = require('fs'); const size = fs.statSync('dist/extension/popup/popup.js').size; const limit = 900 * 1024; console.log('popup.js bytes:', size, 'limit:', limit); if (size > limit) process.exit(1);"
       # Blocks on critical advisories only. High ones are listed but do not fail the run.
       - run: npm audit --omit=dev --audit-level=critical

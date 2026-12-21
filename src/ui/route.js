@@ -14,6 +14,8 @@ export function hashFor(view, args = []) {
     case 'edit': return args[0] ? `#/edit/${enc(args[0])}` : '#/new';
     case 'generator': return '#/generator';
     case 'settings': return '#/settings';
+    case 'health': return '#/health';
+    case 'diagnostics': return '#/diagnostics';
     default: return null;
   }
 }
@@ -25,6 +27,6 @@ export function viewFromHash(hash) {
   try { id = rawId ? decodeURIComponent(rawId) : ''; } catch { /* a broken escape is no id */ }
   if ((kind === 'item' || kind === 'edit') && id) return { view: kind === 'item' ? 'detail' : 'edit', args: [id] };
   if (kind === 'new') return { view: 'edit', args: [] };
-  if (kind === 'generator' || kind === 'settings') return { view: kind, args: [] };
+  if (kind === 'generator' || kind === 'settings' || kind === 'health' || kind === 'diagnostics') return { view: kind, args: [] };
   return { view: 'list', args: [] };
 }

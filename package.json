@@ -1,6 +1,6 @@
 {
   "name": "okey",
-  "version": "1.0.0",
+  "version": "2.3.0",
   "description": "OKey — A zero-knowledge password & 2FA manager. Chrome extension and PWA, end-to-end encrypted, synced through your own Firebase account.",
   "private": true,
   "type": "module",
@@ -8,6 +8,10 @@
     "build": "node build.mjs",
     "build:extension": "node build.mjs extension",
     "build:pwa": "node build.mjs pwa",
+    "checksums": "node scripts/checksums.mjs",
+    "check:contrast": "node scripts/check-contrast.mjs",
+    "package:extension": "node scripts/package-extension.mjs",
+    "typecheck": "tsc --noEmit",
     "watch": "node build.mjs --watch",
     "test": "node --test tests/*.test.js",
     "test:rules": "npx -y firebase-tools@14.27.0 emulators:exec --only firestore --project demo-okey \"node --test tests/rules/*.test.mjs\""

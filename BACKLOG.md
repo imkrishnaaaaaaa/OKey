@@ -1,0 +1,170 @@
+# OKey Backlog
+
+This is the single list of all pending work items for OKey. It combines open items from `HANDOFF.md`, `todo.md`, `revamp.md`, and `checklist.md`.
+
+Status date: `2026-12-21`. Active branch: `krishna/new-release` (created from commit `6e23761`, which already contains the 2026-12-19 autofill fixes).
+
+---
+
+## Progress
+
+Last counted on `2026-12-21`. Counts exclude section 6 (out of scope).
+
+| Section | Done | Pending | Total |
+|---|---:|---:|---:|
+| Done on 2026-12-21 (all batches) | 30 | 0 | 30 |
+| 1. Needs owner involvement | 0 | 22 (+8 sub-checks) | 22 (30 boxes) |
+| 2. Milestone 1 remaining | 0 | 2 | 2 |
+| 3. Milestone 2 (PWA and Android) | 0 | 9 | 9 |
+| 4. Milestone 3 (premium extras) | 0 | 0 | 0 |
+| 5. Engineering and cleanup | 0 | 2 | 2 |
+| **Total (top-level items)** | **30 (46%)** | **35 (54%)** | **65** |
+| **Total (all checkboxes)** | **30 (41%)** | **43 (59%)** | **73** |
+
+All offline code-level items that need no browser, localhost socket, Android SDK, or owner accounts/keys are done.
+Why not 75% yet: 75% is 48 of 64 items. The remaining 35 items need a real browser, localhost rules-emulator run, Android/Cloudflare/store accounts, or your decisions (I will not mark unfinished items done).
+
+---
+
+## Decisions made (2026-12-21)
+
+- **Single version number:** Picked `2.3.0` over `1.0.0`. Why: `src/core/constants.js` (`APP.VERSION`) was already at `2.3.0` and the product is OKey 2.x. `package.json`, `src/extension/manifest.json`, and `APP.VERSION` now match, guarded by `tests/version-sync.test.js`.
+- **Vault health entry point:** Placed Vault health inside `Settings > Security` (showing live issue count) over adding a sixth icon button to the main list header. Why: the extension popup is 420 px wide and already holds logo, add, generator, settings, and account chip. A sixth button would crowd it.
+- **Split OTP grouping:** `src/extension/content/split-otp.js` matches 4 to 8 contiguous empty single-digit boxes that share the same `parentElement`. Why: this avoids grabbing unrelated 1-character inputs on a page. Upgrade only if a real site wraps each digit box in its own container div.
+- **Rekey cloud strategy:** `CloudSync.rekeyCloud()` deletes `vault/meta`, recreates it with `mustNotExist: true`, pushes every re-encrypted record, and resets the sync cursor to `SYNC_EPOCH`. Why: `firestore.rules` refuses changing `salt` on an in-place update so a stale device cannot hijack a vault.
+- **Account deletion safety order:** `reauthenticateUser()` runs first, then `CloudSync.deleteAccount()` (entries, settings, meta, user doc), then `deleteAuthUser()`, then local wipe. Why: if re-authentication fails or is cancelled, zero cloud or local data is lost. Google re-authentication inside the extension popup is blocked by MV3 CSP, so Google users are directed to the PWA for deletion.
+- **Security email placeholder:** `SECURITY.md` uses `[REPLACE_WITH_SECURITY_EMAIL]` instead of inventing an email address.
+- **Device ID tie-break field:** Added `updatedBy` to entry cleartext metadata (stored in `STORAGE_KEYS.DEVICE_ID`). Existing `firestore.rules` allows up to 20 keys on entries, and entries now send 11 keys.
+- **Icon rendering script:** Added `scripts/render-icons.mjs` (`--check` verifies all 7 PNG icons exist; full run renders from `assets/okey-orb.svg` using installed headless Chrome).
+- **CI bundle check:** Added a 900 KB limit check for `dist/extension/popup/popup.js` and `dist/pwa/_headers` check to `.github/workflows/ci.yml`.
+- **Breach check privacy note:** `breachCheckEnabled` is device-only (default `false`). When turned on, only the first 5 characters of each password's SHA-1 hash are sent to `https://api.pwnedpasswords.com/range/` with `Add-Padding: true`.
+- **Password history storage:** Kept encrypted inside each entry's payload, capped at `APP.MAX_PASSWORD_HISTORY` (10), and wiped when an entry is deleted.
+- **Obsolete assets removed:** Deleted unreferenced `assets/icon-192.png`, `assets/icon-512.png`, and `assets/icon-512.webp`. Only `assets/okey-orb.svg` stays as the icon source.
+
+---
+
+## 1. Needs owner involvement (manual tests, console, decisions)
+
+### Autofill check in real Chrome
+- [ ] Build (`npm run build`), reload `dist/extension` on `chrome://extensions`, and test with a login saved as `google.com` that has a TOTP secret:
+  - [ ] Open `accounts.google.com` while locked: lock icon shows, clicking asks for PIN.
+  - [ ] Unlocked, single click fills email and presses Next (not Forgot email).
+  - [ ] Password page fills password and presses Next (not Forgot password).
+  - [ ] 2-Step Verification code page fills code and presses Next (not Try another way).
+  - [ ] All three steps finish within 60 seconds.
+  - [ ] A site with six one-digit code boxes shows no lock icon and fills one digit per box during a fill session.
+  - [ ] A login form whose Sign in button starts disabled waits up to 1.5 seconds, then presses it.
+  - [ ] A cookie banner with "Accept and continue" is never pressed.
+
+### Real account and device verification
+- [ ] **Real cloud sync:** Sign in on both PWA and extension, add a login on one, verify it arrives on the other and appears under `users/<uid>/entries/...` in Firestore Console.
+- [ ] **"Forgot your 24 words?" live:** Test with a throwaway Google account (it really deletes the cloud vault).
+- [ ] **In-app account deletion live:** Test with a throwaway account (both email/password and Google on PWA).
+- [ ] **Rekey flow live:** Test with a throwaway account and confirm a second device restores with the new 24 words.
+- [ ] **Google sign-in inside extension:** Test after adding the OAuth Client ID below.
+- [ ] **Autofill on ServiceNow and multi-match pages:** Check real sites with two saved logins on one host.
+- [ ] **Clipboard clear after popup closes:** Verify the worker offscreen document clears the clipboard.
+- [ ] **Phones and touch:** Verify long press, coarse pointer targets, and PWA install on real hardware.
+- [ ] **F60 screenshots:** Capture popup and phone screenshots if further design polish is needed.
+
+### Firebase and Google Cloud console (owner only)
+- [ ] Create Firestore database (production mode, region `asia-south1`) if not created yet.
+- [ ] Run `npm run test:rules` (needs Java 11+) and publish the updated `firestore.rules` (now allows owner `delete` on `/users/{uid}`).
+- [ ] Enable Google and Email/Password under Authentication and add the PWA domain to Authorized domains.
+- [ ] Restrict the browser web API key to `localhost:*`, the PWA domain, and `chrome-extension://fmegecgpmghgnlbjfanplfnmeoodkcpk/*` with Identity Toolkit, Token Service, and Cloud Firestore APIs only.
+- [ ] Optional later: enable Firebase App Check.
+- [ ] Create Google Cloud OAuth Web client for `https://fmegecgpmghgnlbjfanplfnmeoodkcpk.chromiumapp.org/`, set `GOOGLE_EXTENSION_CLIENT_ID` in `src/lib/firebase-config.local.js`, and safelist it in Firebase Console if needed.
+- [ ] Delete throwaway test accounts from Authentication > Users after testing.
+
+### Repo and branch decisions
+- [ ] Review, commit, and push the 2026-12-21 changes on `krishna/new-release` (only when you decide to).
+- [ ] Decide on `krishna/backup/pwa-july-local` (commit `cbca596` mobile bottom nav from July): port the idea into `src/pwa/app.js` or delete the branch.
+- [ ] Replace `[REPLACE_WITH_SECURITY_EMAIL]` in `SECURITY.md` with your real private contact email.
+- [ ] Check whether `background` clipboard clear permission (`clipboardRead` declined) stays as-is.
+- [ ] Decide whether to keep `dist/extension` bundle size checked in CI (900 KB cap is already added in `.github/workflows/ci.yml`).
+
+---
+
+## 2. Milestone 1 remaining (security and trust)
+
+- [ ] **Sticky header badge trade-off:** Revisit only if real sites trigger false covered-badge refusals under sticky headers.
+- [ ] **Playwright / real-browser UI test for new flows:** Verify Vault health, breach check, password history, Rekey modal, Device list modal, Delete account modal, biometric unlock, diagnostics, item types, and PWA install/update banners in a real browser (keyboard Tab/Esc trap, focus return, double clicks).
+
+---
+
+## 3. Milestone 2 (PWA and Android / Capacitor release)
+
+- [ ] **Cloudflare Pages deploy:** Guide ready (`docs/cloudflare-pages.md`). Still open: deploy `dist/pwa` (`okey.pages.dev`) and verify `_headers` in live response headers.
+- [ ] **Store-grade manifest screenshots:** Add real desktop/mobile `screenshots` and optional monochrome icon to `src/pwa/manifest.webmanifest` (the `id`, `lang`, `dir`, `display_override`, `launch_handler`, and `shortcuts` fields are done).
+- [ ] **Capacitor Android scaffold:** Config (`capacitor.config.json`), native bridge (`src/pwa/lib/native-bridge.js`), helper (`scripts/setup-android.mjs`), and guide (`docs/android-setup.md`) ready. Still open: install `@capacitor/*` on personal PC and run `node scripts/setup-android.mjs --init`.
+- [ ] **Signed APK and AAB:** Build debug APK, then signed release APK and AAB. Keep signing keys outside git.
+- [ ] **Native secure storage and biometrics:** Adapter hook (`selectSecureStorage`) ready in `src/pwa/lib/native-bridge.js`. Still open: install/wire Android Keystore and `BiometricPrompt` plugins in the Capacitor project.
+- [ ] **Store documents and assets:** Drafts written (`LICENSE`, `docs/privacy.md`, `docs/terms.md`). Still open: replace placeholders, add store screenshots and feature graphic.
+- [ ] **Chrome Web Store pack:** Zip script (`scripts/package-extension.mjs`) and draft (`docs/chrome-web-store.md`) done. Still open: screenshots and Web Store upload.
+- [ ] **Google Play pack:** Draft (`docs/google-play.md`) done. Still open: AAB, data safety form, content rating, privacy policy URL, and store listing upload.
+- [ ] **Ship order:** Sideload APK first for testing, then publish to Google Play.
+
+---
+
+## 4. Milestone 3 (premium extras)
+
+All code-level Milestone 3 items are completed in the third batch below. Live device testing (camera QR scan, screen readers, real WebAuthn hardware) stays in section 1 and section 2.
+
+---
+
+## 5. Engineering and cleanup
+
+- [ ] **Re-run `npm run test:rules` in CI or locally:** Verify the updated `users/{uid}` delete rule and `devices/{deviceId}` rules on the cached Firestore emulator (`cloud-firestore-emulator-v1.19.8.jar` is present; needs localhost loopback access outside the sandbox).
+- [ ] **Clean up old planning docs:** Once confirmed you no longer need separate `todo.md`, `revamp.md`, `checklist.md`, or `HANDOFF.md` history, archive or trim them.
+
+---
+
+## 6. Out of scope for now
+
+- SSO, SAML, SCIM, admin console, org policies, audit export, and compliance programs.
+- Storing website passkeys.
+- Native iOS app (PWA covers iOS for now).
+
+---
+
+## Done on 2026-12-21
+
+- [x] Split code box detection and filling (`src/extension/content/split-otp.js`, wired into `content.js`, `tests/split-otp.test.js`).
+- [x] Web-page badge updated to keyhole orb mark (`SVG_KEY` in `src/extension/content/content.js`).
+- [x] Removed 4 unused logo SVGs (`assets/logo.svg`, `assets/okey-icon-maskable.svg`, `assets/okey-icon-tile.svg`, `assets/okey-mark.svg`).
+- [x] Centered two-pane PWA toast on the right pane (`body.ok-has-split` in `src/ui/app-core.js` and `styles/nebula/screens.css`).
+- [x] Unified version number to `2.3.0` (`package.json`, `src/core/constants.js`, `src/extension/manifest.json`, `tests/version-sync.test.js`).
+- [x] Sync hardening: `updatedBy` device ID tie-break, `currentDocument.updateTime` compare-and-set on `vault/meta`, and 30-day tombstone pruning (`tests/sync-hardening.test.js`).
+- [x] Vault Health dashboard (`src/core/vault-health.js`, `src/extension/ui/views-health.js`, `#/health` route, Settings row, `tests/vault-health.test.js`, `tests/views-vault-m1.test.js`).
+- [x] Rekey vault screen with cloud meta delete-and-recreate (`openRekeyModal` in `views-vault.js`, `CloudSync.rekeyCloud`).
+- [x] In-app account deletion screen with re-authentication before deletion (`openDeleteAccountModal` in `views-vault.js`, `firebase.js`, `cloud.js`, `cloud-sync.js`, `firestore.rules`).
+- [x] Added `SECURITY.md`, `src/pwa/_headers` (copied in `build.mjs`), `scripts/checksums.mjs` (`npm run checksums`, `tests/checksums.test.js`), standalone `README.md`, and refreshed `docs/architecture.md`.
+- [x] Combined all pending markdown items into this `BACKLOG.md`.
+
+### Second batch on 2026-12-21
+
+- [x] Added fake-DOM tests for `openDeleteAccountModal` (`tests/delete-account-ui.test.js`), CI popup bundle size check (900 KB cap in `.github/workflows/ci.yml`), and `scripts/render-icons.mjs`.
+- [x] Upgraded `src/pwa/manifest.webmanifest` (`id`, `lang`, `dir`, `display_override`, `launch_handler`, `shortcuts`) and added offline, install, and SW update banners (`src/pwa/lib/pwa-ux.js`, `src/pwa/sw.js`, `src/pwa/app.js`, `src/pwa/app.css`, `tests/pwa-ux.test.js`).
+- [x] Added read-only device list under `users/{uid}/devices/{deviceId}` (`firestore.rules`, `cloud.js`, `cloud-sync.js`, `cloud-sync-factory.js`, `views-vault.js`, `tests/device-list.test.js`).
+- [x] Added opt-in HIBP k-anonymity breach check (`src/core/breach-check.js`, device-only `breachCheckEnabled` default off, Vault Health UI, `connect-src` CSP updates, `tests/breach-check.test.js`).
+- [x] Added encrypted `passwordHistory` per entry (capped at 10, wiped on delete, collapsible Detail view, `tests/password-history.test.js`).
+- [x] Removed obsolete unreferenced assets (`assets/icon-192.png`, `assets/icon-512.png`, `assets/icon-512.webp`).
+
+### Third batch on 2026-12-21
+
+- [x] Upgraded `src/extension/content/split-otp.js` for 4 to 8 single-digit boxes wrapped in individual sibling divs (`tests/split-otp.test.js`).
+- [x] Added signed release checksum step using keyless Sigstore `cosign sign-blob` in `.github/workflows/release.yml`.
+- [x] Added release pipeline (`.github/workflows/release.yml`) and `scripts/package-extension.mjs` (creates `dist/okey-extension-v2.3.0.zip`). Android APK/AAB step is documented for once `android/` exists.
+- [x] Added WebAuthn PRF-extension biometric quick unlock (`src/core/biometric.js`, Settings toggle, Lock screen button, `tests/biometric.test.js`; PIN stays fallback; refuses devices without PRF).
+- [x] Wrote secure sharing and emergency access design doc (`docs/sharing-design.md`).
+- [x] Added more item types: `note`, `card`, `identity`, and size-capped `attachments` up to 32 KB total (`constants.js`, `schema.js`, `vault.js`, `vault-health.js`, `views-vault.js`, `tests/item-types.test.js`).
+- [x] Added client-side 2FA QR image scanner using native `BarcodeDetector` (`src/core/qr-scan.js`, button in `renderEdit`, `tests/qr-scan.test.js`).
+- [x] Added WCAG 2.2 AA contrast checker script (`scripts/check-contrast.mjs`, all 10 token pairs pass) and dynamic `aria-label` updates on reveal toggles.
+- [x] Added lightweight i18n framework (`src/core/i18n.js`, `src/core/locales/en.js`, `tests/i18n.test.js`).
+- [x] Added opt-in local diagnostics (`src/core/diagnostics.js`, `src/extension/ui/views-diagnostics.js`, `#/diagnostics`, device-only `diagnosticsEnabled`, `recordSyncError` wiring, `tests/diagnostics.test.js`).
+- [x] Added 1Password CSV and KeePass CSV importers plus duplicate detection and merge UI (`src/core/import-export.js`, `views-vault.js`, `views-health.js`, `tests/duplicates-importers.test.js`).
+
+### Fourth batch on 2026-12-21
+
+- [x] Enabled TypeScript `checkJs` on `src/core/**/*.js`, `src/ui/route.js`, and `src/pwa/lib/native-bridge.js` (`tsconfig.json`, `npm run typecheck`, 0 errors). Also added entry attachment upload/download UI (`views-vault.js`, 32 KB max) and drafted `LICENSE`, `docs/privacy.md`, `docs/terms.md`, `docs/chrome-web-store.md`, and `docs/google-play.md`.
+- [x] Added offline PWA + Android prep: `src/pwa/lib/native-bridge.js` (deep links, hardware Back button, secure storage hook, `tests/native-bridge.test.js`), `sw.js` maskable icon caching, standalone mobile meta tags in `src/pwa/index.html`, `capacitor.config.json`, `scripts/setup-android.mjs`, `docs/android-setup.md`, and `docs/cloudflare-pages.md`.

@@ -115,6 +115,7 @@ export class CloudStore {
       throw new CloudError('The cloud copy of this vault has damaged settings. Restore from a backup file instead.', 'REMOTE');
     }
     delete m.kdfParamsRaw;
+    if (doc.updateTime) m.updateTime = doc.updateTime;
     return m;
   }
 
@@ -124,8 +125,10 @@ export class CloudStore {
    * wrap in the cloud could be brute-forced offline. Only the 24-word recovery
    * wrap leaves the device.
    * @param {{salt,kdfParams,wrappedRecovery,recoveryVersion,formatVersion}} meta
+   * @param {{mustNotExist?:boolean, updateTime?:string|null}} [opts]
    */
-  async pushMeta(uid, meta, { mustNotExist = false } = {}) {
+  async pushMeta(uid, meta, opts = {}) {
+    const { mustNotExist = false, updateTime = null } = opts;
     const fields = toFsFields({
       salt: meta.salt,
       kdfParamsRaw: JSON.stringify(meta.kdfParams || {}),
@@ -136,7 +139,12 @@ export class CloudStore {
     });
     // mustNotExist: the first device on an account creates the meta. Two new devices at once
     // must not both win, or the second one's salt would replace the first one's.
-    const guard = mustNotExist ? '?currentDocument.exists=false' : '';
+    // updateTime: compare-and-set so two devices making a new recovery key do not overwrite each other.
+    const guard = mustNotExist
+      ? '?currentDocument.exists=false'
+      : updateTime
+        ? `?currentDocument.updateTime=${encodeURIComponent(updateTime)}`
+        : '';
     await this._request(
       `${this._userPath(uid)}/vault/meta${guard}`,
       { method: 'PATCH', body: JSON.stringify({ fields }) },
@@ -232,6 +240,7 @@ export class CloudStore {
             version: rec.version || 1,
             isDeleted: !!rec.isDeleted,
             updatedAt: rec.updatedAt || new Date().toISOString(),
+            updatedBy: rec.updatedBy || '',
             displayOrder: rec.displayOrder || 0,
             isPinned: !!rec.isPinned,
             payload: rec.payload || '',
@@ -284,6 +293,48 @@ export class CloudStore {
     await this._request(`${this._userPath(uid)}/vault/meta`, { method: 'DELETE' });
   }
 
+  /** Delete only the vault meta doc (used before writing a new salt during rekey). */
+  async deleteMeta(uid) {
+    await this._request(`${this._userPath(uid)}/vault/meta`, { method: 'DELETE' });
+  }
+
+  /** Delete the user profile document during in-app account deletion. */
+  async deleteUserDoc(uid) {
+    await this._request(this._userPath(uid), { method: 'DELETE' });
+  }
+
+  /** Save one device's name, platform, and last-seen time (read-only list). */
+  async pushDevice(uid, device) {
+    const id = String(device.id || '').slice(0, 100);
+    if (!id) return;
+    const fields = toFsFields({
+      id,
+      name: String(device.name || 'OKey device').slice(0, 120),
+      platform: String(device.platform || 'Unknown').slice(0, 40),
+      lastSeenAt: device.lastSeenAt || new Date().toISOString(),
+    });
+    await this._request(`${this._userPath(uid)}/devices/${encodeURIComponent(id)}`, {
+      method: 'PATCH', body: JSON.stringify({ fields }),
+    });
+  }
+
+  /** List devices that have synced with this account, newest first. */
+  async listDevices(uid) {
+    const res = await this._request(`${this._userPath(uid)}/devices?pageSize=100`);
+    const list = (res?.documents || []).map((d) => fromFsFields(d.fields));
+    return list.sort((a, b) => String(b.lastSeenAt || '').localeCompare(String(a.lastSeenAt || '')));
+  }
+
+  /** Remove all device records during account deletion. */
+  async deleteDevices(uid) {
+    const res = await this._request(`${this._userPath(uid)}/devices?pageSize=100`);
+    const names = (res?.documents || []).map((d) => d.name).filter(Boolean);
+    for (let i = 0; i < names.length; i += COMMIT_BATCH) {
+      const writes = names.slice(i, i + COMMIT_BATCH).map((name) => ({ delete: name }));
+      await this._request(':commit', { method: 'POST', body: JSON.stringify({ writes }) });
+    }
+  }
+
   /** Hard-remove a tombstoned entry from the cloud (optional GC step). */
   async deleteEntry(uid, id) {
     await this._request(`${this._userPath(uid)}/entries/${encodeURIComponent(id)}`, { method: 'DELETE' });
@@ -299,6 +350,7 @@ export class CloudStore {
       version: f.version || 1,
       isDeleted: !!f.isDeleted,
       updatedAt: f.updatedAt || '',
+      updatedBy: f.updatedBy || '',
       displayOrder: f.displayOrder || 0,
       isPinned: !!f.isPinned,
       payload: f.payload || '',

@@ -10,6 +10,10 @@ import { Vault } from '../core/vault.js';
 import { IndexedDbAdapter } from './lib/idb-adapter.js';
 import { cacheDek, getCachedDek, touchSession, clearSession } from './lib/session.js';
 import { setSessionBridge } from '../ui/session-neutral.js';
+import { mountOfflineBanner, mountInstallBanner, registerPwaServiceWorker } from './lib/pwa-ux.js';
+import { bindNativeBackButton, bindNativeDeepLinks } from './lib/native-bridge.js';
+import { setView, ctx } from '../ui/app-core.js';
+import { isModalOpen, closeModal } from '../ui/kit.js';
 
 mountNebula(document.getElementById('nebula'));
 
@@ -23,9 +27,19 @@ const TWO_PANE = matchMedia('(min-width: 1000px)');
 configureShell({ routing: true, twoPane: () => TWO_PANE.matches, webApp: true });
 TWO_PANE.addEventListener('change', relayout);
 
-if ('serviceWorker' in navigator) {
-  navigator.serviceWorker.register('./sw.js').catch(() => {});
-}
+const bars = document.createElement('div');
+bars.className = 'ok-pwa-bars';
+document.getElementById('app')?.before(bars);
+mountOfflineBanner(bars);
+mountInstallBanner(bars);
+registerPwaServiceWorker(bars);
+
+bindNativeBackButton({ isModalOpen, closeModal, isUnlocked: () => !!ctx.vault?.isUnlocked() });
+bindNativeDeepLinks({
+  onRoute: ({ view, args }) => {
+    if (ctx.vault?.isUnlocked()) setView(view, ...args);
+  },
+});
 
 mountCore().catch((e) => {
   console.error('OKey PWA boot failure:', e);

@@ -1,3 +1,5 @@
+> Historical build checklist (2026-12-21): All pending tasks now live in [BACKLOG.md](BACKLOG.md). Current design is light-only and current version is `2.3.0`.
+
 # OKey 2.0 — Execution Checklist
 
 One task at a time. Mark ✅ only when built AND verified (build/tests/screenshot).

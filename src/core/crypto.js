@@ -64,7 +64,7 @@ export async function importAesKey(rawBytes, extractable = false) {
   if (!(rawBytes instanceof Uint8Array) || rawBytes.length !== CRYPTO.KEY_LENGTH / 8) {
     throw new FormatError(`AES key material must be ${CRYPTO.KEY_LENGTH / 8} bytes`);
   }
-  return subtle().importKey('raw', rawBytes, { name: CRYPTO.ALGORITHM }, extractable, ['encrypt', 'decrypt']);
+  return subtle().importKey('raw', /** @type {Uint8Array<ArrayBuffer>} */ (rawBytes), { name: CRYPTO.ALGORITHM }, extractable, ['encrypt', 'decrypt']);
 }
 
 /**
@@ -78,9 +78,9 @@ export async function encryptBytes(plaintext, key) {
   const version = new Uint8Array([ENVELOPE_VERSION]);
   const ct = new Uint8Array(
     await subtle().encrypt(
-      { name: CRYPTO.ALGORITHM, iv, tagLength: CRYPTO.TAG_LENGTH, additionalData: version },
+      { name: CRYPTO.ALGORITHM, iv: /** @type {Uint8Array<ArrayBuffer>} */ (iv), tagLength: CRYPTO.TAG_LENGTH, additionalData: version },
       key,
-      plaintext,
+      /** @type {Uint8Array<ArrayBuffer>} */ (plaintext),
     ),
   );
   const out = new Uint8Array(1 + iv.length + ct.length);
@@ -106,9 +106,9 @@ export async function decryptBytes(envelope, key) {
   const ct = envelope.subarray(1 + CRYPTO.IV_LENGTH);
   try {
     const pt = await subtle().decrypt(
-      { name: CRYPTO.ALGORITHM, iv, tagLength: CRYPTO.TAG_LENGTH, additionalData: new Uint8Array([version]) },
+      { name: CRYPTO.ALGORITHM, iv: /** @type {Uint8Array<ArrayBuffer>} */ (iv), tagLength: CRYPTO.TAG_LENGTH, additionalData: new Uint8Array([version]) },
       key,
-      ct,
+      /** @type {Uint8Array<ArrayBuffer>} */ (ct),
     );
     return new Uint8Array(pt);
   } catch {
@@ -168,9 +168,9 @@ export async function unwrapKeyMaterial(wrappedB64, kekBytes) {
  * @returns {Promise<Uint8Array>}
  */
 export async function hkdf(ikm, salt, info, lengthBytes = 32) {
-  const base = await subtle().importKey('raw', ikm, 'HKDF', false, ['deriveBits']);
+  const base = await subtle().importKey('raw', /** @type {Uint8Array<ArrayBuffer>} */ (ikm), 'HKDF', false, ['deriveBits']);
   const bits = await subtle().deriveBits(
-    { name: 'HKDF', hash: 'SHA-256', salt, info: utf8ToBytes(info) },
+    { name: 'HKDF', hash: 'SHA-256', salt: /** @type {Uint8Array<ArrayBuffer>} */ (salt), info: /** @type {Uint8Array<ArrayBuffer>} */ (utf8ToBytes(info)) },
     base,
     lengthBytes * 8,
   );
@@ -185,7 +185,7 @@ export async function hkdf(ikm, salt, info, lengthBytes = 32) {
 export function secureWipe(...buffers) {
   for (const buf of buffers) {
     if (buf instanceof Uint8Array && buf.length) {
-      globalThis.crypto.getRandomValues(buf);
+      globalThis.crypto.getRandomValues(/** @type {Uint8Array<ArrayBuffer>} */ (buf));
       buf.fill(0);
     }
   }

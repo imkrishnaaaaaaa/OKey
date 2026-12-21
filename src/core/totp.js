@@ -197,7 +197,7 @@ export function buildOtpAuthUri({ secret, issuer, account, period = CFG.DEFAULT_
   if (issuer) params.set('issuer', issuer);
   if (period !== 30) params.set('period', String(period));
   if (digits !== 6) params.set('digits', String(digits));
-  if (algorithm !== CFG.DEFAULT_ALGORITHM) params.set('algorithm', algorithm.replace('-', ''));
+  if (algorithm !== CFG.DEFAULT_ALGORITHM) params.set('algorithm', String(algorithm).replace('-', ''));
   return `otpauth://totp/${encodeURIComponent(label)}?${params.toString()}`;
 }
 

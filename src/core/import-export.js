@@ -129,6 +129,100 @@ export function importOkeyCsv(csv) {
     .filter((e) => e.domain || e.siteName);
 }
 
+/** 1Password CSV: Title,Url,Username,Password,OTPAuth,Notes. */
+export function importOnePasswordCsv(csv) {
+  return parseCsv(csv)
+    .map((r) => {
+      let totp = { secret: '', params: null };
+      if (r.otpauth) {
+        try { totp = parseTotpInput(r.otpauth); } catch { /* ignore invalid link */ }
+      }
+      return {
+        siteName: r.title || '',
+        domain: normalizeDomain(r.url || r.website || ''),
+        username: r.username || '',
+        password: r.password || '',
+        totpSecret: totp.secret,
+        ...(totp.params || {}),
+        entryType: ENTRY_TYPES.PASSWORD,
+        tags: tag('imported', '1password'),
+        notes: r.notes || '',
+      };
+    })
+    .filter((e) => e.domain || e.siteName);
+}
+
+/** KeePass CSV: Group,Title,Username,Password,URL,Notes,TOTP. */
+export function importKeePassCsv(csv) {
+  return parseCsv(csv)
+    .map((r) => {
+      let totp = { secret: '', params: null };
+      if (r.totp) {
+        try { totp = parseTotpInput(r.totp); } catch { /* ignore invalid link */ }
+      }
+      return {
+        siteName: r.title || '',
+        domain: normalizeDomain(r.url || ''),
+        username: r.username || '',
+        password: r.password || '',
+        totpSecret: totp.secret,
+        ...(totp.params || {}),
+        entryType: ENTRY_TYPES.PASSWORD,
+        tags: tag('imported', 'keepass', r.group),
+        notes: r.notes || '',
+      };
+    })
+    .filter((e) => e.domain || e.siteName);
+}
+
+/** Find groups of duplicate live login entries sharing domain + username (case-insensitive). */
+export function findDuplicateEntries(entries) {
+  const groups = new Map();
+  for (const e of entries || []) {
+    if (!e || e.isDeleted) continue;
+    if (e.entryType && e.entryType !== ENTRY_TYPES.PASSWORD) continue;
+    const domain = normalizeDomain(e.domain || '');
+    const user = String(e.username || '').trim().toLowerCase();
+    if (!domain || !user) continue;
+    const key = `${domain}\0${user}`;
+    const list = groups.get(key) || [];
+    list.push(e);
+    groups.set(key, list);
+  }
+  return [...groups.entries()]
+    .filter(([, list]) => list.length >= 2)
+    .map(([key, list]) => {
+      const [domain, username] = key.split('\0');
+      const sorted = [...list].sort((a, b) => String(b.updatedAt || '').localeCompare(String(a.updatedAt || '')));
+      return { domain, username, count: sorted.length, primary: sorted[0], duplicates: sorted.slice(1) };
+    });
+}
+
+/** Merge one duplicate entry into the primary entry without losing unique data. */
+export function mergeDuplicateEntries(primary, dup) {
+  const tags = [...new Set([...(primary.tags || []), ...(dup.tags || [])])];
+  const notesParts = [primary.notes, dup.notes].map((s) => String(s || '').trim()).filter(Boolean);
+  const notes = [...new Set(notesParts)].join('\n\n');
+  const seenFields = new Set((primary.customFields || []).map((f) => `${f.label}\0${f.value}`));
+  const customFields = [...(primary.customFields || [])];
+  for (const f of dup.customFields || []) {
+    const k = `${f.label}\0${f.value}`;
+    if (!seenFields.has(k)) { seenFields.add(k); customFields.push(f); }
+  }
+  const passwordHistory = [...(primary.passwordHistory || [])];
+  if (dup.password && dup.password !== primary.password && !passwordHistory.some((h) => h.password === dup.password)) {
+    passwordHistory.push({ password: dup.password, changedAt: dup.updatedAt || '' });
+  }
+  return {
+    ...primary,
+    totpSecret: primary.totpSecret || dup.totpSecret || '',
+    tags,
+    notes,
+    customFields,
+    passwordHistory,
+  };
+}
+
 /** How many data rows a CSV file has, so the user can be told how many were skipped. */
 export function countCsvRows(csv) {
   return parseCsv(csv).length;
@@ -142,6 +236,8 @@ export function sniffFormat(text) {
   if (header.includes('site name') && header.includes('domain')) return 'okey';
   if (header.includes('grouping') && header.includes('extra')) return 'lastpass';
   if (header.includes('secretname') || header.includes('secreturl')) return 'zoho';
+  if (header.includes('otpauth') && header.includes('title')) return '1password';
+  if (header.includes('group') && header.includes('title') && header.includes('url')) return 'keepass';
   return 'chrome';
 }
 

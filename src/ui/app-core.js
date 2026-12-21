@@ -19,6 +19,9 @@ import { I } from './icons.js';
 import { renderWelcome, renderOnboarding, renderLock, renderRestore } from '../extension/ui/views-auth.js';
 import { renderVaultList, renderDetail, renderEdit, renderGenerator, renderSettings, renderEmptyPane, resetVaultViewState, refreshVaultList }
   from '../extension/ui/views-vault.js';
+import { renderHealth } from '../extension/ui/views-health.js';
+import { renderDiagnostics } from '../extension/ui/views-diagnostics.js';
+import { recordSyncError } from '../core/diagnostics.js';
 
 let local = null; // set by attachCore()
 
@@ -77,9 +80,9 @@ let routingBound = false;
 const VIEWS = {
   welcome: renderWelcome, onboarding: renderOnboarding, restore: renderRestore, lock: renderLock,
   list: renderVaultList, detail: renderDetail, edit: renderEdit,
-  generator: renderGenerator, settings: renderSettings,
+  generator: renderGenerator, settings: renderSettings, health: renderHealth, diagnostics: renderDiagnostics,
 };
-const RIGHT_PANE_VIEWS = new Set(['detail', 'edit', 'generator', 'settings']);
+const RIGHT_PANE_VIEWS = new Set(['detail', 'edit', 'generator', 'settings', 'health', 'diagnostics']);
 const APP_VIEWS = new Set(['list', ...RIGHT_PANE_VIEWS]);
 let split = null; // { el, left, right } while two panes are on screen
 
@@ -132,6 +135,7 @@ function render(name, args) {
   const app = document.getElementById('app');
   if (APP_VIEWS.has(name) && layout.twoPane()) return renderSplit(app, name, args, fn);
   split = null;
+  document.body?.classList?.toggle('ok-has-split', false);
   clear(app);
   app.classList.remove('nb-view');
   void app.offsetWidth;
@@ -149,6 +153,7 @@ function renderSplit(app, name, args, fn) {
     const el = h('div', { class: 'ok-split' }, left, right);
     app.append(el);
     split = { el, left, right };
+    document.body?.classList?.toggle('ok-has-split', true);
     renderVaultList(ctx, left);
     // The footer belongs to the window, not the list column.
     const footer = left.find
@@ -220,6 +225,7 @@ async function runSync(reason) {
   } catch (e) {
     ctx.syncError = { code: e.code || '', message: e.message || '' };
     ctx.syncNote = '';
+    recordSyncError(local, !!ctx.settings.diagnosticsEnabled, e.code || 'SYNC_ERROR').catch(() => {});
     setSyncStatus(e.code === 'NOT_SIGNED_IN' ? 'off' : 'err');
   }
 }
@@ -362,7 +368,7 @@ export async function mountCore() {
   onAuthChanged((user) => {
     const was = ctx.user;
     ctx.user = user;
-    if (was && !user) {
+    if (was && !user && !ctx.deletingAccount) {
       toast('Signed out — vault stays local', 'info');
       rerender();
     }

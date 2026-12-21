@@ -40,13 +40,15 @@ export class CloudSync {
    * @param {() => Promise<string|null>} opts.getLastSyncAt  per-user cursor getter/setter are
    *        provided by the caller so multiple accounts never share cursors.
    * @param {(iso:string) => Promise<void>} opts.setLastSyncAt
+   * @param {(() => Promise<{id:string,name:string,platform:string}>)|null} [opts.getDeviceInfo]
    */
-  constructor({ store, cloud, getUid, getLastSyncAt, setLastSyncAt }) {
+  constructor({ store, cloud, getUid, getLastSyncAt, setLastSyncAt, getDeviceInfo = null }) {
     this.store = store;
     this.cloud = cloud;
     this.getUid = getUid;
     this.getLastSyncAt = getLastSyncAt;
     this.setLastSyncAt = setLastSyncAt;
+    this.getDeviceInfo = getDeviceInfo;
   }
 
   /**
@@ -57,7 +59,7 @@ export class CloudSync {
    *    filled from pulls and pushes, so remote changes are never sent back.
    * A failed pull or push throws before the cursor moves, so the next sync
    * redoes the same work.
-   * @returns {Promise<{pushed:number,pulled:number}>}
+   * @returns {Promise<{pushed:number,pulled:number,skipped:Array<object>}>}
    */
   async sync(vault) {
     const uid = await this.getUid();
@@ -80,6 +82,24 @@ export class CloudSync {
     await this.setLastSyncAt(cursor);
     // Older versions kept an offline queue here. Its copies are stale, so drop them.
     await this.store.remove(STORAGE_KEYS.LEGACY_OFFLINE_QUEUE);
+
+    // Prune expired tombstones locally and best-effort hard-delete them from the cloud.
+    // Keep an entry in the ledger if its cloud delete fails so the ledger matches Firestore.
+    const pruned = typeof vault.pruneTombstones === 'function' ? await vault.pruneTombstones() : [];
+    if (pruned.length) {
+      let changed = false;
+      for (const id of pruned) {
+        let deleted = true;
+        if (typeof this.cloud.deleteEntry === 'function') {
+          try { await this.cloud.deleteEntry(uid, id); } catch { deleted = false; }
+        }
+        if (deleted && id in ledger) { delete ledger[id]; changed = true; }
+      }
+      if (changed) await this._saveLedger(uid, ledger);
+    }
+    if (this.getDeviceInfo && typeof this.cloud.pushDevice === 'function') {
+      try { await this.cloud.pushDevice(uid, await this.getDeviceInfo()); } catch { /* non-critical */ }
+    }
     return { pushed, pulled, skipped };
   }
 
@@ -103,6 +123,54 @@ export class CloudSync {
     const uid = await this.getUid();
     if (!uid) throw new Error('Not signed in');
     await this.cloud.deleteVault(uid);
+    this._metaKey = null;
+  }
+
+  /**
+   * Replace the cloud vault meta and all entry ciphertexts after a local rekey.
+   * Firestore rules refuse changing salt in place, so the old meta is deleted first.
+   */
+  async rekeyCloud(vault) {
+    const uid = await this.getUid();
+    if (!uid) throw new Error('Not signed in');
+    const local = await this._localMeta();
+    const records = await vault.exportRecords();
+    await this.cloud.deleteMeta(uid);
+    await this.cloud.pushMeta(uid, local, { mustNotExist: true });
+    // Clear sync state before uploading entries so a partial upload retries cleanly next sync.
+    this._metaKey = null;
+    await this._saveLedger(uid, {});
+    await this.setLastSyncAt(SYNC_EPOCH);
+    const skipped = [];
+    await this.cloud.pushEntries(uid, records, { skipped });
+    const ledger = {};
+    for (const r of records) if (!skipped.includes(r.id)) ledger[r.id] = stamp(r);
+    await this._saveLedger(uid, ledger);
+    this._metaKey = this._metaKeyFor(uid, local);
+    return { pushed: records.length - skipped.length, skipped };
+  }
+
+  /** Register or refresh one device in the read-only cloud device list. */
+  async registerDevice(device) {
+    const uid = await this.getUid();
+    if (!uid) throw new Error('Not signed in');
+    await this.cloud.pushDevice(uid, { ...device, lastSeenAt: device.lastSeenAt || new Date().toISOString() });
+  }
+
+  /** List devices that have synced with this account, newest first. */
+  async listDevices() {
+    const uid = await this.getUid();
+    if (!uid) throw new Error('Not signed in');
+    return this.cloud.listDevices(uid);
+  }
+
+  /** Delete this account's cloud vault (entries, settings, meta), devices, and then its user document. */
+  async deleteAccount() {
+    const uid = await this.getUid();
+    if (!uid) throw new Error('Not signed in');
+    await this.cloud.deleteVault(uid);
+    if (typeof this.cloud.deleteDevices === 'function') await this.cloud.deleteDevices(uid);
+    await this.cloud.deleteUserDoc(uid);
     this._metaKey = null;
   }
 
@@ -194,7 +262,12 @@ export class CloudSync {
         return this._syncMeta(uid, true);
       }
     } else if (!remote.salt || remote.wrappedMaster || local.recoveryVersion > remoteVersion) {
-      await this.cloud.pushMeta(uid, local);
+      try {
+        await this.cloud.pushMeta(uid, local, remote.updateTime ? { updateTime: remote.updateTime } : undefined);
+      } catch (e) {
+        if (e?.code !== 'CONFLICT' || retried) throw e;
+        return this._syncMeta(uid, true);
+      }
     }
     this._metaKey = this._metaKeyFor(uid, local);
   }

@@ -114,6 +114,7 @@ async function buildPwa() {
   await copyTree('src/pwa/index.html', path.join(out, 'index.html'));
   await copyTree('src/pwa/app.css', path.join(out, 'app.css'));
   await copyTree('src/pwa/manifest.webmanifest', path.join(out, 'manifest.webmanifest'));
+  await copyTree('src/pwa/_headers', path.join(out, '_headers'));
   await copyTree('src/pwa/icons', path.join(out, 'icons'));
   await copyTree('src/pwa/fonts', path.join(out, 'fonts'));
   await copyTree('styles', path.join(out, 'styles'));

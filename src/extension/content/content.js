@@ -11,6 +11,7 @@
 
 import { findFillTargets } from './fill-targets.js';
 import { isOtpFieldLike, isNewPasswordField, looksLikeLoginBox, guessUsername, isDigitBox } from './field-kinds.js';
+import { findSplitOtpBoxes, fillSplitOtpBoxes } from './split-otp.js';
 import { findSubmitButton, pageButtonApi } from './submit-button.js';
 import { createFillGuard, mayAutoSubmit, sessionWindowOpen, badgeAction } from './fill-guard.js';
 import { isReallyVisible, pageApi, badgeLooksIntact, visibleLongEnough } from './visibility.js';
@@ -70,11 +71,13 @@ async function triggerSingleMatchAutofill() {
   }
 }
 
+// Keyhole orb mark matching the extension icon and UI header logo.
 const SVG_KEY =
-  '<svg viewBox="0 0 24 24" fill="none" width="13" height="13">' +
-  '<path d="M8.3 10.6V7.2a3.7 3.7 0 0 1 7.4 0v3.4" stroke="#6d5efc" stroke-width="1.9" stroke-linecap="round"/>' +
-  '<circle cx="12" cy="15.4" r="5.6" stroke="#6d5efc" stroke-width="2"/>' +
-  '<circle cx="12" cy="14.4" r="1.2" fill="#6d5efc"/>' +
+  '<svg viewBox="0 0 24 24" fill="none" width="14" height="14">' +
+  '<circle cx="12" cy="12" r="10.4" stroke="#6d5efc" stroke-opacity=".4" stroke-width="1"/>' +
+  '<circle cx="12" cy="12" r="8.6" stroke="#6d5efc" stroke-width="1.9"/>' +
+  '<circle cx="12" cy="12" r="6.4" fill="#6d5efc" fill-opacity=".16"/>' +
+  '<path d="M12 8.1a2.1 2.1 0 0 1 .8 4.03L13.6 15.9H10.4l.8-3.77A2.1 2.1 0 0 1 12 8.1z" fill="#6d5efc"/>' +
   '</svg>';
 
 function isPasswordField(el) {
@@ -693,6 +696,13 @@ function fillCredential(anchorEl, cred) {
   if (user && cred.username) { guard.markFilled(user); setValue(user, cred.username); any = true; }
   if (password && cred.password && !isNewPasswordField(password)) { guard.markFilled(password); setValue(password, cred.password); any = true; }
   if (totp && cred.totpCode) { guard.markFilled(totp); setValue(totp, cred.totpCode); any = true; }
+  else if (cred.totpCode) {
+    const splitBoxes = findSplitOtpBoxes(scope ? scope.querySelectorAll('input') : [], isVisiblyFillable);
+    if (fillSplitOtpBoxes(splitBoxes, cred.totpCode, setValue)) {
+      splitBoxes.forEach((b) => guard.markFilled(b));
+      any = true;
+    }
+  }
   toast(any ? 'Filled by OKey' : 'OKey found no box it could fill here');
   return { user, password, totp };
 }
@@ -757,7 +767,7 @@ function startAutofillPolling() {
       if (res && res.success && !res.session) { endFillSession(); return; }
     }
 
-    const inputs = document.querySelectorAll('input');
+    const inputs = [...document.querySelectorAll('input')];
     for (const el of inputs) {
       if (!activeSessionCred) return;
       if (isButtonLike(el)) continue;
@@ -776,6 +786,19 @@ function startAutofillPolling() {
           setValue(el, fresh.totpCode);
           toast('Autofilled by OKey');
           submitOnce(el, 'code'); // its own step: the password step already submitted
+        }
+        endFillSession();
+        return;
+      }
+    }
+    if (activeSessionCred?.hasTotp) {
+      const splitBoxes = findSplitOtpBoxes(inputs, (el) => pollFillable(el) && guard.canFill(el));
+      if (splitBoxes.length) {
+        splitBoxes.forEach((b) => guard.markFilled(b));
+        const fresh = await fetchSecret(activeSessionCred.id, activeSessionPicked);
+        if (fresh?.totpCode && fillSplitOtpBoxes(splitBoxes, fresh.totpCode, setValue)) {
+          toast('Autofilled by OKey');
+          submitOnce(splitBoxes[splitBoxes.length - 1], 'code');
         }
         endFillSession();
         return;

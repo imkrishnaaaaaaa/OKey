@@ -1,0 +1,66 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  id-token: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - run: npm ci
+      - run: npm test
+      - run: npm run build
+      - run: node scripts/render-icons.mjs --check
+      - run: node scripts/check-contrast.mjs
+      - run: node scripts/package-extension.mjs
+      - run: npm run checksums
+
+      - name: Checksum extension zip
+        run: |
+          cd dist
+          sha256sum okey-extension-*.zip >> SHA256SUMS.txt
+
+      - name: Install Sigstore cosign
+        uses: sigstore/cosign-installer@v3
+
+      - name: Sign SHA256SUMS.txt (keyless OIDC)
+        env:
+          COSIGN_EXPERIMENTAL: "1"
+        run: |
+          cosign sign-blob --yes \
+            --output-signature dist/SHA256SUMS.txt.sig \
+            --output-certificate dist/SHA256SUMS.txt.pem \
+            dist/SHA256SUMS.txt
+
+      - name: Verify signed checksums
+        run: |
+          cosign verify-blob \
+            --signature dist/SHA256SUMS.txt.sig \
+            --certificate dist/SHA256SUMS.txt.pem \
+            --certificate-identity-regexp "https://github.com/${{ github.repository }}/" \
+            --certificate-oidc-issuer "https://token.actions.githubusercontent.com" \
+            dist/SHA256SUMS.txt
+
+      # Android APK/AAB step is added once the Capacitor android/ project exists.
+      - name: Attach release assets
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            dist/okey-extension-*.zip
+            dist/SHA256SUMS.txt
+            dist/SHA256SUMS.txt.sig
+            dist/SHA256SUMS.txt.pem

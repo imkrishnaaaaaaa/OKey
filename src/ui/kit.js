@@ -79,8 +79,8 @@ export function toast(msg, type = 'info', ms = 2400) {
       currentToast.timer = setTimeout(() => dismiss(currentToast), ms);
       return;
     }
-    currentToast.el.remove();
   }
+  toastBox.replaceChildren();
   const t = h('div', { class: 'nb-toast nb-toast-' + type }, msg);
   toastBox.append(t);
   const cur = { el: t, msg, type, timer: null };
@@ -170,6 +170,7 @@ export function openModal(children, { onClose, label } = {}) {
   else if (label) box.setAttribute('aria-label', label);
   const controls = () => [...box.querySelectorAll('button, input, textarea, select, a[href]')].filter((c) => !c.disabled);
   const onKey = (e) => {
+    if (e.defaultPrevented) return;
     if (e.key === 'Escape') return done();
     if (e.key !== 'Tab') return;
     // Keep Tab inside the dialog.
@@ -213,7 +214,7 @@ export function confirmModal(message, { danger = false, confirmLabel = 'Confirm'
 }
 
 /* ---------- segmented PIN ---------- */
-export function pinInput({ autoFocus = true, onSubmit, onChange } = {}) {
+export function pinInput({ autoFocus = true, onSubmit, onChange, autoSubmit = true } = {}) {
   const opts = { onSubmit };
   const cells = [0, 1, 2, 3].map((i) =>
     h('input', {
@@ -223,20 +224,31 @@ export function pinInput({ autoFocus = true, onSubmit, onChange } = {}) {
       'aria-label': 'PIN digit ' + (i + 1),
     }));
   const wrap = h('div', { class: 'nb-pin-group', role: 'group', 'aria-label': 'Master PIN' }, ...cells);
-  const focusAt = (i) => cells[Math.max(0, Math.min(3, i))]?.focus();
+  const focusAt = (i) => { const c = cells[Math.max(0, Math.min(3, i))]; c?.focus?.(); c?.select?.(); };
   const complete = () => { if (cells.every((c) => c.value)) opts.onSubmit?.(); };
   const report = () => onChange?.(cells.filter((c) => c.value).length);
 
+  // Clicking in the gap between boxes focuses the first empty box (or the last one if full).
+  wrap.addEventListener('click', (e) => {
+    if (e.target !== wrap) return;
+    const empty = cells.findIndex((c) => !c.value);
+    focusAt(empty === -1 ? 3 : empty);
+  });
+
   cells.forEach((cell, i) => {
+    cell.addEventListener('click', () => cell.select?.());
+    cell.addEventListener('focus', () => cell.select?.());
     cell.addEventListener('input', () => {
       cell.value = cell.value.replace(/[^0-9]/g, '').slice(-1);
       cell.classList.toggle('filled', !!cell.value);
       report();
       if (cell.value && i < 3) return focusAt(i + 1);
-      complete();
+      if (autoSubmit) complete();
     });
     cell.addEventListener('keydown', (e) => {
       if (e.key === 'Backspace' && !cell.value && i > 0) { e.preventDefault(); focusAt(i - 1); }
+      if (e.key === 'ArrowLeft' && i > 0) { e.preventDefault(); focusAt(i - 1); }
+      if (e.key === 'ArrowRight' && i < 3) { e.preventDefault(); focusAt(i + 1); }
       if (e.key === 'Enter') { e.preventDefault(); complete(); }
     });
     cell.addEventListener('paste', (e) => {
@@ -248,7 +260,7 @@ export function pinInput({ autoFocus = true, onSubmit, onChange } = {}) {
       });
       focusAt(text.length);
       report();
-      complete();
+      if (autoSubmit) complete();
     });
   });
 
@@ -346,14 +358,25 @@ export function dropdown({ options, value, onchange, placeholder = 'Select…' }
   function onDocClick(e) {
     if (!wrap.isConnected || !wrap.contains(e.target)) toggle(false);
   }
+  function onDocKey(e) {
+    if (!wrap.isConnected) { toggle(false); return; }
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation();
+      toggle(false);
+      display.focus?.();
+    }
+  }
   function toggle(force) {
     open = force ?? !open;
     if (open) {
       renderMenu(); menu.hidden = false; wrap.classList.add('open');
       document.addEventListener('click', onDocClick);
+      document.addEventListener('keydown', onDocKey, true);
     } else {
       menu.hidden = true; wrap.classList.remove('open');
       document.removeEventListener('click', onDocClick);
+      document.removeEventListener('keydown', onDocKey, true);
     }
   }
   display.addEventListener('click', () => toggle());

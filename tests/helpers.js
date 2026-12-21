@@ -112,15 +112,34 @@ export function installFakeDom() {
       });
     }
     setAttribute(k, v) { this.attrs[k] = v; }
-    addEventListener(t, f) { (this.handlers[t] ||= []).push(f); }
-    removeEventListener(t, f) { this.handlers[t] = (this.handlers[t] || []).filter((x) => x !== f); }
+    removeAttribute(k) { delete this.attrs[k]; }
+    addEventListener(t, f, opts) {
+      const capture = opts === true || opts?.capture === true;
+      (this.handlers[t] ||= []).push({ f, capture });
+    }
+    removeEventListener(t, f) { this.handlers[t] = (this.handlers[t] || []).filter((x) => x.f !== f); }
     append(...nodes) { for (const n of nodes) { n.remove?.(); n.parent = this; this.children.push(n); } }
     remove() { if (this.parent) { this.parent.children = this.parent.children.filter((c) => c !== this); this.parent = null; } }
     replaceChildren(...nodes) {
       this.children = [];
       this.append(...nodes.map((n) => (typeof n === 'string' ? { nodeType: 3, text: n, remove() {}, } : n)));
     }
-    dispatch(type, ev = {}) { for (const f of [...(this.handlers[type] || [])]) f({ target: this, currentTarget: this, stopPropagation() {}, preventDefault() {}, ...ev }); }
+    dispatch(type, ev = {}) {
+      let stopped = false;
+      const event = {
+        target: this, currentTarget: this, defaultPrevented: false,
+        stopPropagation() { stopped = true; },
+        preventDefault() { event.defaultPrevented = true; },
+        ...ev,
+      };
+      const origStop = event.stopPropagation.bind(event);
+      event.stopPropagation = () => { stopped = true; origStop(); };
+      const list = [...(this.handlers[type] || [])];
+      for (const h of [...list.filter((x) => x.capture), ...list.filter((x) => !x.capture)]) {
+        if (stopped) break;
+        h.f(event);
+      }
+    }
     click() { this.dispatch('click'); }
     focus() { globalThis.document.activeElement = this; }
     getAttribute(k) { return this.attrs[k] ?? null; }
@@ -152,7 +171,7 @@ export function installFakeDom() {
     getElementById: (id) => (apps[id] ||= new El('div')),
     querySelectorAll: () => [],
     createTextNode: (text) => ({ nodeType: 3, text }),
-    addEventListener: (t, f) => root.addEventListener(t, f),
+    addEventListener: (t, f, opts) => root.addEventListener(t, f, opts),
     removeEventListener: (t, f) => root.removeEventListener(t, f),
     dispatch: (t, ev) => root.dispatch(t, ev),
     dispatchEvent: (ev) => root.dispatch(ev.type, ev),

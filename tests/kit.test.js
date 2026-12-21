@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { installFakeDom } from './helpers.js';
 
 const dom = installFakeDom();
-const { switchRow: __swr, h, toast, openModal, closeModal, confirmModal, copyValue, setClipboardPolicy, dropdown } = await import('../src/ui/kit.js');
+const { switchRow: __swr, h, toast, openModal, closeModal, confirmModal, copyValue, setClipboardPolicy, dropdown, pinInput } = await import('../src/ui/kit.js');
 
 const overlays = () => dom.body.children.filter((c) => c.className === 'nb-overlay');
 const button = (label) => dom.body.find((n) => n.tag === 'button' && n.textContent === label);
@@ -255,6 +255,9 @@ test('the same message twice gives one pill, and a new message replaces the old 
     assert.equal(pills(), 1, 'same text: one pill');
     toast('Different', 'info');
     assert.equal(pills(), 1, 'a new message replaces the old pill');
+    mock.timers.tick(2400); // starts exit animation (400 ms removal delay)
+    toast('Again', 'error');
+    assert.equal(pills(), 1, 'a rapid click during exit replaces the fading pill');
   } finally { mock.timers.reset(); }
 });
 
@@ -285,4 +288,39 @@ test('a switch row carries the class the Settings card styles, so it lines up wi
   const row = switchRowFor();
   assert.match(row.className, /ok-switch-row/);
   function switchRowFor() { return __swr('Label', true, () => {}, 'hint'); }
+});
+
+test('pinInput supports clicking the group gap, ArrowLeft/ArrowRight, and Enter', () => {
+  let submits = 0;
+  const p = pinInput({ autoFocus: false, onSubmit: () => submits++ });
+  p.cells.forEach((c) => { c.value = ''; });
+  p.el.dispatch('click', { target: p.el });
+  assert.equal(dom.activeElement, p.cells[0], 'clicking gap focuses first empty box');
+
+  p.cells[0].value = '1'; p.cells[0].dispatch('input');
+  assert.equal(dom.activeElement, p.cells[1]);
+  p.cells[1].dispatch('keydown', { key: 'ArrowLeft', preventDefault() {} });
+  assert.equal(dom.activeElement, p.cells[0], 'ArrowLeft moves back');
+  p.cells[0].dispatch('keydown', { key: 'ArrowRight', preventDefault() {} });
+  assert.equal(dom.activeElement, p.cells[1], 'ArrowRight moves forward');
+
+  p.cells[1].value = '2';
+  p.cells[2].value = '3';
+  p.cells[3].value = '4';
+  p.cells[3].dispatch('keydown', { key: 'Enter', preventDefault() {} });
+  assert.equal(submits, 1, 'Enter submits a complete PIN');
+});
+
+test('dropdown closes on Escape without closing its enclosing modal', () => {
+  const dd = dropdown({ options: [{ value: 'a', label: 'A' }, { value: 'b', label: 'B' }], value: 'a', onchange: () => {} });
+  let closed = false;
+  openModal([dd.el], { onClose: () => { closed = true; }, label: 'Test' });
+  const trigger = dd.el.find((n) => n.className === 'nb-select-display');
+  const menu = dd.el.find((n) => n.className === 'nb-menu');
+  trigger.click();
+  assert.equal(menu.hidden, false);
+  dom.dispatch('keydown', { key: 'Escape' });
+  assert.equal(menu.hidden, true, 'dropdown closes on Escape');
+  assert.equal(closed, false, 'modal stays open when dropdown handles Escape');
+  closeModal();
 });

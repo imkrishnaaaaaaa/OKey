@@ -5,6 +5,8 @@
  * read the form nor script it. It saves new logins straight to the service
  * worker. It tells the content script only which id to fill, never a password.
  */
+import { APP } from '../../core/constants.js';
+import { normalizeDomain, suggestSiteName } from '../../core/domain-matcher.js';
 import { generatePassword } from '../../core/password-generator.js';
 import { isValidTotpSecret } from '../../core/totp.js';
 import { MSG } from '../lib/messages.js';
@@ -53,10 +55,6 @@ function input(props = {}) {
 function applyTheme(theme) {
   const mode = theme === 'dark' || theme === 'light' ? theme : 'system';
   document.documentElement.dataset.theme = mode;
-}
-
-function cleanTitle(title) {
-  return String(title || '').split('|')[0].split('-')[0].trim().slice(0, 80);
 }
 
 function topBar() {
@@ -171,8 +169,14 @@ function renderList() {
 }
 
 function addView() {
-  const siteName = input({ type: 'text', value: cleanTitle(state.context.title), placeholder: 'Google', autocomplete: 'off' });
-  const domain = input({ type: 'text', value: state.context.hostname, placeholder: 'google.com', autocomplete: 'off' });
+  const siteName = input({
+    type: 'text',
+    value: suggestSiteName(state.context.title, state.context.hostname, APP.MAX_SITE_NAME_LENGTH),
+    maxlength: String(APP.MAX_SITE_NAME_LENGTH),
+    placeholder: 'Google',
+    autocomplete: 'off',
+  });
+  const domain = input({ type: 'text', value: normalizeDomain(state.context.hostname), placeholder: 'google.com', autocomplete: 'off' });
   const username = input({ type: 'text', placeholder: 'you@example.com', autocomplete: 'username' });
   const password = input({ type: 'text', placeholder: 'Password', autocomplete: 'new-password' });
   const totp = input({ type: 'text', placeholder: 'Base32 secret (optional)', autocomplete: 'off' });
@@ -184,7 +188,7 @@ function addView() {
     if (busy) return;
     const data = {
       siteName: siteName.value.trim(),
-      domain: domain.value.trim().toLowerCase(),
+      domain: normalizeDomain(domain.value.trim()),
       username: username.value.trim(),
       password: password.value,
       totpSecret: totp.value.replace(/\s+/g, ''),
@@ -192,6 +196,10 @@ function addView() {
     };
     if (!data.siteName && !data.domain) {
       error.textContent = 'Add a site name or domain.';
+      return;
+    }
+    if (data.siteName.length > APP.MAX_SITE_NAME_LENGTH) {
+      error.textContent = `Site name can be at most ${APP.MAX_SITE_NAME_LENGTH} characters.`;
       return;
     }
     if (data.totpSecret && !isValidTotpSecret(data.totpSecret)) {
@@ -217,6 +225,9 @@ function addView() {
     password.value = generatePassword({ length: 20 });
     password.focus();
   } } });
+
+  const onEnter = (ev) => { if (ev.key === 'Enter') { ev.preventDefault(); save.click(); } };
+  [siteName, domain, username, password, totp].forEach((box) => box.addEventListener('keydown', onEnter));
 
   return el('div', {},
     topBar(),
@@ -315,8 +326,9 @@ function onMessage(ev) {
 window.addEventListener('message', onMessage);
 window.addEventListener('keydown', (ev) => {
   if (ev.key !== 'Escape') return;
-  if (state.view === 'add') {
+  if (state.view === 'add' || state.view === 'confirm') {
     state.view = 'list';
+    state.confirm = null;
     render();
   } else {
     post(PICKER_MSG.CLOSE);

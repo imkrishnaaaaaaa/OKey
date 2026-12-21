@@ -113,6 +113,90 @@ test('Recover with key: the 4th digit of the new PIN moves the cursor to the fir
   assert.equal(dom.activeElement, cells[4]);
 });
 
+test('Recover with key: repeated clicks on errors keep a single toast pill', async () => {
+  const { vault } = freshCore();
+  await vault.setup('4242');
+  vault.lock();
+  const root = dom.createElement('div');
+  renderLock(ctx, root);
+  root.find((n) => n.tag === 'button' && n.textContent === 'Use recovery key').click();
+  root.find((n) => n.tag === 'textarea').value = '';
+  const btn = root.find((n) => n.tag === 'button' && n.textContent === 'Recover & set new PIN');
+  btn.click(); btn.click(); btn.click();
+  await flush();
+  const toastBox = dom.body.find((n) => n.className === 'nb-toast-container');
+  assert.equal(toastBox?.children.length, 1, 'error toast does not stack');
+});
+
+test('Recover with key offers "Forgot your 24 words?" and wipes a local-only vault after DELETE', async () => {
+  const { vault } = freshCore();
+  ctx.user = null;
+  ctx.cloudSync = null;
+  await vault.setup('4242');
+  vault.lock();
+  const root = dom.createElement('div');
+  renderLock(ctx, root);
+  root.find((n) => n.tag === 'button' && n.textContent === 'Use recovery key').click();
+  const link = root.find((n) => n.tag === 'button' && n.textContent === 'Forgot your 24 words?');
+  assert.ok(link, 'reset link is shown on Recover with key');
+  link.click();
+  assert.ok(!root.find((n) => n.tag === 'button' && n.textContent === 'Reset this device only & sign out'), 'no cloud option when offline');
+  const del = root.find((n) => n.tag === 'button' && n.textContent === 'Delete everything and start fresh');
+  const box = root.find((n) => n.tag === 'input' && n.attrs['aria-label'] === 'Type DELETE to confirm');
+  assert.equal(del.disabled, true);
+  box.value = 'DELETE'; box.dispatch('input');
+  del.click();
+  await flush();
+  assert.equal((await vault.getState()).isSetup, false, 'local vault is erased');
+  assert.match(textOf(dom.getElementById('app')), /Create your PIN/);
+});
+
+test('Recover with key (signed in): DELETE clears both cloud and local vault, and Cancel returns to Recover', async () => {
+  const { vault } = freshCore();
+  let cloudDeletes = 0;
+  ctx.user = { uid: 'u1', email: 'a@b.com' };
+  ctx.cloudSync = { startFresh: async () => { cloudDeletes++; } };
+  await vault.setup('4242');
+  vault.lock();
+  const root = dom.createElement('div');
+  renderLock(ctx, root);
+  root.find((n) => n.tag === 'button' && n.textContent === 'Use recovery key').click();
+  root.find((n) => n.tag === 'button' && n.textContent === 'Forgot your 24 words?').click();
+  assert.ok(root.find((n) => n.tag === 'button' && n.textContent === 'Reset this device only & sign out'));
+  root.find((n) => n.tag === 'button' && n.textContent === 'Cancel').click();
+  assert.ok(root.find((n) => n.tag === 'button' && n.textContent === 'Recover & set new PIN'), 'Cancel goes back to Recover');
+  root.find((n) => n.tag === 'button' && n.textContent === 'Forgot your 24 words?').click();
+  const box = root.find((n) => n.tag === 'input' && n.attrs['aria-label'] === 'Type DELETE to confirm');
+  const del = root.find((n) => n.tag === 'button' && n.textContent === 'Delete everything and start fresh');
+  box.value = 'DELETE'; box.dispatch('input');
+  del.click();
+  await flush();
+  assert.equal(cloudDeletes, 1);
+  assert.equal((await vault.getState()).isSetup, false);
+  ctx.user = null;
+});
+
+test('Recover with key (signed in): "Reset this device only & sign out" keeps cloud vault intact', async () => {
+  const { vault } = freshCore();
+  let cloudDeletes = 0;
+  ctx.user = { uid: 'u1', email: 'a@b.com' };
+  ctx.cloudSync = { startFresh: async () => { cloudDeletes++; } };
+  await vault.setup('4242');
+  vault.lock();
+  const root = dom.createElement('div');
+  renderLock(ctx, root);
+  root.find((n) => n.tag === 'button' && n.textContent === 'Use recovery key').click();
+  root.find((n) => n.tag === 'button' && n.textContent === 'Forgot your 24 words?').click();
+  root.find((n) => n.tag === 'button' && n.textContent === 'Reset this device only & sign out').click();
+  const confirm = dom.body.find((n) => n.tag === 'button' && n.textContent === 'Reset & sign out');
+  assert.ok(confirm, 'asks for confirmation first');
+  confirm.click();
+  await flush();
+  assert.equal(cloudDeletes, 0, 'cloud vault is not deleted');
+  assert.equal((await vault.getState()).isSetup, false, 'local vault is erased');
+  ctx.user = null;
+});
+
 // ---- forgot the 24 words: start fresh ----
 
 async function startFreshScreen(over = {}) {

@@ -12,6 +12,7 @@
  */
 
 import { parse } from 'tldts';
+import { APP } from './constants.js';
 
 const PSL = { allowPrivateDomains: true };
 
@@ -49,13 +50,14 @@ export function extractDomain(input) {
  */
 export function normalizeDomain(input) {
   if (!input) return '';
+  const cleaned = String(input).trim().replace(/^\*\./, '');
   let host;
   try {
-    host = new URL(input.includes('://') ? input : 'https://' + input).hostname.toLowerCase();
+    host = new URL(cleaned.includes('://') ? cleaned : 'https://' + cleaned).hostname.toLowerCase();
   } catch {
-    host = String(input).toLowerCase().replace(/^(https?:\/\/)?/, '').replace(/[/:?#].*$/, '');
+    host = cleaned.toLowerCase().replace(/^(https?:\/\/)?/, '').replace(/^\*\./, '').replace(/[/:?#].*$/, '');
   }
-  return host.replace(/^www\./, '').replace(/\.$/, '').trim();
+  return host.replace(/^\*\./, '').replace(/^www\./, '').replace(/\.$/, '').trim();
 }
 
 /**
@@ -85,6 +87,19 @@ export function getDisplayDomain(url) {
 }
 
 /**
+ * Build a short, clean site name from a tab title (or domain fallback).
+ * Capped at `maxLen` (default `APP.MAX_SITE_NAME_LENGTH`).
+ */
+export function suggestSiteName(title, domain = '', maxLen = APP.MAX_SITE_NAME_LENGTH) {
+  const fromTitle = String(title || '').split(/\s*[|—–]\s*|\s+-\s+/)[0].trim();
+  if (fromTitle) return fromTitle.slice(0, maxLen).trim();
+  const host = normalizeDomain(domain);
+  if (!host) return '';
+  const name = getDisplayDomain(host).split('.')[0] || host;
+  return name.slice(0, maxLen).trim();
+}
+
+/**
  * Convert a glob pattern ("site.com/login/*") to a RegExp anchored to a
  * scheme-less "host/path" string. `*` matches within a segment span, not `/`
  * unless trailing `/*` (then it spans everything).
@@ -105,11 +120,11 @@ function globToRegExp(pattern) {
  */
 export function matchDomain(url, entries) {
   let hostname;
-  let hostPath;
+  let normHostPath;
   try {
     const u = new URL(url.includes('://') ? url : 'https://' + url);
     hostname = u.hostname.toLowerCase();
-    hostPath = (hostname + u.pathname).replace(/\/$/, '');
+    normHostPath = (hostname.replace(/^www\./, '') + u.pathname).replace(/\/$/, '');
   } catch {
     return [];
   }
@@ -133,11 +148,20 @@ export function matchDomain(url, entries) {
     // never bless "site.com.evil.com" (revamp M8).
     if (Array.isArray(entry.matchPatterns)) {
       for (const pat of entry.matchPatterns) {
-        const normPat = pat.replace(/^https?:\/\//, '').replace(/^www\./, '').replace(/\/$/, '');
-        const patHost = normPat.split('/')[0].replace(/\*/g, '') || '';
+        const normPat = String(pat || '').trim().toLowerCase().replace(/^https?:\/\//, '').replace(/^www\./, '').replace(/\/$/, '');
+        if (!normPat) continue;
+        const patHost = normPat.split('/')[0].replace(/\*/g, '').replace(/^\.+/, '') || '';
         const patRoot = patHost ? registrable(patHost) : null;
         const sameSite = patRoot && (patRoot === root || hostname.endsWith('.' + patRoot));
-        if (sameSite && globToRegExp(normPat).test(hostPath)) {
+        if (!sameSite) continue;
+        const candidates = [normPat];
+        if (normPat.endsWith('/*')) candidates.push(normPat.slice(0, -2));
+        if (normPat.startsWith('*.')) {
+          const bare = normPat.slice(2);
+          candidates.push(bare);
+          if (bare.endsWith('/*')) candidates.push(bare.slice(0, -2));
+        }
+        if (candidates.some((p) => globToRegExp(p).test(normHostPath))) {
           confidence = Math.max(confidence, 100);
           break;
         }

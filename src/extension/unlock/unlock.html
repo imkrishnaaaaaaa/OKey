@@ -38,27 +38,13 @@
       transition: border-color .15s, box-shadow .15s;
     }
     #pin:focus { border-color: #7b68ee; box-shadow: 0 0 0 4px rgba(123,104,238,.14); }
+    #pin:disabled { opacity: .65; }
     #pin.shake { animation: shake .3s; }
     @keyframes shake {
       20% { transform: translateX(-5px); } 40% { transform: translateX(5px); }
       60% { transform: translateX(-3px); } 80% { transform: translateX(3px); }
     }
-    #err { min-height: 14px; font-size: 12px; font-weight: 700; color: #ef5e73; text-align: center; }
-    button {
-      padding: 9px 22px;
-      border: none;
-      border-radius: 999px;
-      background: #7b68ee;
-      color: white;
-      font-size: 13px;
-      font-weight: 800;
-      cursor: pointer;
-      box-shadow: 0 4px 14px rgba(123,104,238,.28);
-      transition: transform .15s cubic-bezier(.34,1.56,.64,1), box-shadow .2s, background .2s;
-    }
-    button:hover:not(:disabled) { background: #8676f0; transform: translateY(-1px); box-shadow: 0 6px 20px rgba(123,104,238,.35); }
-    button:active:not(:disabled) { transform: scale(.96); }
-    button:disabled { opacity: .45; cursor: default; }
+    #err { min-height: 16px; font-size: 12px; font-weight: 700; color: #ef5e73; text-align: center; }
   </style>
 </head>
 <body>
@@ -68,8 +54,7 @@
   </div>
   <input id="pin" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="4"
          placeholder="••••" autocomplete="off" />
-  <div id="err"></div>
-  <button id="go">Unlock</button>
+  <div id="err" role="alert" aria-live="polite"></div>
   <script src="unlock.js"></script>
 </body>
 </html>

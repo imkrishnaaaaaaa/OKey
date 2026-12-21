@@ -40,3 +40,11 @@ test('the content script uses the full visibility check before it fills any box 
   assert.match(content, /import \{ isReallyVisible, pageApi[^}]*\} from '\.\/visibility\.js'/);
   assert.match(content, /return isReallyVisible\(el, pageApi\(\)\)/);
 });
+
+test('content script guards chrome.runtime so a reloaded extension never throws on sendMessage', () => {
+  const direct = content.match(/chrome\.runtime\.sendMessage\(/g) || [];
+  assert.equal(direct.length, 1, 'only sendMsg() calls chrome.runtime.sendMessage');
+  assert.match(content, /function runtimeReady\(\)/);
+  assert.match(content, /function sendMsg\(message\)/);
+  assert.match(content, /OKey was updated\. Reload this page/);
+});

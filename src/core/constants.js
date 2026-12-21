@@ -17,6 +17,7 @@ export const APP = Object.freeze({
   MAX_PASSWORD_HISTORY: 10,
   MAX_ATTACHMENT_BYTES: 32000,
   MAX_ATTACHMENTS: 3,
+  MAX_SITE_NAME_LENGTH: 30,
 });
 
 /**

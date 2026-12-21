@@ -121,6 +121,7 @@ test('the badge is drawn in a closed shadow root and its place is inline !import
   const content = readFileSync(new URL('../src/extension/content/content.js', import.meta.url), 'utf8');
   assert.match(host, /attachShadow\(\{ mode: 'closed' \}\)/);
   assert.match(host, /setProperty\(k, v, 'important'\)/);
+  assert.match(host, /\['position', 'fixed'\]/, 'fixed viewport placement prevents offset on position:relative bodies');
   assert.match(content, /const badge = createBadgeHost\(document, SVG_KEY\)/);
   assert.equal(/badge\.style\.(width|height|left|top|display)\s*=/.test(content), false, 'no plain inline style a page rule could beat');
 });

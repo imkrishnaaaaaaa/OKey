@@ -28,7 +28,17 @@ test('the worker answers a picker frame only while its panel is registered, and 
   assert.match(worker, /case MSG\.PICKER_OPENED:\s*\/\/[^\n]*\n[^\n]*\n\s*if \(isExtensionPageSender/, 'a picker frame cannot register itself');
   assert.match(content, /type: MSG\.PICKER_OPENED/);
   assert.match(content, /type: MSG\.PICKER_CLOSED/);
-  assert.match(content, /ev\.origin !== unlockOrigin/);
+  assert.match(content, /ev\.origin !== unlockOrigin && ev\.origin !== realOrigin/);
+  assert.match(content, /const realOrigin = 'chrome-extension:\/\/' \+ chrome\.runtime\.id;/);
+});
+
+test('unlock iframe auto-submits without a button and shows feedback on wrong PIN', () => {
+  const html = readFileSync(new URL('../src/extension/unlock/unlock.html', import.meta.url), 'utf8');
+  const js = readFileSync(new URL('../src/extension/unlock/unlock.js', import.meta.url), 'utf8');
+  assert.doesNotMatch(html, /<button[^>]*id="go"/);
+  assert.match(js, /pin\.value\.length === 4\) submit\(\)/);
+  assert.match(js, /if \(busy \|\| pin\.value\.length < 4\) return;/);
+  assert.match(js, /Incorrect PIN/);
 });
 
 test('F89: a click in the panel is accepted only after the panel was visible long enough, and a login that does not match the site needs a second step', () => {

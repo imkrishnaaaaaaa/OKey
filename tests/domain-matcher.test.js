@@ -93,3 +93,37 @@ test('loginUrl makes an https address from a saved domain, and refuses anything 
     assert.equal(loginUrl(bad), null, String(bad));
   }
 });
+
+test('normalizeDomain and matchDomain handle www.site.com/* and *.site.com/* across all pages', () => {
+  assert.equal(normalizeDomain('www.somename.com/*'), 'somename.com');
+  assert.equal(normalizeDomain('https://www.somename.com/*'), 'somename.com');
+  assert.equal(normalizeDomain('*.somename.com/*'), 'somename.com');
+  assert.equal(normalizeDomain('https://*.somename.com/*'), 'somename.com');
+
+  const entries = [
+    { id: 'd', domain: 'www.somename.com/*' },
+    { id: 'p', domain: 'other.com', matchPatterns: ['www.other.com/*'] },
+    { id: 'w', domain: 'sub.wild.com', matchPatterns: ['*.wild.com/*'] },
+  ];
+  assert.equal(matchDomain('https://www.somename.com/', entries)[0].id, 'd');
+  assert.equal(matchDomain('https://www.somename.com/login/step2', entries)[0].id, 'd');
+  assert.equal(matchDomain('https://somename.com/dashboard', entries)[0].id, 'd');
+  assert.equal(matchDomain('https://app.somename.com/settings', entries)[0].id, 'd');
+  assert.equal(matchDomain('https://somename.com.evil.com/login', entries).length, 0);
+
+  assert.equal(matchDomain('https://www.other.com/', entries)[0].confidence, 100);
+  assert.equal(matchDomain('https://www.other.com/account/billing', entries)[0].confidence, 100);
+  assert.equal(matchDomain('https://other.com/login', entries)[0].confidence, 100);
+
+  assert.equal(matchDomain('https://app.wild.com/home', entries)[0].confidence, 100);
+  assert.equal(matchDomain('https://www.wild.com/', entries)[0].confidence, 100);
+});
+
+test('suggestSiteName trims noisy titles, keeps hyphens inside words, and caps at 30 chars', async () => {
+  const { suggestSiteName } = await import('../src/core/domain-matcher.js');
+  assert.equal(suggestSiteName('T-Mobile | Official Site', 't-mobile.com'), 'T-Mobile');
+  assert.equal(suggestSiteName('Example - Login', 'example.com'), 'Example');
+  assert.equal(suggestSiteName('', 'https://www.somename.com/login'), 'somename');
+  const long = suggestSiteName('A really really really long website name beyond thirty chars', 'example.com');
+  assert.ok(long.length <= 30, `length was ${long.length}`);
+});

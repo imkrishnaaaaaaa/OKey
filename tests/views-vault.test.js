@@ -482,3 +482,51 @@ test('add form: Enter (a submit) saves once, and submitting twice adds one login
   await new Promise((r) => setTimeout(r, 150));
   assert.equal(vault.getEntries().length, 1);
 });
+
+test('add form: auto-detects site name and domain from active tab and caps site name at 30 chars', async () => {
+  const appEl = dom.getElementById('app');
+  if (!appEl.parent) dom.body.append(appEl);
+  globalThis.chrome = {
+    runtime: {
+      sendMessage: async (msg) => {
+        if (msg?.type === 'GET_CURRENT_SITE') {
+          return {
+            success: true,
+            url: 'https://www.somename.com/login/step1',
+            title: 'A very long website name that exceeds thirty characters | Sign in',
+            domain: 'somename.com',
+          };
+        }
+        return null;
+      },
+    },
+  };
+  try {
+    const { byLabel } = await openNewForm();
+    await flush();
+    const name = byLabel('Site name *');
+    const domain = byLabel('Domain');
+    assert.equal(name.attrs.maxlength, '30');
+    assert.ok(name.value.length > 0 && name.value.length <= 30, `got "${name.value}" (${name.value.length})`);
+    assert.equal(domain.value, 'somename.com');
+  } finally {
+    delete globalThis.chrome;
+  }
+});
+
+test('add form: refuses a site name longer than 30 characters and normalizes www.site.com/*', async () => {
+  const { vault, form, byLabel } = await openNewForm();
+  for (const l of ['Site name *', 'Domain', 'Username / email', 'Password']) byLabel(l).value = '';
+  const set = (l, v) => { const i = byLabel(l); i.value = v; i.dispatch('input'); };
+  set('Site name *', 'x'.repeat(35)); set('Domain', 'www.somename.com/*'); set('Password', 'pw-123');
+  form.dispatch('submit', { preventDefault() {} });
+  await flush();
+  assert.equal(vault.getEntries().length, 0);
+  assert.equal(byLabel('Site name *').attrs['aria-invalid'], 'true');
+
+  set('Site name *', 'SomeName');
+  form.dispatch('submit', { preventDefault() {} });
+  await new Promise((r) => setTimeout(r, 150));
+  assert.equal(vault.getEntries().length, 1);
+  assert.equal(vault.getEntries()[0].domain, 'somename.com');
+});

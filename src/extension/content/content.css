@@ -9,7 +9,7 @@
 
 /* ============ Picker panel — Nebula glass card ============ */
 .okey-panel {
-  position: absolute;
+  position: fixed;
   z-index: 2147483647;
   width: 300px;
   max-height: 340px;

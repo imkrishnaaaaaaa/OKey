@@ -168,9 +168,9 @@ function renderSplit(app, name, args, fn) {
   else fn(ctx, split.right, ...args);
 }
 
-// Escape closes the open item in the two-pane layout, unless a dialog wants the key.
+// Escape closes the open item/sub-view unless a dialog or the account menu wants the key.
 document.addEventListener('keydown', (e) => {
-  if (e.key === 'Escape' && !isModalOpen() && layout.twoPane() && RIGHT_PANE_VIEWS.has(currentView)) setView('list');
+  if (e.key === 'Escape' && !isModalOpen() && !acctOpen && RIGHT_PANE_VIEWS.has(currentView)) setView('list');
 });
 
 /** Are the list and the detail side by side? Then a Back arrow in the right pane has nowhere to go. */
@@ -329,12 +329,21 @@ function buildAcctChip() {
 }
 
 function openMenuShell(menu) {
+  const close = () => {
+    acctOpen = false;
+    document.removeEventListener('keydown', onKey, true);
+    ov.remove();
+  };
+  const onKey = (e) => {
+    if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(); }
+  };
   const ov = h('div', {
     style: { position: 'fixed', inset: '0', zIndex: 900 },
-    onclick: () => { acctOpen = false; ov.remove(); },
+    onclick: close,
   }, menu);
+  document.addEventListener('keydown', onKey, true);
   document.body.append(ov);
-  return { close: () => { acctOpen = false; ov.remove(); } };
+  return { close };
 }
 
 export async function lockNow() {
@@ -345,6 +354,18 @@ export async function lockNow() {
   closeModal(); // a dialog opened while unlocked (export, import) must not outlive the lock
   resetVaultViewState();
   setView('lock');
+}
+
+/** Erase the local vault, session key and sync memory on this device (keeps Settings). */
+export async function eraseLocalVault() {
+  resetIdle.cancel();
+  await clearSession();
+  ctx.vault.lock();
+  closeModal();
+  resetVaultViewState();
+  await ctx.vault.forgetSyncState();
+  const keys = [...Object.values(STORAGE_KEYS)];
+  await ctx.store.remove(keys.filter((k) => k !== STORAGE_KEYS.SETTINGS));
 }
 
 /* ---------- idle auto-lock ---------- */

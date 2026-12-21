@@ -4,7 +4,7 @@
 
 import { Vault } from '../../core/vault.js';
 import { APP, STORAGE_KEYS, ENTRY_TYPES, DEFAULT_SETTINGS } from '../../core/constants.js';
-import { matchDomain, normalizeDomain, getDisplayDomain, loginUrl } from '../../core/domain-matcher.js';
+import { matchDomain, normalizeDomain, getDisplayDomain, loginUrl, suggestSiteName } from '../../core/domain-matcher.js';
 import { generatePassword, generatePassphrase, passphraseEntropyBits, strengthFromEntropy } from '../../core/password-generator.js';
 import { latestOnly } from '../../ui/latest.js';
 import { recoveryReveal } from '../../ui/recovery-ui.js';
@@ -22,7 +22,7 @@ import { h, clear, toast, buzz, openModal, confirmModal, copyValue, pinInput,
          dropdown, switchRow, segmented, strengthMeter, avatarImage, timeAgo } from '../../ui/kit.js';
 import { I } from '../../ui/icons.js';
 import { setView, saveSettings, trySync, scheduleSync,
-         lockNow, rerender, ctx, shell, isWebApp } from '../../ui/app-core.js';
+         eraseLocalVault, rerender, ctx, shell, isWebApp } from '../../ui/app-core.js';
 import { cacheDek } from '../../ui/session-neutral.js';
 
 const local = () => ctx.store;
@@ -581,9 +581,13 @@ export function renderEdit(c, root, id) {
     : ENTRY_TYPES.PASSWORD;
 
   /* core fields */
-  const siteName = floatInput('Site name *', e.siteName, 'e.g. GitHub');
+  const siteName = floatInput('Site name *', e.siteName, 'e.g. GitHub', { maxlength: String(APP.MAX_SITE_NAME_LENGTH) });
   const domain = floatInput('Domain', e.domain, 'github.com');
   const username = floatInput('Username / email', e.username, 'you@example.com');
+  let siteNameTouched = false;
+  let domainTouched = false;
+  siteName.input.addEventListener('input', () => { siteNameTouched = true; });
+  domain.input.addEventListener('input', () => { domainTouched = true; });
 
   const cardHolder = floatInput('Cardholder name', e.card?.holder || '', 'Full name');
   const cardNumber = floatInput('Card number', e.card?.number || '', '1234 5678 9012 3456');
@@ -645,7 +649,9 @@ export function renderEdit(c, root, id) {
     try {
       const parsed = await scanOtpQr(file);
       totp.input.value = parsed.rawUri;
-      if (!siteName.value.trim() && parsed.issuer) siteName.input.value = parsed.issuer;
+      if (!siteName.value.trim() && parsed.issuer) {
+        siteName.input.value = suggestSiteName(parsed.issuer, '', APP.MAX_SITE_NAME_LENGTH);
+      }
       if (!username.value.trim() && parsed.account) username.input.value = parsed.account;
       toast('QR code read', 'success');
     } catch (errQr) {
@@ -768,6 +774,9 @@ export function renderEdit(c, root, id) {
     };
     // Mark the first box that is wrong, and put the cursor in it.
     if (isLogin && !data.siteName && !data.domain) return markInvalid(siteName, 'Add a site name or a domain');
+    if (data.siteName.length > APP.MAX_SITE_NAME_LENGTH && (!editing || data.siteName !== e.siteName)) {
+      return markInvalid(siteName, `Site name can be at most ${APP.MAX_SITE_NAME_LENGTH} characters`);
+    }
     if (isLogin && data.totpSecret && !isValidTotpSecret(data.totpSecret)) return markInvalid(totp, 'That secret is not valid Base32');
     save.disabled = true;
     try {
@@ -805,6 +814,20 @@ export function renderEdit(c, root, id) {
     h('div', { style: { height: '8px' } }),
     save);
   root.append(header, h('main', { class: 'ok-body nb-view' }, form), footer);
+
+  // Auto-detect current active tab when adding a new item in the extension popup.
+  if (!editing && typeof chrome !== 'undefined' && chrome.runtime?.sendMessage) {
+    Promise.resolve(chrome.runtime.sendMessage({ type: 'GET_CURRENT_SITE' })).then((site) => {
+      if (form.isConnected === false || itemType !== ENTRY_TYPES.PASSWORD || !site?.url) return;
+      if (!/^https?:\/\//i.test(site.url)) return;
+      const detectedDomain = normalizeDomain(site.url);
+      if (!detectedDomain) return;
+      if (!domainTouched && !domain.input.value) domain.input.value = detectedDomain;
+      if (!siteNameTouched && !siteName.input.value) {
+        siteName.input.value = suggestSiteName(site.title, detectedDomain, APP.MAX_SITE_NAME_LENGTH);
+      }
+    }).catch(() => {});
+  }
 }
 
 function customRow(cf = { label: '', value: '' }) {
@@ -813,9 +836,9 @@ function customRow(cf = { label: '', value: '' }) {
     h('input', { class: 'nb-input', placeholder: 'Value', value: cf.value || '', style: { minHeight: '40px' } }),
     iconBtn(I.trash, 'Remove', (ev) => ev.currentTarget.parentElement.remove()));
 }
-function floatInput(label, value, ph) {
+function floatInput(label, value, ph, extra = {}) {
   const input = h('input', { class: 'nb-input', type: 'text', value: value || '',
-    placeholder: ' ', title: ph || '', autocomplete: 'off' });
+    placeholder: ' ', title: ph || '', autocomplete: 'off', ...extra });
   return {
     el: h('div', { class: 'nb-field nb-float' }, input, h('label', { text: label })),
     input,
@@ -1101,15 +1124,12 @@ const markRecoveryChecked = () => local().set({ [STORAGE_KEYS.LAST_RECOVERY_CHEC
  * back and presses the button. Closing the window in between changes nothing.
  */
 export function openNewRecoveryKey() {
-  const pin = pinInput({ autoFocus: true });
+  const pin = pinInput({ autoFocus: true, autoSubmit: false, onSubmit: () => goBtn.click() });
   const content = h('div', {},
     h('p', { class: 'nb-muted', style: { fontSize: 'var(--nb-fs-sm)', lineHeight: '1.6', margin: '4px 0 16px' },
       text: 'This makes 24 new words. Once you confirm them, your old words stop working. Your passwords stay as they are. Enter your PIN to continue.' }),
     pin.el);
-  const m = openModal([
-    h('h3', { style: { fontFamily: 'var(--nb-font-display)', margin: '0 0 10px', textAlign: 'center' }, text: 'New recovery key' }),
-    content,
-    h('button', { class: 'nb-btn nb-btn-primary nb-btn-block', style: { marginTop: '16px' }, text: 'Continue',
+  const goBtn = h('button', { class: 'nb-btn nb-btn-primary nb-btn-block', style: { marginTop: '16px' }, text: 'Continue',
       onclick: async (ev) => {
         const btn = ev.currentTarget;
         if (btn.disabled) return;
@@ -1140,7 +1160,11 @@ export function openNewRecoveryKey() {
           pin.reset();
           toast(e.code === 'DECRYPTION_FAILED' ? 'Wrong PIN' : e.message, 'error');
         }
-      } }),
+      } });
+  const m = openModal([
+    h('h3', { style: { fontFamily: 'var(--nb-font-display)', margin: '0 0 10px', textAlign: 'center' }, text: 'New recovery key' }),
+    content,
+    goBtn,
   ]);
 }
 
@@ -1148,12 +1172,7 @@ export function openNewRecoveryKey() {
 function openRecoveryCheck({ onChecked } = {}) {
   const box = h('textarea', { class: 'nb-textarea', rows: 4, spellcheck: 'false', autocomplete: 'off', placeholder: 'Type or paste your 24 words' });
   const msg = h('div', { style: { minHeight: '20px', fontSize: 'var(--nb-fs-sm)', margin: '8px 0', color: 'var(--nb-danger)' } });
-  const m = openModal([
-    h('h3', { style: { fontFamily: 'var(--nb-font-display)', margin: '0 0 10px', textAlign: 'center' }, text: 'Check my 24 words' }),
-    h('p', { class: 'nb-muted', style: { fontSize: 'var(--nb-fs-sm)', lineHeight: '1.6', margin: '4px 0 12px' },
-      text: 'OKey never keeps your words. Type them to see that you still have the right ones.' }),
-    box, msg,
-    h('button', { class: 'nb-btn nb-btn-primary nb-btn-block', text: 'Check',
+  const checkBtn = h('button', { class: 'nb-btn nb-btn-primary nb-btn-block', text: 'Check',
       onclick: async () => {
         if (await ctx.vault.verifyRecoveryWords(box.value)) {
           await markRecoveryChecked();
@@ -1163,7 +1182,16 @@ function openRecoveryCheck({ onChecked } = {}) {
         } else {
           msg.textContent = "Those words don't open this vault. Check the order and spelling, or make new words.";
         }
-      } }),
+      } });
+  box.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); checkBtn.click(); }
+  });
+  const m = openModal([
+    h('h3', { style: { fontFamily: 'var(--nb-font-display)', margin: '0 0 10px', textAlign: 'center' }, text: 'Check my 24 words' }),
+    h('p', { class: 'nb-muted', style: { fontSize: 'var(--nb-fs-sm)', lineHeight: '1.6', margin: '4px 0 12px' },
+      text: 'OKey never keeps your words. Type them to see that you still have the right ones.' }),
+    box, msg,
+    checkBtn,
     h('button', { class: 'nb-btn nb-btn-ghost nb-btn-block', style: { marginTop: '8px' }, text: 'I lost them. Make new words.',
       onclick: () => { m.close(); openNewRecoveryKey(); } }),
   ]);
@@ -1185,10 +1213,11 @@ async function showRecoveryReminder(slot) {
 }
 
 function renderChangePin() {
-  let step = 0; const first = { v: '' };
-  const pin1 = pinInput({ autoFocus: false });
-  const pin2 = pinInput({ autoFocus: false });
-  const cur = pinInput({ autoFocus: false });
+  const first = { v: '' };
+  const submitPin = () => goBtn.click();
+  const pin1 = pinInput({ autoFocus: false, autoSubmit: false, onSubmit: submitPin });
+  const pin2 = pinInput({ autoFocus: false, autoSubmit: false, onSubmit: submitPin });
+  const cur = pinInput({ autoFocus: false, autoSubmit: false, onSubmit: submitPin });
   let stage = 'current';
   let busy = false; // a double click must not count one wrong PIN twice
   function bodyFor() {
@@ -1197,10 +1226,7 @@ function renderChangePin() {
     return [h('p', { class: 'nb-muted', style: { textAlign: 'center', margin: '4px 0 16px', fontSize: 'var(--nb-fs-sm)' }, text: 'Once more to confirm' }), pin2.el];
   }
   const content = h('div', {}, ...bodyFor());
-  const m = openModal([
-    h('h3', { style: { fontFamily: 'var(--nb-font-display)', margin: '0 0 10px', textAlign: 'center' }, text: 'Change master PIN' }),
-    content,
-    h('button', { class: 'nb-btn nb-btn-primary nb-btn-block', style: { marginTop: '16px' }, text: 'Continue',
+  const goBtn = h('button', { class: 'nb-btn nb-btn-primary nb-btn-block', style: { marginTop: '16px' }, text: 'Continue',
       onclick: async () => {
         if (busy) return;
         busy = true;
@@ -1226,7 +1252,11 @@ function renderChangePin() {
           }
         } catch (e2) { toast(e2.code === 'DECRYPTION_FAILED' ? 'Wrong PIN' : e2.message, 'error'); }
         finally { busy = false; }
-      } }),
+      } });
+  const m = openModal([
+    h('h3', { style: { fontFamily: 'var(--nb-font-display)', margin: '0 0 10px', textAlign: 'center' }, text: 'Change master PIN' }),
+    content,
+    goBtn,
   ]);
   requestAnimationFrame(() => cur.cells[0].focus());
 }
@@ -1315,10 +1345,7 @@ async function resetVault() {
     { danger: true, confirmLabel: 'Erase local vault' });
   if (!okD) return;
   buzz(40);
-  await lockNow();
-  await ctx.vault.forgetSyncState();
-  const keys = [...Object.values(STORAGE_KEYS)];
-  await local().remove(keys.filter((k) => k !== STORAGE_KEYS.SETTINGS));
+  await eraseLocalVault();
   toast('Device vault reset', 'success');
   setView('welcome');
 }
@@ -1437,10 +1464,7 @@ export async function openDeleteAccountModal(authOverride = null) {
       if (ctx.cloudSync) await ctx.cloudSync.deleteAccount();
       await deleteAuthUser();
       m.close();
-      await lockNow();
-      await ctx.vault.forgetSyncState();
-      const keys = [...Object.values(STORAGE_KEYS)];
-      await local().remove(keys.filter((k) => k !== STORAGE_KEYS.SETTINGS));
+      await eraseLocalVault();
       toast('Account and vault deleted', 'success');
       setView('welcome');
     } catch (e) {

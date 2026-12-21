@@ -22,6 +22,23 @@ import { MSG } from '../lib/messages.js';
 import { PICKER_MSG, createChannel, frameMessage, isExtensionOrigin, isPickerMessage } from '../lib/frame-protocol.js';
 
 const PANEL = 'okey-panel';
+
+/**
+ * After the extension is reloaded without refreshing open tabs, Chrome drops
+ * `chrome.runtime` (it becomes undefined) or throws "Extension context invalidated".
+ */
+function runtimeReady() {
+  return typeof chrome !== 'undefined' && !!chrome.runtime?.id && typeof chrome.runtime.sendMessage === 'function';
+}
+function sendMsg(message) {
+  if (!runtimeReady()) return Promise.resolve(null);
+  try {
+    return Promise.resolve(chrome.runtime.sendMessage(message)).catch(() => null);
+  } catch {
+    return Promise.resolve(null);
+  }
+}
+
 const tracked = new WeakMap(); // el → reposition fn
 const repositionRegistry = new Set(); // all active reposition fns for global reposition
 let panelEl = null;
@@ -61,7 +78,7 @@ async function triggerSingleMatchAutofill() {
 
   singleMatchAttempted = true;
 
-  const res = await chrome.runtime.sendMessage({ type: MSG.GET_SITE_CREDENTIALS }).catch(() => null);
+  const res = await sendMsg({ type: MSG.GET_SITE_CREDENTIALS });
   // Only an exact host fills by itself. A sibling subdomain still shows in the list but needs a click.
   if (res && !res.locked && res.matches && res.matches.length === 1 && res.matches[0].exact === true) {
     // Never silently fill an invisible field (revamp H8).
@@ -137,7 +154,7 @@ function submitOnce(el, step = 'final') {
   if (!mayAutoSubmit({ enabled: settings.autoSubmitEnabled, userClicked: activeSessionUserClicked, filled: true, allowed: guard.canSubmit(step) })) return;
   guard.markSubmitted(step);
   if (step === 'final' && activeSessionCred) {
-    chrome.runtime.sendMessage({ type: MSG.SET_ACTIVE_FILLING_SESSION, cred: activeSessionCred, submitted: true, picked: activeSessionPicked, userClicked: activeSessionUserClicked }).catch(() => {});
+    sendMsg({ type: MSG.SET_ACTIVE_FILLING_SESSION, cred: activeSessionCred, submitted: true, picked: activeSessionPicked, userClicked: activeSessionUserClicked });
   }
   setTimeout(() => submitForm(el), 150);
 }
@@ -152,10 +169,9 @@ let siteLoginAnswer = null;
 function siteHasLogin() {
   if (!siteLoginAnswer || Date.now() - siteLoginAt > 10_000) {
     siteLoginAt = Date.now();
-    siteLoginAnswer = chrome.runtime.sendMessage({ type: MSG.GET_SITE_CREDENTIALS })
+    siteLoginAnswer = sendMsg({ type: MSG.GET_SITE_CREDENTIALS })
       // Locked: OKey cannot tell yet, so show the icon. A click on it asks for the PIN.
-      .then((r) => !!r && !r.insecure && (r.locked || (r.matches?.length || 0) > 0))
-      .catch(() => false);
+      .then((r) => !!r && !r.insecure && (r.locked || (r.matches?.length || 0) > 0));
   }
   return siteLoginAnswer;
 }
@@ -204,13 +220,17 @@ function attach(el, vouched = false) {
 
   const reposition = () => {
     const r = el.getBoundingClientRect();
+    const offscreen = r.bottom <= 0 || r.top >= window.innerHeight || r.right <= 0 || r.left >= window.innerWidth;
     // Narrower than 80 px: the icon would cover what is typed, so leave the box alone.
-    if (r.width < 80 || r.height < 12 || el.offsetParent === null) { setHostStyle(badge, [['display', 'none']]); return; }
+    if (offscreen || r.width < 80 || r.height < 12 || (!el.offsetParent && getComputedStyle(el).position !== 'fixed')) {
+      setHostStyle(badge, [['display', 'none']]);
+      return;
+    }
     const size = r.height < 30 ? 18 : 22; // scale to input — sized for circle badge
     setHostStyle(badge, [
       ['width', `${size}px`], ['height', `${size}px`],
-      ['left', `${window.scrollX + r.right - size - 6}px`],
-      ['top', `${window.scrollY + r.top + (r.height - size) / 2}px`],
+      ['left', `${Math.round(r.right - size - 6)}px`],
+      ['top', `${Math.round(r.top + (r.height - size) / 2)}px`],
     ]);
     // Generate-on-empty only for password fields (feedback #19)
     badge.dataset.mode = isPasswordField(el) && !el.value ? 'generate' : 'fill';
@@ -308,7 +328,7 @@ function fillGenerated(passwordEl) {
   rememberGenerated(passwordEl, pw);
   navigator.clipboard?.writeText(pw).catch(() => {});
   // The worker clears it after the time the user chose (the page cannot, it may be closed by then).
-  chrome.runtime.sendMessage({ type: MSG.COPY_TO_CLIPBOARD }).catch(() => {});
+  sendMsg({ type: MSG.COPY_TO_CLIPBOARD });
 }
 
 /**
@@ -320,7 +340,7 @@ function rememberGenerated(passwordEl, pw) {
   const form = passwordEl.form;
   const send = () => {
     const boxes = (form || document).querySelectorAll('input');
-    chrome.runtime.sendMessage({ type: MSG.REMEMBER_GENERATED, password: pw, username: guessUsername(boxes) }).catch(() => {});
+    sendMsg({ type: MSG.REMEMBER_GENERATED, password: pw, username: guessUsername(boxes) });
   };
   send();
   form?.addEventListener('submit', send, { once: true, capture: true });
@@ -329,7 +349,7 @@ function rememberGenerated(passwordEl, pw) {
 
 /** On the next page of this tab, offer once to save the generated password. Real clicks only. */
 async function offerGeneratedSave() {
-  const res = await chrome.runtime.sendMessage({ type: MSG.GET_GENERATED_OFFER }).catch(() => null);
+  const res = await sendMsg({ type: MSG.GET_GENERATED_OFFER });
   const host = res?.success && res.offer?.hostname;
   if (!host) return;
   const t = document.createElement('div');
@@ -345,12 +365,12 @@ async function offerGeneratedSave() {
   };
   const save = act('Save', async () => {
     t.remove();
-    const r = await chrome.runtime.sendMessage({ type: MSG.SAVE_GENERATED }).catch(() => null);
+    const r = await sendMsg({ type: MSG.SAVE_GENERATED });
     toast(r?.success ? `Saved a login for ${host}` : 'Could not save. Unlock OKey and try again.');
   });
   const no = act('No thanks', () => {
     t.remove();
-    chrome.runtime.sendMessage({ type: MSG.DISMISS_GENERATED }).catch(() => {});
+    sendMsg({ type: MSG.DISMISS_GENERATED });
   });
   t.append(label, save, no);
   document.body.appendChild(t);
@@ -417,7 +437,14 @@ function onBadgeClick(el, badge) {
 
 /** One exact match: fill it (and submit, as the setting says). Otherwise show the search view. */
 async function badgeSingleClick(el, badge) {
-  const res = await chrome.runtime.sendMessage({ type: MSG.GET_SITE_CREDENTIALS }).catch(() => null);
+  if (!runtimeReady()) {
+    toast('OKey was updated. Reload this page to use autofill.');
+    return;
+  }
+  const res = await sendMsg({ type: MSG.GET_SITE_CREDENTIALS });
+  if (res?.settings) {
+    settings = { ...settings, ...res.settings };
+  }
   const mine = (res?.matches || []).filter((m) => m.oneClick === true);
   const locked = !res || res.locked || res.insecure;
   if (badgeAction({ locked, exactCount: mine.length, double: false }) === 'fill') {
@@ -429,7 +456,11 @@ async function badgeSingleClick(el, badge) {
 
 const openPanel = latestOnly(async (isCurrent, anchorEl, badge) => {
   closePanel();
-  const res = await chrome.runtime.sendMessage({ type: MSG.GET_SITE_CREDENTIALS }).catch(() => null);
+  if (!runtimeReady()) {
+    toast('OKey was updated. Reload this page to use autofill.');
+    return;
+  }
+  const res = await sendMsg({ type: MSG.GET_SITE_CREDENTIALS });
   // A second click on the badge while this one waited: the newer call builds the panel.
   if (!isCurrent()) return;
 
@@ -462,22 +493,25 @@ const openPanel = latestOnly(async (isCurrent, anchorEl, badge) => {
     frame.className = 'okey-unlock-frame';
     frame.src = chrome.runtime.getURL('unlock/unlock.html');
     frame.setAttribute('title', 'OKey unlock');
-    frame.style.cssText = 'width:100%;height:150px;border:0;background:transparent;display:block;';
+    frame.style.cssText = 'width:100%;height:120px;border:0;background:transparent;display:block;';
     container.appendChild(frame);
     panelEl.appendChild(container);
 
     frame.addEventListener('load', () => {
       try { frame.contentWindow.focus(); } catch (e) {}
     });
-    // The frame's own origin, taken from the address we set. A page that points the frame at its own
-    // page has another origin, so its "unlock success" is ignored.
+    // With use_dynamic_url: true, frame.src uses a rotating GUID origin while the loaded
+    // iframe posts from the real extension origin; allow only those two origins.
     const unlockOrigin = new URL(frame.src).origin;
+    const realOrigin = 'chrome-extension://' + chrome.runtime.id;
     panelUnlockHandler = (ev) => {
       if (ev.source !== frame.contentWindow) return;
-      if (ev.origin !== unlockOrigin) return;
+      if (ev.origin !== unlockOrigin && ev.origin !== realOrigin) return;
       if (ev.data?.type === 'okey-unlock-success') {
         closePanel();
         badgeSingleClick(anchorEl, badge); // the unlock came from this click: apply the same rule
+      } else if (ev.data?.type === 'okey-unlock-close') {
+        closePanel();
       }
     };
     window.addEventListener('message', panelUnlockHandler);
@@ -506,7 +540,7 @@ function mountPickerFrame(anchorEl, badge) {
   frame.setAttribute('title', 'OKey logins');
   frame.src = chrome.runtime.getURL('picker/picker.html') + '#' + panelChannel;
   // Tell the worker a panel is open on this tab. A picker frame the page builds itself is not registered.
-  chrome.runtime.sendMessage({ type: MSG.PICKER_OPENED }).catch(() => {});
+  sendMsg({ type: MSG.PICKER_OPENED });
   frame.style.height = `${pickerHeight(380)}px`;
   frame.addEventListener('error', showPickerError);
   panelReadyTimer = setTimeout(showPickerError, 2000);
@@ -592,6 +626,7 @@ function sendPickerContext() {
 }
 
 function onDocClick(e) { if (panelEl && !panelEl.contains(e.target)) closePanel(); }
+function onPanelKey(e) { if (e.key === 'Escape' && panelEl) { e.preventDefault(); closePanel(); } }
 
 function closePanel() {
   panelVisibilityObserver?.disconnect();
@@ -607,7 +642,7 @@ function closePanel() {
     window.removeEventListener('message', panelUnlockHandler);
     panelUnlockHandler = null;
   }
-  if (panelFrame) chrome.runtime.sendMessage({ type: MSG.PICKER_CLOSED }).catch(() => {});
+  if (panelFrame) sendMsg({ type: MSG.PICKER_CLOSED });
   panelEl?.remove();
   panelEl = null;
   panelFrame = null;
@@ -616,6 +651,7 @@ function closePanel() {
   panelBadge = null;
   panelAnchor = null;
   document.removeEventListener('click', onDocClick);
+  document.removeEventListener('keydown', onPanelKey);
 }
 
 /** Anchor the panel under the badge and keep it inside the window. */
@@ -626,7 +662,12 @@ function positionAndShow(badge) {
   positionPanel();
   // Stays until closePanel. A one-time listener was used up by the first click
   // INSIDE the panel, after which a click outside no longer closed it.
-  setTimeout(() => { if (panelEl) document.addEventListener('click', onDocClick); }, 0);
+  setTimeout(() => {
+    if (panelEl) {
+      document.addEventListener('click', onDocClick);
+      document.addEventListener('keydown', onPanelKey);
+    }
+  }, 0);
 }
 
 function positionPanel() {
@@ -636,14 +677,10 @@ function positionPanel() {
   const height = panelEl.offsetHeight || 0;
   const vw = document.documentElement.clientWidth;
   const vh = window.innerHeight;
-  const minLeft = window.scrollX + 8;
-  const maxLeft = window.scrollX + Math.max(8, vw - width - 8);
-  const left = Math.min(Math.max(window.scrollX + r.right - width, minLeft), maxLeft);
-  const minTop = window.scrollY + 8;
-  const maxTop = window.scrollY + Math.max(8, vh - height - 8);
-  const top = Math.min(Math.max(window.scrollY + r.bottom + 6, minTop), maxTop);
-  panelEl.style.left = `${left}px`;
-  panelEl.style.top = `${top}px`;
+  const left = Math.min(Math.max(r.right - width, 8), Math.max(8, vw - width - 8));
+  const top = Math.min(Math.max(r.bottom + 6, 8), Math.max(8, vh - height - 8));
+  panelEl.style.left = `${Math.round(left)}px`;
+  panelEl.style.top = `${Math.round(top)}px`;
 }
 
 function header(text) {
@@ -658,7 +695,7 @@ function header(text) {
  * "other logins" list, which the service worker otherwise refuses on this site.
  */
 async function fetchSecret(id, picked) {
-  const res = await chrome.runtime.sendMessage({ type: MSG.GET_CREDENTIAL_SECRET, id, picked }).catch(() => null);
+  const res = await sendMsg({ type: MSG.GET_CREDENTIAL_SECRET, id, picked });
   return res?.success ? res.cred : null;
 }
 
@@ -670,7 +707,7 @@ async function fillAndRememberCredential(anchorEl, id, picked, userClicked = fal
   activeSessionPicked = picked === true;
   activeSessionUserClicked = userClicked === true;
   activeSessionTime = Date.now();
-  chrome.runtime.sendMessage({ type: MSG.SET_ACTIVE_FILLING_SESSION, cred, picked: activeSessionPicked, userClicked: activeSessionUserClicked }).catch(() => {});
+  sendMsg({ type: MSG.SET_ACTIVE_FILLING_SESSION, cred, picked: activeSessionPicked, userClicked: activeSessionUserClicked });
   const { user, password } = fillCredential(anchorEl, cred);
   startAutofillPolling();
   // Press Next or Sign in only when a box was really filled.
@@ -763,7 +800,7 @@ function startAutofillPolling() {
     }
     // Every 5 seconds: has the vault locked, or the session been cleared? Then drop the plain password.
     if (++ticks % 10 === 0) {
-      const res = await chrome.runtime.sendMessage({ type: MSG.GET_ACTIVE_FILLING_SESSION }).catch(() => null);
+      const res = await sendMsg({ type: MSG.GET_ACTIVE_FILLING_SESSION });
       if (res && res.success && !res.session) { endFillSession(); return; }
     }
 
@@ -809,7 +846,7 @@ function startAutofillPolling() {
 
 /** Stop polling and forget the plain login this page was holding. */
 function endFillSession() {
-  chrome.runtime.sendMessage({ type: MSG.CLEAR_ACTIVE_FILLING_SESSION }).catch(() => {});
+  sendMsg({ type: MSG.CLEAR_ACTIVE_FILLING_SESSION });
   activeSessionCred = null;
   stopAutofillPolling();
 }
@@ -870,7 +907,7 @@ function bindContentActivityTracking() {
     const now = Date.now();
     if (now - lastTouch < 10000) return; // throttle to once every 10 seconds
     lastTouch = now;
-    chrome.runtime.sendMessage({ type: MSG.TOUCH_SESSION }).catch(() => {});
+    sendMsg({ type: MSG.TOUCH_SESSION });
   };
   ['pointerdown', 'keydown', 'wheel', 'touchstart'].forEach((name) => {
     window.addEventListener(name, touch, true);
@@ -922,16 +959,16 @@ bindContentActivityTracking();
   }, 1000);
 })();
 
-chrome.runtime.sendMessage({ type: MSG.GET_SETTINGS }).then((res) => {
+sendMsg({ type: MSG.GET_SETTINGS }).then((res) => {
   if (res?.success && res.settings) {
     settings = { ...settings, ...res.settings };
     if (settings.autoFillSingleMatch) {
       triggerSingleMatchAutofill();
     }
   }
-}).catch(() => {});
+});
 
-chrome.runtime.sendMessage({ type: MSG.GET_ACTIVE_FILLING_SESSION }).then((res) => {
+sendMsg({ type: MSG.GET_ACTIVE_FILLING_SESSION }).then((res) => {
   if (res?.success && res.session) {
     activeSessionCred = res.session.cred;
     activeSessionPicked = res.session.picked === true;
@@ -940,16 +977,18 @@ chrome.runtime.sendMessage({ type: MSG.GET_ACTIVE_FILLING_SESSION }).then((res) 
     guard.submitted = res.session.submitted === true; // do not submit again on a later page
     startAutofillPolling();
   }
-}).catch(() => {});
-
-chrome.runtime.onMessage.addListener((m) => {
-  if (m.type === MSG.UPDATE_SETTINGS && m.settings) {
-    settings = { ...settings, ...m.settings };
-    
-    // Update theme dynamically
-    const resolvedTheme = settings.theme === 'system'
-      ? (window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light')
-      : settings.theme;
-    if (panelEl) panelEl.setAttribute('data-theme', resolvedTheme);
-  }
 });
+
+if (runtimeReady()) {
+  chrome.runtime.onMessage.addListener((m) => {
+    if (m.type === MSG.UPDATE_SETTINGS && m.settings) {
+      settings = { ...settings, ...m.settings };
+      
+      // Update theme dynamically
+      const resolvedTheme = settings.theme === 'system'
+        ? (window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light')
+        : settings.theme;
+      if (panelEl) panelEl.setAttribute('data-theme', resolvedTheme);
+    }
+  });
+}

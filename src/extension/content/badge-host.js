@@ -31,7 +31,7 @@ svg { display: block; }
 
 // Reset first, then the few values OKey owns. Order matters: `all` would undo anything set before it.
 const HOST_BASE = [
-  ['all', 'initial'], ['position', 'absolute'], ['z-index', '2147483646'], ['display', 'none'],
+  ['all', 'initial'], ['position', 'fixed'], ['z-index', '2147483646'], ['display', 'none'],
   ['box-sizing', 'border-box'], ['margin', '0'], ['padding', '0'], ['opacity', '1'],
   ['transform', 'none'], ['filter', 'none'], ['clip-path', 'none'], ['visibility', 'visible'],
   ['pointer-events', 'auto'], ['cursor', 'pointer'], ['outline', 'none'],

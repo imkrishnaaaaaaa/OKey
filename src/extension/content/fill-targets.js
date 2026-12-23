@@ -8,7 +8,7 @@
  *
  * @param {Element} anchorEl the box the user clicked
  * @param {{querySelectorAll: Function}|null} scope its form, or its closest container
- * @param {{username:Function,password:Function,totp:Function,fillable:Function}} is
+ * @param {{username:(el:any)=>boolean,password:(el:any)=>boolean,totp:(el:any)=>boolean,fillable:(el:any)=>boolean}} is
  * @returns {{user: Element|null, password: Element|null, totp: Element|null}}
  */
 export function findFillTargets(anchorEl, scope, is) {

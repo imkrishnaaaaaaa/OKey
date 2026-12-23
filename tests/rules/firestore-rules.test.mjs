@@ -123,12 +123,8 @@ test('start fresh: the owner deletes the whole vault (entries over many pages); 
 
 test('in-app account deletion: only the owner can delete their user doc', async () => {
   const uid = freshUid();
-  const res = await fetch(`http://${HOST}/v1/projects/${PID}/databases/(default)/documents/users/${uid}`, {
-    method: 'POST', headers: { Authorization: `Bearer ${tokenFor(uid)}`, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ fields: { email: { stringValue: 'a@b.c' }, createdAt: { stringValue: new Date().toISOString() }, displayName: { stringValue: 'A' } } }),
-  });
-  assert.ok(res.status === 200 || res.status === 404 || res.status === 405);
-  await raw(uid, '', { fields: { email: { stringValue: 'a@b.c' }, createdAt: { stringValue: new Date().toISOString() }, displayName: { stringValue: 'A' } } });
+  const created = await raw(uid, '', { fields: { email: { stringValue: 'a@b.c' }, createdAt: { stringValue: new Date().toISOString() }, displayName: { stringValue: 'A' } } });
+  assert.equal(created, 200);
   await assert.rejects(storeFor('intruder').deleteUserDoc(uid), (e) => e.code === 'FORBIDDEN');
   await storeFor(uid).deleteUserDoc(uid);
 });

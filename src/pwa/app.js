@@ -14,6 +14,7 @@ import { mountOfflineBanner, mountInstallBanner, registerPwaServiceWorker } from
 import { bindNativeBackButton, bindNativeDeepLinks } from './lib/native-bridge.js';
 import { setView, ctx } from '../ui/app-core.js';
 import { isModalOpen, closeModal } from '../ui/kit.js';
+import { hashFor } from '../ui/route.js';
 
 mountNebula(document.getElementById('nebula'));
 
@@ -37,7 +38,12 @@ registerPwaServiceWorker(bars);
 bindNativeBackButton({ isModalOpen, closeModal, isUnlocked: () => !!ctx.vault?.isUnlocked() });
 bindNativeDeepLinks({
   onRoute: ({ view, args }) => {
-    if (ctx.vault?.isUnlocked()) setView(view, ...args);
+    if (ctx.vault?.isUnlocked()) {
+      setView(view, ...args);
+      return;
+    }
+    const nextHash = hashFor(view, args);
+    if (nextHash) history.replaceState(null, '', nextHash);
   },
 });
 

@@ -61,10 +61,10 @@ function hueFor(str) {
   return acc;
 }
 function subText(e) {
-  const t = e.nickname || e.siteName || '';
+  const title = e.nickname || e.siteName || '';
   if (e.domain) {
     const d = getDisplayDomain(e.domain);
-    if (!t || t.toLowerCase() !== d.toLowerCase()) return d;
+    if (!title || title.toLowerCase() !== d.toLowerCase()) return d;
   }
   if (e.entryType === ENTRY_TYPES.TOTP && !e.domain) return 'Authenticator';
   if (e.entryType === ENTRY_TYPES.NOTE) return t('type.note');
@@ -148,10 +148,15 @@ export function renderVaultList(c, root) {
   const listEl = h('div', { class: 'nb-stagger' });
 
   function paintChips() {
-    const folders = [...new Set(entries().map((e) => e.folder).filter(Boolean))].sort();
+    const all = entries();
+    const folders = [...new Set(all.map((e) => e.folder).filter(Boolean))].sort();
+    const hasType = (type) => all.some((e) => e.entryType === type);
     const defs = [
       { v: 'all', l: 'All' }, { v: 'password', l: 'Logins' },
       { v: 'totp', l: 'Auth' }, { v: 'favorites', l: '★ Favorites' },
+      ...(hasType(ENTRY_TYPES.NOTE) ? [{ v: ENTRY_TYPES.NOTE, l: 'Notes' }] : []),
+      ...(hasType(ENTRY_TYPES.CARD) ? [{ v: ENTRY_TYPES.CARD, l: 'Cards' }] : []),
+      ...(hasType(ENTRY_TYPES.IDENTITY) ? [{ v: ENTRY_TYPES.IDENTITY, l: 'Identities' }] : []),
       ...folders.map((f) => ({ v: f, l: f })),
     ];
     clear(chipsRow);
@@ -169,6 +174,9 @@ export function renderVaultList(c, root) {
     if (currentTab === 'favorites') items = items.filter((e) => e.isFavorite);
     else if (currentTab === 'totp') items = items.filter((e) => e.entryType === 'totp' || (e.totpSecret || '').trim());
     else if (currentTab === 'password') items = items.filter((e) => e.entryType === ENTRY_TYPES.PASSWORD);
+    else if (currentTab === ENTRY_TYPES.NOTE || currentTab === ENTRY_TYPES.CARD || currentTab === ENTRY_TYPES.IDENTITY) {
+      items = items.filter((e) => e.entryType === currentTab);
+    }
     else if (currentTab !== 'all') items = items.filter((e) => e.folder === currentTab);
 
     if (q) {
@@ -420,50 +428,31 @@ export function renderDetail(c, root, id) {
     fields.append(wrap);
   }
   addField('Website', e.domain, true);
+  function addSecretField(label, value, masked) {
+    if (!value) return;
+    let shown = false;
+    const val = h('span', { class: 'val nb-mono', text: masked });
+    const lower = label.toLowerCase();
+    const eye = iconBtn(I.eye, `Reveal ${lower}`, () => {
+      shown = !shown; val.textContent = shown ? value : masked;
+      eye.innerHTML = shown ? I.eyeOff : I.eye;
+      eye.title = shown ? `Hide ${lower}` : `Reveal ${lower}`;
+      eye.setAttribute('aria-label', eye.title);
+    });
+    fields.append(h('div', { class: 'ok-field-card glass' },
+      h('div', { class: 'ok-field-label', text: label }),
+      h('div', { class: 'ok-field-value' }, val, eye, copyBtn(value, label))));
+  }
   if (e.card) {
     addField('Cardholder', e.card.holder, true);
     if (e.card.number) {
-      let shown = false;
       const digits = e.card.number.replace(/\D/g, '');
       const masked = digits.length >= 4 ? `•••• •••• •••• ${digits.slice(-4)}` : '••••';
-      const val = h('span', { class: 'val nb-mono', text: masked });
-      const eye = iconBtn(I.eye, 'Reveal card number', () => {
-        shown = !shown; val.textContent = shown ? e.card.number : masked;
-        eye.innerHTML = shown ? I.eyeOff : I.eye;
-        eye.title = shown ? 'Hide card number' : 'Reveal card number';
-        eye.setAttribute('aria-label', eye.title);
-      });
-      fields.append(h('div', { class: 'ok-field-card glass' },
-        h('div', { class: 'ok-field-label', text: 'Card number' }),
-        h('div', { class: 'ok-field-value' }, val, eye, copyBtn(e.card.number, 'Card number'))));
+      addSecretField('Card number', e.card.number, masked);
     }
     if (e.card.expMonth || e.card.expYear) addField('Expiry', `${e.card.expMonth || '--'}/${e.card.expYear || '--'}`, true);
-    if (e.card.cvv) {
-      let shown = false;
-      const val = h('span', { class: 'val nb-mono', text: '•••' });
-      const eye = iconBtn(I.eye, 'Reveal CVV', () => {
-        shown = !shown; val.textContent = shown ? e.card.cvv : '•••';
-        eye.innerHTML = shown ? I.eyeOff : I.eye;
-        eye.title = shown ? 'Hide CVV' : 'Reveal CVV';
-        eye.setAttribute('aria-label', eye.title);
-      });
-      fields.append(h('div', { class: 'ok-field-card glass' },
-        h('div', { class: 'ok-field-label', text: 'CVV' }),
-        h('div', { class: 'ok-field-value' }, val, eye, copyBtn(e.card.cvv, 'CVV'))));
-    }
-    if (e.card.pin) {
-      let shown = false;
-      const val = h('span', { class: 'val nb-mono', text: '••••' });
-      const eye = iconBtn(I.eye, 'Reveal card PIN', () => {
-        shown = !shown; val.textContent = shown ? e.card.pin : '••••';
-        eye.innerHTML = shown ? I.eyeOff : I.eye;
-        eye.title = shown ? 'Hide card PIN' : 'Reveal card PIN';
-        eye.setAttribute('aria-label', eye.title);
-      });
-      fields.append(h('div', { class: 'ok-field-card glass' },
-        h('div', { class: 'ok-field-label', text: 'Card PIN' }),
-        h('div', { class: 'ok-field-value' }, val, eye, copyBtn(e.card.pin, 'Card PIN'))));
-    }
+    addSecretField('CVV', e.card.cvv, '•••');
+    addSecretField('Card PIN', e.card.pin, '••••');
   }
   if (e.identity) {
     addField('Full name', e.identity.fullName, true);
@@ -486,12 +475,16 @@ export function renderDetail(c, root, id) {
             class: 'nb-btn nb-btn-ghost nb-btn-sm',
             text: 'Download',
             onclick: () => {
-              const bin = atob(att.dataBase64 || '');
-              const bytes = Uint8Array.from(bin, (c) => c.charCodeAt(0));
-              const url = URL.createObjectURL(new Blob([bytes], { type: att.mime || 'application/octet-stream' }));
-              const a = h('a', { href: url, download: att.name });
-              a.click();
-              setTimeout(() => URL.revokeObjectURL(url), 1000);
+              try {
+                const bin = atob(att.dataBase64 || '');
+                const bytes = Uint8Array.from(bin, (c) => c.charCodeAt(0));
+                const url = URL.createObjectURL(new Blob([bytes], { type: att.mime || 'application/octet-stream' }));
+                const a = h('a', { href: url, download: att.name });
+                a.click();
+                setTimeout(() => URL.revokeObjectURL(url), 1000);
+              } catch {
+                toast('Could not download attachment', 'error');
+              }
             },
           }))));
     }
@@ -774,6 +767,15 @@ export function renderEdit(c, root, id) {
     };
     // Mark the first box that is wrong, and put the cursor in it.
     if (isLogin && !data.siteName && !data.domain) return markInvalid(siteName, 'Add a site name or a domain');
+    if (itemType === ENTRY_TYPES.NOTE && !data.siteName && !data.notes.trim()) {
+      return markInvalid(siteName, 'Add a title or note text');
+    }
+    if (itemType === ENTRY_TYPES.CARD && !data.siteName && !data.card?.number) {
+      return markInvalid(siteName, 'Add a title or card number');
+    }
+    if (itemType === ENTRY_TYPES.IDENTITY && !data.siteName && !data.identity?.fullName && !data.identity?.email) {
+      return markInvalid(siteName, 'Add a title, name, or email');
+    }
     if (data.siteName.length > APP.MAX_SITE_NAME_LENGTH && (!editing || data.siteName !== e.siteName)) {
       return markInvalid(siteName, `Site name can be at most ${APP.MAX_SITE_NAME_LENGTH} characters`);
     }
@@ -985,8 +987,9 @@ export function renderSettings(c, root) {
 
   const health = analyzeVaultHealth(entries());
   const healthLabel = health.issueCount === 0 ? 'All clear' : `${health.issueCount} issue${health.issueCount === 1 ? '' : 's'}`;
-  const bioToggle = isWebAuthnSupported()
-    ? switchRow(t('settings.biometric'), !!settings().biometricEnabled, async (enabled) => {
+  // WebAuthn rpId in chrome-extension:// popups is not a registrable domain; keep it PWA-only until verified.
+  const bioToggle = isWebApp() && isWebAuthnSupported()
+    ? switchRow(t('settings.biometric'), false, async (enabled) => {
       try {
         if (enabled) {
           const dek = ctx.vault.exportDek();
@@ -1004,6 +1007,11 @@ export function renderSettings(c, root) {
       }
     }, t('settings.biometric.hint'))
     : null;
+  if (bioToggle) {
+    hasBiometricUnlock(local())
+      .then((ok) => { if (bioToggle.isConnected !== false) bioToggle.input.checked = ok; })
+      .catch(() => {});
+  }
 
   body.append(h('div', { class: 'ok-group-title', text: 'Security' }),
     h('div', { class: 'ok-group glass' },
@@ -1345,59 +1353,69 @@ async function resetVault() {
     { danger: true, confirmLabel: 'Erase local vault' });
   if (!okD) return;
   buzz(40);
+  await saveSettings({ biometricEnabled: false }).catch(() => {});
   await eraseLocalVault();
   toast('Device vault reset', 'success');
   setView('welcome');
 }
 
 /**
- * Full re-key: new DEK, re-encrypt every entry, replace cloud meta (delete + recreate)
- * and show the new 24 recovery words. Old recovery words stop working immediately.
+ * Full re-key: prepare new DEK, re-encrypt entries and replace cloud meta only
+ * AFTER the user confirms they saved the 24 new recovery words. Old words and
+ * keys remain active if the dialog is closed early.
  */
 export function openRekeyModal() {
   const pin = pinInput({ autoFocus: true });
   const content = h('div', {},
     h('p', { class: 'nb-muted', style: { fontSize: 'var(--nb-fs-sm)', lineHeight: '1.6', margin: '4px 0 16px' },
-      text: 'This creates a new encryption key, re-encrypts every login, and gives you 24 new recovery words. Your old words stop working right away. Enter your current PIN to continue.' }),
+      text: 'This creates a new encryption key, re-encrypts every login, and gives you 24 new recovery words. Once you confirm them, your old words and biometric unlock stop working. Enter your current PIN to continue.' }),
     pin.el);
   const btn = h('button', { type: 'button', class: 'nb-btn nb-btn-primary nb-btn-block', style: { marginTop: '16px' }, text: 'Rekey vault' });
   let busy = false;
+  let pendingRekey = null;
   const m = openModal([
     h('h3', { style: { fontFamily: 'var(--nb-font-display)', margin: '0 0 10px', textAlign: 'center' }, text: 'Rekey vault' }),
     content,
     btn,
-  ]);
+  ], { onClose: () => { pendingRekey?.discard(); pendingRekey = null; } });
   btn.addEventListener('click', async () => {
     if (busy) return;
     if (pin.value.length < 4) return toast('Enter your 4-digit PIN', 'error');
-    busy = true; btn.disabled = true; btn.textContent = 'Rekeying…';
+    busy = true; btn.disabled = true; btn.textContent = 'Preparing…';
     try {
       // Same check as Change PIN: a throwaway unlock, so wrong tries are counted.
       const probe = new Vault(local());
       await probe.unlock(pin.value); probe.lock();
-      const { recoveryMnemonic } = await ctx.vault.rekey(pin.value);
-      await cacheDek(ctx.vault.exportDek(), ctx.settings.autoLockTimeout);
-      let cloudWarning = '';
-      if (ctx.user && ctx.cloudSync) {
-        try {
-          await ctx.cloudSync.rekeyCloud(ctx.vault);
-        } catch (e) {
-          cloudWarning = ` Cloud replace failed (${e?.message || 'offline'}). Keep these new words and run Sync once online.`;
-        }
-      }
+      pendingRekey = await ctx.vault.prepareRekey(pin.value);
+      const { recoveryMnemonic, commit } = pendingRekey;
       const { el } = recoveryReveal(recoveryMnemonic, {
         confirmLabel: 'I saved the new words',
         onConfirmed: async () => {
+          await commit();
+          pendingRekey = null;
+          await cacheDek(ctx.vault.exportDek(), ctx.settings.autoLockTimeout);
+          const hadBio = !!ctx.settings.biometricEnabled;
+          if (hadBio) await saveSettings({ biometricEnabled: false }).catch(() => {});
           await markRecoveryChecked();
+          let cloudWarning = '';
+          if (ctx.user && ctx.cloudSync) {
+            await local().set({ [STORAGE_KEYS.REKEY_CLOUD_PENDING]: true });
+            try {
+              await ctx.cloudSync.rekeyCloud(ctx.vault);
+            } catch (e) {
+              cloudWarning = ` Cloud replace failed (${e?.message || 'offline'}). Run Sync once online to finish.`;
+            }
+          }
+          const bioNote = hadBio ? ' Turn biometric unlock back on in Settings if needed.' : '';
           m.close();
-          toast(cloudWarning ? `Vault rekeyed.${cloudWarning}` : 'Vault rekeyed and updated.', cloudWarning ? 'error' : 'success', cloudWarning ? 6000 : 2400);
+          toast(cloudWarning ? `Vault rekeyed.${cloudWarning}${bioNote}` : `Vault rekeyed and updated.${bioNote}`, cloudWarning ? 'error' : 'success', cloudWarning ? 6000 : 2400);
         },
       });
       btn.remove();
       clear(content);
       content.append(
         h('p', { class: 'nb-muted', style: { fontSize: 'var(--nb-fs-sm)', lineHeight: '1.6', margin: '0 0 12px' },
-          text: 'Your vault now uses a new key. Save these 24 words offline before closing this window.' + cloudWarning }),
+          text: 'Save these 24 new words offline before confirming. Until you confirm, your old words and key stay active.' }),
         el);
     } catch (e) {
       busy = false; btn.disabled = false; btn.textContent = 'Rekey vault';
@@ -1453,24 +1471,33 @@ export async function openDeleteAccountModal(authOverride = null) {
     labeledField('Type DELETE to confirm', confirmBox),
     del,
     h('button', { type: 'button', class: 'nb-btn nb-btn-ghost nb-btn-block', style: { marginTop: '8px' }, text: 'Cancel', onclick: () => m.close() }),
-  ]);
+  ], { canClose: () => !busy });
 
+  let cloudDeleted = false;
   del.addEventListener('click', async () => {
     if (busy || del.disabled) return;
     busy = true; del.disabled = true; del.textContent = 'Deleting…';
     ctx.deletingAccount = true;
     try {
       await reauthenticateUser({ password: pw?.value || '' });
-      if (ctx.cloudSync) await ctx.cloudSync.deleteAccount();
+      if (!cloudDeleted && ctx.cloudSync) {
+        await ctx.cloudSync.deleteAccount();
+        cloudDeleted = true;
+      }
       await deleteAuthUser();
+      await saveSettings({ biometricEnabled: false }).catch(() => {});
+      busy = false;
       m.close();
       await eraseLocalVault();
       toast('Account and vault deleted', 'success');
       setView('welcome');
     } catch (e) {
-      busy = false; del.textContent = 'Delete account forever';
+      busy = false;
+      del.textContent = cloudDeleted ? 'Retry account deletion' : 'Delete account forever';
       syncBtn();
-      toast(e?.message || 'Could not delete account', 'error');
+      toast(cloudDeleted
+        ? `Cloud data deleted, but finishing login removal failed (${e?.message || 'network'}). Click Retry account deletion.`
+        : (e?.message || 'Could not delete account'), 'error');
     } finally {
       ctx.deletingAccount = false;
     }
@@ -1488,6 +1515,12 @@ export async function openDevicesModal() {
     listEl,
     h('button', { type: 'button', class: 'nb-btn nb-btn-ghost nb-btn-block', style: { marginTop: '12px' }, text: 'Close', onclick: () => m.close() }),
   ]);
+  if (!ctx.cloudSync) {
+    clear(listEl);
+    listEl.append(h('div', { class: 'ok-setting-row' },
+      h('span', { class: 'nb-muted', style: { fontSize: 'var(--nb-fs-sm)' }, text: 'Sign in to cloud sync to view synced devices.' })));
+    return;
+  }
   try {
     const thisId = (await local().get(STORAGE_KEYS.DEVICE_ID))[STORAGE_KEYS.DEVICE_ID] || '';
     const devices = await ctx.cloudSync.listDevices();

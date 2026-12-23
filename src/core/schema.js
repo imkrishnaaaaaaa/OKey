@@ -131,13 +131,20 @@ export function sanitizeIdentity(identity) {
   return Object.values(out).some(Boolean) ? out : null;
 }
 
+/** Exact decoded byte length of a base64 string, ignoring trailing `=` padding. */
+export function base64DecodedBytes(b64) {
+  const s = String(b64 || '');
+  const pad = s.endsWith('==') ? 2 : s.endsWith('=') ? 1 : 0;
+  return Math.max(0, Math.floor((s.length * 3) / 4) - pad);
+}
+
 export function sanitizeAttachments(list) {
   if (!Array.isArray(list)) return [];
   const out = [];
   let totalBytes = 0;
   for (const a of list.slice(0, APP.MAX_ATTACHMENTS)) {
     if (!a || !isString(a.name) || !isString(a.dataBase64)) continue;
-    const estBytes = Math.floor((a.dataBase64.length * 3) / 4);
+    const estBytes = base64DecodedBytes(a.dataBase64);
     if (totalBytes + estBytes > APP.MAX_ATTACHMENT_BYTES) continue;
     totalBytes += estBytes;
     out.push({

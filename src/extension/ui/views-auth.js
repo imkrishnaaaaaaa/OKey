@@ -537,6 +537,7 @@ export function renderLock(c, root) {
         goHome();
         trySync().catch(() => {});
       } catch (e) {
+        if (ctx.vault.isUnlocked()) ctx.vault.lock();
         busy = false;
         orb.fail();
         say(e.message || 'Biometric unlock failed. Use your PIN instead.');

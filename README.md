@@ -54,6 +54,9 @@ Open `http://localhost:8770`. After a rebuild, clear site data in DevTools (`App
 | `npm run build` | Bundles `dist/extension` and `dist/pwa` with esbuild |
 | `npm run build:extension` | Bundles only `dist/extension` |
 | `npm run build:pwa` | Bundles only `dist/pwa` including `sw.js` and `_headers` |
+| `npm run check:contrast` | Checks 10 WCAG 2.2 AA color token pairs |
+| `npm run typecheck` | Runs `tsc --noEmit` across core, content, and PWA/session modules |
+| `npm run package:extension` | Creates `dist/okey-extension-v2.3.0.zip` |
 | `npm run checksums` | Writes `dist/SHA256SUMS.txt` with SHA-256 hashes for built files |
 | `npm test` | Runs Node unit and UI tests in `tests/*.test.js` |
 | `npm run test:rules` | Runs `tests/rules/firestore-rules.test.mjs` against the Firestore emulator |
@@ -66,8 +69,9 @@ src/lib/             Firebase init, auth helpers, cloud sync factory
 src/ui/              Shared shell, routing, component kit, icons
 src/extension/       MV3 service worker, content scripts, picker, popup views
 src/pwa/             PWA entry, service worker, manifest, Cloudflare _headers
+android/             Capacitor Android project (icons, splashes, okey:// deep links)
 styles/nebula/       Shared light-only design system CSS
-scripts/             Release helper scripts (checksums)
+scripts/             Release, icon, contrast, packaging, and Android setup scripts
 tests/               Unit, UI, and Firestore rules tests
 ```
 

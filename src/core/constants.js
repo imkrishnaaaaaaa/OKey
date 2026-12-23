@@ -163,6 +163,7 @@ export const STORAGE_KEYS = Object.freeze({
   PIN_LOCKED_UNTIL: 'okey_pin_locked_until',
   DEVICE_ID: 'okey_device_id',
   DIAGNOSTICS_LOG: 'okey_diagnostics_log',
+  REKEY_CLOUD_PENDING: 'okey_rekey_cloud_pending',
 });
 
 export const ENTRY_TYPES = Object.freeze({

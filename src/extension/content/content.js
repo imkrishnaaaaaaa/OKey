@@ -792,6 +792,7 @@ function startAutofillPolling() {
   if (autofillPollInterval) clearInterval(autofillPollInterval);
   autofillPollStart = activeSessionTime; // from the pick, not from this page load
   let ticks = 0;
+  let otpFetching = false;
 
   autofillPollInterval = setInterval(async () => {
     if (!activeSessionCred || !sessionWindowOpen(Date.now(), autofillPollStart)) {
@@ -828,17 +829,22 @@ function startAutofillPolling() {
         return;
       }
     }
-    if (activeSessionCred?.hasTotp) {
+    if (activeSessionCred?.hasTotp && !otpFetching) {
       const splitBoxes = findSplitOtpBoxes(inputs, (el) => pollFillable(el) && guard.canFill(el));
       if (splitBoxes.length) {
-        splitBoxes.forEach((b) => guard.markFilled(b));
-        const fresh = await fetchSecret(activeSessionCred.id, activeSessionPicked);
-        if (fresh?.totpCode && fillSplitOtpBoxes(splitBoxes, fresh.totpCode, setValue)) {
-          toast('Autofilled by OKey');
-          submitOnce(splitBoxes[splitBoxes.length - 1], 'code');
+        otpFetching = true;
+        try {
+          const fresh = await fetchSecret(activeSessionCred.id, activeSessionPicked);
+          if (fresh?.totpCode && fillSplitOtpBoxes(splitBoxes, fresh.totpCode, setValue)) {
+            splitBoxes.forEach((b) => guard.markFilled(b));
+            toast('Autofilled by OKey');
+            submitOnce(splitBoxes[splitBoxes.length - 1], 'code');
+            endFillSession();
+            return;
+          }
+        } finally {
+          otpFetching = false;
         }
-        endFillSession();
-        return;
       }
     }
   }, 500);

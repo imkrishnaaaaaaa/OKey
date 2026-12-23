@@ -2,6 +2,7 @@
  * Platform-neutral session bridge. Extension registers chrome.storage.session
  * impl; PWA registers a sessionStorage impl. Core code only ever sees these.
  */
+/** @type {{ cacheDek: (...a: any[]) => Promise<void>, getCachedDek: (...a: any[]) => Promise<any>, touchSession: (...a: any[]) => void, clearSession: (...a: any[]) => Promise<void> }} */
 let impl = {
   cacheDek: async () => {},
   getCachedDek: async () => null,

@@ -155,10 +155,10 @@ export const isModalOpen = () => activeClose !== null;
 /**
  * Show one dialog. Opening a new one closes the old one first.
  * @param {Array} children
- * @param {{ onClose?: () => void }} [opts] onClose runs once however it closes:
+ * @param {{ onClose?: () => void, label?: string, canClose?: () => boolean }} [opts] onClose runs once however it closes:
  *   close(), Escape, a click outside, or another dialog taking its place.
  */
-export function openModal(children, { onClose, label } = {}) {
+export function openModal(children, { onClose, label, canClose } = {}) {
   closeModal();
   const opener = document.activeElement; // gets focus back when the dialog closes
   const ov = h('div', { class: 'nb-overlay' });
@@ -182,12 +182,12 @@ export function openModal(children, { onClose, label } = {}) {
   };
   let closed = false;
   function done() {
-    if (closed) return;
+    if (closed || (canClose && !canClose())) return;
     closed = true;
     document.removeEventListener('keydown', onKey);
     ov.remove();
     if (activeClose === done) activeClose = null;
-    if (opener?.isConnected) opener.focus?.();
+    if (opener?.isConnected) /** @type {HTMLElement} */ (opener).focus?.();
     onClose?.();
   }
   activeClose = done;
@@ -214,6 +214,7 @@ export function confirmModal(message, { danger = false, confirmLabel = 'Confirm'
 }
 
 /* ---------- segmented PIN ---------- */
+/** @param {{ autoFocus?: boolean, onSubmit?: () => void, onChange?: (n: number) => void, autoSubmit?: boolean }} [opts] */
 export function pinInput({ autoFocus = true, onSubmit, onChange, autoSubmit = true } = {}) {
   const opts = { onSubmit };
   const cells = [0, 1, 2, 3].map((i) =>

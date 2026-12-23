@@ -129,50 +129,45 @@ export function importOkeyCsv(csv) {
     .filter((e) => e.domain || e.siteName);
 }
 
-/** 1Password CSV: Title,Url,Username,Password,OTPAuth,Notes. */
-export function importOnePasswordCsv(csv) {
+function importTypedCsv(csv, { totpKey, urlKeys, tagsFor }) {
   return parseCsv(csv)
     .map((r) => {
       let totp = { secret: '', params: null };
-      if (r.otpauth) {
-        try { totp = parseTotpInput(r.otpauth); } catch { /* ignore invalid link */ }
+      if (r[totpKey]) {
+        try { totp = parseTotpInput(r[totpKey]); } catch { /* ignore invalid link */ }
       }
+      const rawUrl = urlKeys.map((k) => r[k]).find(Boolean) || '';
       return {
         siteName: r.title || '',
-        domain: normalizeDomain(r.url || r.website || ''),
+        domain: normalizeDomain(rawUrl),
         username: r.username || '',
         password: r.password || '',
         totpSecret: totp.secret,
         ...(totp.params || {}),
         entryType: ENTRY_TYPES.PASSWORD,
-        tags: tag('imported', '1password'),
+        tags: tagsFor(r),
         notes: r.notes || '',
       };
     })
     .filter((e) => e.domain || e.siteName);
 }
 
+/** 1Password CSV: Title,Url,Username,Password,OTPAuth,Notes. */
+export function importOnePasswordCsv(csv) {
+  return importTypedCsv(csv, {
+    totpKey: 'otpauth',
+    urlKeys: ['url', 'website'],
+    tagsFor: () => tag('imported', '1password'),
+  });
+}
+
 /** KeePass CSV: Group,Title,Username,Password,URL,Notes,TOTP. */
 export function importKeePassCsv(csv) {
-  return parseCsv(csv)
-    .map((r) => {
-      let totp = { secret: '', params: null };
-      if (r.totp) {
-        try { totp = parseTotpInput(r.totp); } catch { /* ignore invalid link */ }
-      }
-      return {
-        siteName: r.title || '',
-        domain: normalizeDomain(r.url || ''),
-        username: r.username || '',
-        password: r.password || '',
-        totpSecret: totp.secret,
-        ...(totp.params || {}),
-        entryType: ENTRY_TYPES.PASSWORD,
-        tags: tag('imported', 'keepass', r.group),
-        notes: r.notes || '',
-      };
-    })
-    .filter((e) => e.domain || e.siteName);
+  return importTypedCsv(csv, {
+    totpKey: 'totp',
+    urlKeys: ['url'],
+    tagsFor: (r) => tag('imported', 'keepass', r.group),
+  });
 }
 
 /** Find groups of duplicate live login entries sharing domain + username (case-insensitive). */
@@ -211,7 +206,7 @@ export function mergeDuplicateEntries(primary, dup) {
   }
   const passwordHistory = [...(primary.passwordHistory || [])];
   if (dup.password && dup.password !== primary.password && !passwordHistory.some((h) => h.password === dup.password)) {
-    passwordHistory.push({ password: dup.password, changedAt: dup.updatedAt || '' });
+    passwordHistory.unshift({ password: dup.password, changedAt: dup.updatedAt || '' });
   }
   return {
     ...primary,
@@ -238,6 +233,7 @@ export function sniffFormat(text) {
   if (header.includes('secretname') || header.includes('secreturl')) return 'zoho';
   if (header.includes('otpauth') && header.includes('title')) return '1password';
   if (header.includes('group') && header.includes('title') && header.includes('url')) return 'keepass';
+  if (header.includes('title') && header.includes('url') && header.includes('username')) return '1password';
   return 'chrome';
 }
 

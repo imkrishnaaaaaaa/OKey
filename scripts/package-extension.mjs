@@ -22,5 +22,13 @@ const zipPath = join(root, 'dist', zipName);
 
 if (existsSync(zipPath)) unlinkSync(zipPath);
 
-execFileSync('zip', ['-r', '-q', zipPath, '.'], { cwd: extDir, stdio: 'inherit' });
+try {
+  execFileSync('zip', ['-r', '-q', zipPath, '.'], { cwd: extDir, stdio: 'inherit' });
+} catch (err) {
+  if (err?.code === 'ENOENT') {
+    console.error('The `zip` command is not installed on this system. Install zip and retry.');
+    process.exit(1);
+  }
+  throw err;
+}
 console.log(`packaged: dist/${zipName}`);

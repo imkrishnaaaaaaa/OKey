@@ -63,6 +63,16 @@ export async function checkPasswordsForBreaches(entries, { store, fetchFn = glob
   let cacheChanged = false;
   let checkedCount = 0;
 
+  // Drop expired entries and hashes that no longer match any live password.
+  for (const key of Object.keys(cache)) {
+    const hit = cache[key];
+    const expired = !hit || !Number.isFinite(hit.checkedAt) || now - hit.checkedAt >= CACHE_TTL_MS;
+    if (expired || !entriesByHash.has(key)) {
+      delete cache[key];
+      cacheChanged = true;
+    }
+  }
+
   for (const hash of entriesByHash.keys()) {
     checkedCount++;
     const hit = cache[hash];

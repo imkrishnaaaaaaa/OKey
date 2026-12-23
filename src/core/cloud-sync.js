@@ -64,6 +64,14 @@ export class CloudSync {
   async sync(vault) {
     const uid = await this.getUid();
     if (!uid) throw new Error('Not signed in');
+    const pendingRekey = (await this.store.get(STORAGE_KEYS.REKEY_CLOUD_PENDING))[STORAGE_KEYS.REKEY_CLOUD_PENDING];
+    if (pendingRekey) {
+      const rekeyed = await this.rekeyCloud(vault);
+      if (this.getDeviceInfo && typeof this.cloud.pushDevice === 'function') {
+        try { await this.cloud.pushDevice(uid, await this.getDeviceInfo()); } catch { /* non-critical */ }
+      }
+      return { pushed: rekeyed.pushed, pulled: 0, skipped: rekeyed.skipped };
+    }
     await this._syncMeta(uid);
 
     const { records: remote, cursor } = await this.cloud.pullEntriesDelta(uid, (await this.getLastSyncAt()) || SYNC_EPOCH);
@@ -123,6 +131,7 @@ export class CloudSync {
     const uid = await this.getUid();
     if (!uid) throw new Error('Not signed in');
     await this.cloud.deleteVault(uid);
+    if (typeof this.cloud.deleteDevices === 'function') await this.cloud.deleteDevices(uid);
     this._metaKey = null;
   }
 
@@ -146,6 +155,7 @@ export class CloudSync {
     const ledger = {};
     for (const r of records) if (!skipped.includes(r.id)) ledger[r.id] = stamp(r);
     await this._saveLedger(uid, ledger);
+    await this.store.remove(STORAGE_KEYS.REKEY_CLOUD_PENDING);
     this._metaKey = this._metaKeyFor(uid, local);
     return { pushed: records.length - skipped.length, skipped };
   }

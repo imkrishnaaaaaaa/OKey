@@ -15,11 +15,11 @@ Last counted on `2026-12-21`. Counts exclude section 6 (out of scope).
 | Done on 2026-12-21 (all batches) | 30 | 0 | 30 |
 | 1. Needs owner involvement | 0 | 22 (+8 sub-checks) | 22 (30 boxes) |
 | 2. Milestone 1 remaining | 0 | 2 | 2 |
-| 3. Milestone 2 (PWA and Android) | 0 | 9 | 9 |
+| 3. Milestone 2 (PWA and Android) | 1 | 8 | 9 |
 | 4. Milestone 3 (premium extras) | 0 | 0 | 0 |
-| 5. Engineering and cleanup | 0 | 2 | 2 |
-| **Total (top-level items)** | **30 (46%)** | **35 (54%)** | **65** |
-| **Total (all checkboxes)** | **30 (41%)** | **43 (59%)** | **73** |
+| 5. Engineering and cleanup | 1 | 1 | 2 |
+| **Total (top-level items)** | **32 (49%)** | **33 (51%)** | **65** |
+| **Total (all checkboxes)** | **32 (44%)** | **41 (56%)** | **73** |
 
 All offline code-level items that need no browser, localhost socket, Android SDK, or owner accounts/keys are done.
 Why not 75% yet: 75% is 48 of 64 items. The remaining 35 items need a real browser, localhost rules-emulator run, Android/Cloudflare/store accounts, or your decisions (I will not mark unfinished items done).
@@ -45,8 +45,8 @@ Why not 75% yet: 75% is 48 of 64 items. The remaining 35 items need a real brows
 
 ## 1. Needs owner involvement (manual tests, console, decisions)
 
-### Autofill check in real Chrome
-- [ ] Build (`npm run build`), reload `dist/extension` on `chrome://extensions`, and test with a login saved as `google.com` that has a TOTP secret:
+### Autofill & Brave/Chrome check (full plan in [HANDOFF.md](HANDOFF.md) > Complete Manual Test Plan)
+- [ ] Build (`npm run build`), reload `dist/extension` on `chrome://extensions` / `brave://extensions`, and test with a login saved as `google.com` that has a TOTP secret:
   - [ ] Open `accounts.google.com` while locked: lock icon shows, clicking asks for PIN.
   - [ ] Unlocked, single click fills email and presses Next (not Forgot email).
   - [ ] Password page fills password and presses Next (not Forgot password).
@@ -55,6 +55,7 @@ Why not 75% yet: 75% is 48 of 64 items. The remaining 35 items need a real brows
   - [ ] A site with six one-digit code boxes shows no lock icon and fills one digit per box during a fill session.
   - [ ] A login form whose Sign in button starts disabled waits up to 1.5 seconds, then presses it.
   - [ ] A cookie banner with "Accept and continue" is never pressed.
+- [ ] Run the extra checks added in [HANDOFF.md](HANDOFF.md) (LeetCode badge/unlock/auto-submit, reload guard, auto-detect & wildcard domains, 30-char cap, 32 KB attachment download, HIBP CORS #17, Rekey offline -> online retry, 1Password CSV without `OTPAuth`, Android APK sideload & `okey://` deep links, `Tab`/`Esc` focus trap).
 
 ### Real account and device verification
 - [ ] **Real cloud sync:** Sign in on both PWA and extension, add a login on one, verify it arrives on the other and appears under `users/<uid>/entries/...` in Firestore Console.
@@ -96,8 +97,8 @@ Why not 75% yet: 75% is 48 of 64 items. The remaining 35 items need a real brows
 
 - [ ] **Cloudflare Pages deploy:** Guide ready (`docs/cloudflare-pages.md`). Still open: deploy `dist/pwa` (`okey.pages.dev`) and verify `_headers` in live response headers.
 - [ ] **Store-grade manifest screenshots:** Add real desktop/mobile `screenshots` and optional monochrome icon to `src/pwa/manifest.webmanifest` (the `id`, `lang`, `dir`, `display_override`, `launch_handler`, and `shortcuts` fields are done).
-- [ ] **Capacitor Android scaffold:** Config (`capacitor.config.json`), native bridge (`src/pwa/lib/native-bridge.js`), helper (`scripts/setup-android.mjs`), and guide (`docs/android-setup.md`) ready. Still open: install `@capacitor/*` on personal PC and run `node scripts/setup-android.mjs --init`.
-- [ ] **Signed APK and AAB:** Build debug APK, then signed release APK and AAB. Keep signing keys outside git.
+- [x] **Capacitor Android scaffold:** Installed `@capacitor/core`, `@capacitor/app`, `@capacitor/cli`, and `@capacitor/android`; ran `node scripts/setup-android.mjs --init`; added `okey://` deep-link intent filter and `android:allowBackup="false"` in `android/app/src/main/AndroidManifest.xml`; set `versionName "2.3.0"`; switched wrapper to cached `gradle-8.14.3-bin.zip`; built debug APK (`android/app/build/outputs/apk/debug/app-debug.apk`, 5.4 MB).
+- [ ] **Signed APK and AAB:** Debug APK is built with 26 custom OKey launcher icons & splashes (`#F5F5F7`, `android/app/build/outputs/apk/debug/app-debug.apk`). Still open: sideload test on a real phone (see [HANDOFF.md](HANDOFF.md) section B), and signed release APK/AAB with keystore outside git.
 - [ ] **Native secure storage and biometrics:** Adapter hook (`selectSecureStorage`) ready in `src/pwa/lib/native-bridge.js`. Still open: install/wire Android Keystore and `BiometricPrompt` plugins in the Capacitor project.
 - [ ] **Store documents and assets:** Drafts written (`LICENSE`, `docs/privacy.md`, `docs/terms.md`). Still open: replace placeholders, add store screenshots and feature graphic.
 - [ ] **Chrome Web Store pack:** Zip script (`scripts/package-extension.mjs`) and draft (`docs/chrome-web-store.md`) done. Still open: screenshots and Web Store upload.
@@ -114,7 +115,7 @@ All code-level Milestone 3 items are completed in the third batch below. Live de
 
 ## 5. Engineering and cleanup
 
-- [ ] **Re-run `npm run test:rules` in CI or locally:** Verify the updated `users/{uid}` delete rule and `devices/{deviceId}` rules on the cached Firestore emulator (`cloud-firestore-emulator-v1.19.8.jar` is present; needs localhost loopback access outside the sandbox).
+- [x] **Re-run `npm run test:rules` in CI or locally:** Verified `10 / 10` pass on Firestore emulator (`demo-okey`), including owner `delete` on `/users/{uid}` and `/users/{uid}/devices/{deviceId}` (after fixing bogus `POST` in `tests/rules/firestore-rules.test.mjs`).
 - [ ] **Clean up old planning docs:** Once confirmed you no longer need separate `todo.md`, `revamp.md`, `checklist.md`, or `HANDOFF.md` history, archive or trim them.
 
 ---
@@ -168,3 +169,7 @@ All code-level Milestone 3 items are completed in the third batch below. Live de
 
 - [x] Enabled TypeScript `checkJs` on `src/core/**/*.js`, `src/ui/route.js`, and `src/pwa/lib/native-bridge.js` (`tsconfig.json`, `npm run typecheck`, 0 errors). Also added entry attachment upload/download UI (`views-vault.js`, 32 KB max) and drafted `LICENSE`, `docs/privacy.md`, `docs/terms.md`, `docs/chrome-web-store.md`, and `docs/google-play.md`.
 - [x] Added offline PWA + Android prep: `src/pwa/lib/native-bridge.js` (deep links, hardware Back button, secure storage hook, `tests/native-bridge.test.js`), `sw.js` maskable icon caching, standalone mobile meta tags in `src/pwa/index.html`, `capacitor.config.json`, `scripts/setup-android.mjs`, `docs/android-setup.md`, and `docs/cloudflare-pages.md`.
+
+### Review fixes on 2026-12-21 (`review.md`)
+
+Fixed 26 of 28 findings from `review.md` (all 6 must-do, 13/14 worth-noticing, 7/8 worth-mentioning; 18/28 verified directly by tests). Added `tests/review-fixes.test.js` (`505/505` unit tests pass, `10/10` rules emulator tests pass, expanded `tsc --noEmit` 0 errors, Playwright Chromium `16/16` pass, 26 custom OKey Android icons/splashes rendered, Android debug APK rebuilt). Remaining: #17 (`host_permissions` after live Chrome CORS check) and #28 (remaining UI files in `tsconfig.json`).

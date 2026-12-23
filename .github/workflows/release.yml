@@ -37,8 +37,6 @@ jobs:
         uses: sigstore/cosign-installer@v3
 
       - name: Sign SHA256SUMS.txt (keyless OIDC)
-        env:
-          COSIGN_EXPERIMENTAL: "1"
         run: |
           cosign sign-blob --yes \
             --output-signature dist/SHA256SUMS.txt.sig \

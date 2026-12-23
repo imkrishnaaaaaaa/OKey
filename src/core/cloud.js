@@ -318,17 +318,28 @@ export class CloudStore {
     });
   }
 
+  async _listAllDeviceDocs(uid) {
+    const docs = [];
+    let pageToken = '';
+    do {
+      const q = `pageSize=100${pageToken ? `&pageToken=${encodeURIComponent(pageToken)}` : ''}`;
+      const res = await this._request(`${this._userPath(uid)}/devices?${q}`);
+      docs.push(...(res?.documents || []));
+      pageToken = res?.nextPageToken || '';
+    } while (pageToken);
+    return docs;
+  }
+
   /** List devices that have synced with this account, newest first. */
   async listDevices(uid) {
-    const res = await this._request(`${this._userPath(uid)}/devices?pageSize=100`);
-    const list = (res?.documents || []).map((d) => fromFsFields(d.fields));
+    const docs = await this._listAllDeviceDocs(uid);
+    const list = docs.map((d) => fromFsFields(d.fields));
     return list.sort((a, b) => String(b.lastSeenAt || '').localeCompare(String(a.lastSeenAt || '')));
   }
 
   /** Remove all device records during account deletion. */
   async deleteDevices(uid) {
-    const res = await this._request(`${this._userPath(uid)}/devices?pageSize=100`);
-    const names = (res?.documents || []).map((d) => d.name).filter(Boolean);
+    const names = (await this._listAllDeviceDocs(uid)).map((d) => d.name).filter(Boolean);
     for (let i = 0; i < names.length; i += COMMIT_BATCH) {
       const writes = names.slice(i, i + COMMIT_BATCH).map((name) => ({ delete: name }));
       await this._request(':commit', { method: 'POST', body: JSON.stringify({ writes }) });

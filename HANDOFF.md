@@ -7,7 +7,7 @@ OKey is a zero-knowledge password and 2FA manager: a Chrome extension (MV3) and 
 - Status date: `2026-12-21`
 - Version: `2.3.0` (unified across `package.json`, `APP.VERSION` in `src/core/constants.js`, and `src/extension/manifest.json`)
 - Active branch: `krishna/new-release` (created from commit `6e23761`, which already contains the 2026-12-19 autofill fixes)
-- Single task backlog: [BACKLOG.md](BACKLOG.md) (**30 / 65 top-level = 46%**, **30 / 73 all checkboxes = 41%**)
+- Single task backlog: [BACKLOG.md](BACKLOG.md) (**32 / 65 top-level = 49%**, **32 / 73 all checkboxes = 44%**)
 - Work laptop rule: No enterprise Google account, browser profile, or personal cloud account was opened or linked during the 2026-12-21 session. Keep all testing on a personal or throwaway account on a separate Chrome profile or personal PC.
 
 ---
@@ -18,16 +18,17 @@ Every check below passed locally in the sandbox with zero network access:
 
 | Check | Result |
 |---|---|
-| `npm test` | **480 / 480 pass**, 0 fail |
-| `npm run typecheck` (`tsc --noEmit`, TS 6.0.3) | **0 errors** across `src/core/**/*.js`, `src/ui/route.js`, `src/pwa/lib/native-bridge.js` |
+| `npm test` | **505 / 505 pass**, 0 fail (`tests/review-fixes.test.js` covers 17 review findings) |
+| `npm run typecheck` (`tsc --noEmit`, TS 6.0.3 via `npx`) | **0 errors** across `src/core/**/*.js`, `src/ui/{route,latest,idle,session-neutral}.js`, `src/extension/content/{split-otp,fill-guard,field-kinds,fill-targets,submit-button,visibility}.js`, and `src/pwa/lib/{idb-adapter,session,pwa-ux,native-bridge}.js` |
 | `npm run check:contrast` | **10 / 10** WCAG 2.2 AA token pairs pass (min 4.5:1) |
-| `npm run build` | Exit 0 (`dist/extension` and `dist/pwa`, placeholder Firebase config = local-only) |
+| `npm run build` | Exit 0 (`dist/extension` and `dist/pwa`, **`src/lib/firebase-config.local.js`** picked up, gitignored) |
 | `node scripts/render-icons.mjs --check` | `ok: 7 icons present` |
 | `npm run package:extension` | Created `dist/okey-extension-v2.3.0.zip` |
 | `npm run checksums` | Wrote 53 SHA-256 lines to `dist/SHA256SUMS.txt` |
-| Popup bundle budget (`dist/extension/popup/popup.js`) | `835,273` bytes (limit `921,600` bytes / 900 KB in `.github/workflows/ci.yml`) |
-| `node scripts/setup-android.mjs` | Node, Java 21, Android SDK, `dist/pwa`, `capacitor.config.json` ok; missing `@capacitor/*` and `android/` |
-| `npm run test:rules` (Firestore emulator) | **NOT RUN** on 2026-12-21 (sandbox blocked loopback `127.0.0.1:8085` with `EPERM`). Must run before publishing updated `firestore.rules`. |
+| Popup bundle budget (`dist/extension/popup/popup.js`) | `846,108` bytes (limit `921,600` bytes / 900 KB in `.github/workflows/ci.yml`) |
+| `node scripts/setup-android.mjs` | All checks ok (`@capacitor/*` installed, `android/` scaffolded & synced, 26 custom OKey launcher icons & splashes from `assets/okey-orb.svg`); debug APK built at `android/app/build/outputs/apk/debug/app-debug.apk` (6.3 MB) |
+| Playwright Chromium (isolated temp profile) | **16 / 16 pass** (extension ID `fmegecgpmghgnlbjfanplfnmeoodkcpk`, PWA manifest/SW/0 errors, onboarding -> 24 words -> Note/Card/Identity + type chips, Vault health, Diagnostics `2.3.0`, Rekey `Escape`, badge `position: fixed` centered `dy=0px` on both inputs) |
+| `npm run test:rules` (Firestore emulator) | **10 / 10 pass**, 0 fail (owner `delete` on `/users/{uid}` and `/users/{uid}/devices/{deviceId}` verified). Fixed bogus `POST` in `tests/rules/firestore-rules.test.mjs`. |
 
 ---
 
@@ -36,20 +37,15 @@ Every check below passed locally in the sandbox with zero network access:
 All offline code-level items are done. The items below need a real browser, localhost socket, internet access, owner accounts, signing keys, or owner decisions.
 
 ### 1. Must run first before shipping or publishing rules
-- [ ] **Run Firestore rules emulator test:** `npm run test:rules` (or run `tests/rules/firestore-rules.test.mjs` against cached `cloud-firestore-emulator-v1.19.8.jar` on `127.0.0.1:8085`). Verify owner `delete` on `/users/{uid}` and `/users/{uid}/devices/{deviceId}` rules pass.
-- [ ] **Create/confirm local Firebase config:** Copy `src/lib/firebase-config.js` to `src/lib/firebase-config.local.js` (gitignored), fill in project `okey-manager` web config and `GOOGLE_EXTENSION_CLIENT_ID`, and re-run `npm run build` so the build log says `firebase config: src/lib/firebase-config.local.js`.
+- [x] **Run Firestore rules emulator test:** `npm run test:rules` passed **10 / 10** (verified owner `delete` on `/users/{uid}` and `/users/{uid}/devices/{deviceId}` after fixing bogus `POST` in `tests/rules/firestore-rules.test.mjs`).
+- [x] **Create/confirm local Firebase config:** `src/lib/firebase-config.local.js` exists, is gitignored (`.gitignore:30`, never committed), has 0 placeholders left, Google Client ID is set, and `npm run build` logs `firebase config: src/lib/firebase-config.local.js`.
 - [ ] **Verify real Chrome autofill and UI flows:** Load `dist/extension` on `chrome://extensions` and run the full Autofill check list below plus Vault health, breach check, password history, Rekey modal, Device list modal, Delete account modal, Diagnostics (`#/diagnostics`), item types (`note`/`card`/`identity`), attachment upload/download, and keyboard Tab/Esc/focus return.
 - [ ] **Verify real hardware and browser APIs:** WebAuthn PRF biometric quick unlock, camera/image QR scan (`BarcodeDetector`), screen reader pass, touch long-press targets, and PWA install/offline/update banners on phone and desktop.
 
 ### 2. Cloud, deploy, and store release (owner accounts needed)
 - [ ] **Firebase and Google Cloud console:** Create/verify Firestore (`asia-south1`), publish updated `firestore.rules`, enable Email/Password and Google Auth, restrict the web API key, set `GOOGLE_EXTENSION_CLIENT_ID`, and live-test sync, restore, rekey, "Forgot your 24 words?", and in-app account deletion using a throwaway account (delete throwaway accounts afterward).
 - [ ] **Deploy PWA to Cloudflare Pages:** Follow [docs/cloudflare-pages.md](docs/cloudflare-pages.md) (`npx wrangler pages deploy dist/pwa --project-name=okey`). Add the live domain to Firebase Authorized domains and API key referrers. Confirm `_headers` is active with `curl -I`.
-- [ ] **Build Capacitor Android project and APK/AAB:** Follow [docs/android-setup.md](docs/android-setup.md):
-  1. `npm run build:pwa`
-  2. `npm install @capacitor/core @capacitor/app && npm install -D @capacitor/cli @capacitor/android`
-  3. `node scripts/setup-android.mjs --init`
-  4. Add `okey://` intent filter in `android/app/src/main/AndroidManifest.xml`, icons/splash from `assets/okey-orb.svg`, and optional `OKeyKeystore` / `BiometricPrompt` native plugins (`selectSecureStorage()` in `src/pwa/lib/native-bridge.js` hooks in automatically).
-  5. Build debug APK (`./gradlew assembleDebug`), sideload test on a real Android phone, then sign release AAB (`./gradlew bundleRelease`) using a keystore stored outside git.
+- [ ] **Build Capacitor Android project and APK/AAB:** Capacitor packages are installed, `android/` is scaffolded (`okey://` intent filter + `android:allowBackup="false"` + `versionName "2.3.0"`), 26 custom OKey launcher icons & splash screens are rendered from `assets/okey-orb.svg` (`ic_launcher_background` = `#F5F5F7`), and debug APK is built (`android/app/build/outputs/apk/debug/app-debug.apk`, built with Temurin JDK 21 in `/tmp/jdk21`). Still open: sideload test on a real Android phone, optional `OKeyKeystore` / `BiometricPrompt` native plugins, and signed release AAB (`./gradlew bundleRelease`) using a keystore outside git.
 - [ ] **Fill placeholders and capture store assets:** Replace `[REPLACE_WITH_SECURITY_EMAIL]`, `[REPLACE_WITH_OWNER_NAME]`, `[REPLACE_WITH_EFFECTIVE_DATE]`, and `[REPLACE_WITH_PRIVACY_URL]` in `SECURITY.md`, `LICENSE`, `docs/privacy.md`, `docs/terms.md`, `docs/chrome-web-store.md`, and `docs/google-play.md`. Capture desktop/mobile screenshots and a 1024x500 feature graphic. Optionally add `screenshots` to `src/pwa/manifest.webmanifest`.
 - [ ] **Trigger first signed release workflow:** Push a `v*` tag to run `.github/workflows/release.yml` (keyless Sigstore `cosign sign-blob` signs `dist/SHA256SUMS.txt` and attaches `dist/okey-extension-v2.3.0.zip`).
 - [ ] **Upload store packs:** Submit Chrome Web Store zip ([docs/chrome-web-store.md](docs/chrome-web-store.md)) and Google Play AAB ([docs/google-play.md](docs/google-play.md)).
@@ -131,6 +127,42 @@ All offline code-level items are done. The items below need a real browser, loca
 | `main`, `master` | Old commits. |
 
 ---
+
+## Complete Manual Test Plan (Brave / Chrome, Android Phone, Cloud)
+
+Run these tests in order before tagging `v2.3.0`. Use a **throwaway account** for any destructive cloud check.
+
+### A. Extension in Brave / Chrome (`dist/extension` reloaded on `brave://extensions`)
+- [ ] **Settings check:** Popup -> Settings -> confirm **Auto-submit after fill** is ON (old installs saved `false`).
+- [ ] **LeetCode login:** Confirm lock badge sits vertically centered on input, clicking while locked opens PIN iframe with NO Submit button, typing 4th digit auto-submits, wrong PIN shows error and slows retry, correct PIN opens saved logins and fills/submits (unless LeetCode shows a disabled/CAPTCHA-gated button).
+- [ ] **Extension reload guard:** Keep a page open, reload OKey on `brave://extensions`, click the in-page badge, confirm toast says `"OKey was updated. Reload this page to use autofill."` with zero uncaught `sendMessage` console errors.
+- [ ] **Auto-detect & wildcards:** Open any HTTPS site -> Add item -> confirm Site name & Domain auto-fill, Site name caps at 30 chars, and saving `www.example.com/*` matches sub-pages.
+- [ ] **Keyboard & PIN navigation:** Check gap click focuses first empty PIN cell, `ArrowLeft`/`ArrowRight` moves between cells, `Enter` submits, `Escape` closes dropdown without closing parent modal, `Escape` closes in-page picker/unlock iframe, and `Escape` goes back on right-pane views.
+- [ ] **Item types & attachments:** Add a Note, an empty Card, an empty Identity, and a Login with a 32,000-byte attachment. Confirm all render in list, filter chips (`Notes`, `Cards`, `Identities`) work, card secret reveal/copy works, and attachment downloads cleanly.
+- [ ] **Breach check CORS (`review.md` #17):** Turn on Breach check in Vault health and verify `https://api.pwnedpasswords.com/range/` succeeds without CORS errors. Add `host_permissions` entry only if blocked.
+- [ ] **Vault health & duplicates:** Confirm `Duplicate logins` merge keeps unique tags/notes/custom fields and prepends duplicate password to history. Double-clicking `Turn on and check` sends only one run.
+- [ ] **1Password / KeePass CSV import:** Import a 1Password CSV without an `OTPAuth` column and confirm titles are preserved.
+- [ ] **Rekey flow (offline -> online):** Disconnect network, run Rekey, press `Esc` before confirming words (old PIN/words must still work). Rekey again and confirm words; confirm offline warning shows; reconnect and click **Sync now** (must finish rekey instead of failing with `VAULT_EXISTS`).
+- [ ] **Biometric in extension popup (`review.md` #7):** Confirm biometric toggle is hidden in the extension popup (shown only in the PWA).
+- [ ] **Screen reader & keyboard focus trap:** Tab through open modals (must stay trapped inside), press `Escape` (focus must return to the opening button).
+
+### B. Android APK Sideload Test (`android/app/build/outputs/apk/debug/app-debug.apk`)
+- [ ] **Install & icon/splash:** Copy APK to phone, install, verify OKey orb launcher icon (round & adaptive) and `#F5F5F7` splash screen display cleanly.
+- [ ] **First launch & offline unlock:** Create vault, confirm 24 words, lock app, reopen, unlock with PIN.
+- [ ] **Hardware Back button:** Open modal -> Back closes modal; open Settings/Detail -> Back returns to list; on Home -> Back minimizes app.
+- [ ] **Deep links (`okey://`):** Test `adb shell am start -a android.intent.action.VIEW -d "okey://health" app.okey.vault` while unlocked AND while locked (should open Health after unlock).
+- [ ] **Touch targets & safe areas:** Verify long-press row selection, bottom/top notch padding, and offline/install banners.
+- [ ] **Backup disabled check:** Confirm Android settings/Auto Backup does not back up OKey app data (`android:allowBackup="false"`).
+
+### C. Live Cloud & Throwaway Account Tests (after publishing `firestore.rules`)
+- [ ] **Publish rules first:** `firebase deploy --only firestore:rules` (local emulator already passed `10/10`).
+- [ ] **Two-device sync:** Sign in on PWA + extension with same throwaway account; add/edit/delete on one and confirm sync on the other.
+- [ ] **Device inventory:** Open Settings -> Devices -> confirm both devices appear with `This device` badge.
+- [ ] **Google sign-in in extension:** Verify OAuth popup works with `GOOGLE_EXTENSION_CLIENT_ID` in `src/lib/firebase-config.local.js`.
+- [ ] **Forgot 24 words / Start fresh:** Test offline reset AND signed-in full reset + `Reset this device only & sign out` on throwaway account.
+- [ ] **In-app account deletion:** Test Email/Password deletion (check `Esc` blocked while busy, verify cloud vault + devices + user doc + Auth user deleted). Confirm Google user in extension popup sees the PWA notice.
+- [ ] **PWA WebAuthn biometric quick unlock:** On a real HTTPS phone/laptop supporting PRF, enable biometric unlock, lock, unlock with fingerprint/face, run Rekey, and verify biometric resets to OFF cleanly.
+- [ ] **Cleanup:** Delete throwaway test accounts from Firebase Authentication > Users.
 
 ## Autofill Check List (run in real Chrome)
 

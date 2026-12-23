@@ -21,7 +21,8 @@ function openDb() {
   });
 }
 
-/** @implements {import('../../core/adapters.js').StorageAdapter} */
+/** @typedef {import('../../core/adapters.js').StorageAdapter} StorageAdapter */
+/** @implements {StorageAdapter} */
 export class IndexedDbAdapter {
   constructor() {
     this._db = null;

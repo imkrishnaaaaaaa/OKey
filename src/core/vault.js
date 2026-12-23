@@ -393,17 +393,17 @@ export class Vault {
   }
 
   /**
-   * Full re-key: new DEK, re-encrypt every entry, re-wrap under master+recovery.
-   * Requires the current master password. Returns a fresh recovery mnemonic.
+   * Prepare full re-key without mutating stored keys until `commit()` runs.
+   * Requires the current master password. Call `discard()` if cancelled.
    * @param {string} masterPassword
-   * @returns {Promise<{ recoveryMnemonic: string }>}
+   * @returns {Promise<{ recoveryMnemonic: string, commit: () => Promise<void>, discard: () => void }>}
    */
-  async rekey(masterPassword) {
+  async prepareRekey(masterPassword) {
     this._assertUnlocked();
     if (this._undecryptable.size > 0) {
       throw new ValidationError(`Cannot rekey while ${this._undecryptable.size} unreadable item(s) exist, because they cannot be re-encrypted.`);
     }
-    // Verify password before destructive op.
+    // Verify password before preparing new key material.
     const c = await this._loadContainer();
     const { kek: verifyKek } = await deriveKek(masterPassword, c.salt, c.kdfParams);
     try {
@@ -423,28 +423,49 @@ export class Vault {
     const recoveryKek = await deriveRecoveryKek(recoveryMnemonic, salt);
     const wrappedMaster = await wrapKeyMaterial(newDek, masterKek);
     const wrappedRecovery = await wrapKeyMaterial(newDek, recoveryKek);
-    secureWipe(masterKek, recoveryKek, this._dek);
+    secureWipe(masterKek, recoveryKek);
 
-    this._dek = newDek;
-    this._dekKey = await importAesKey(newDek, false);
-    this._salt = salt;
-    this._kdfParams = kdfParams;
-    this._payloadCache.clear(); // force re-encryption of every entry
-    const by = await this._deviceId();
-    const ts = nowIso();
-    for (const e of this._entries) {
-      e.version += 1;
-      e.updatedAt = ts;
-      e.updatedBy = by;
-    }
+    let committed = false;
+    const commit = async () => {
+      if (committed) return;
+      this._assertUnlocked();
+      committed = true;
+      secureWipe(this._dek);
+      this._dek = newDek;
+      this._dekKey = await importAesKey(newDek, false);
+      this._salt = salt;
+      this._kdfParams = kdfParams;
+      this._payloadCache.clear(); // force re-encryption of every entry
+      const by = await this._deviceId();
+      const ts = nowIso();
+      for (const e of this._entries) {
+        e.version += 1;
+        e.updatedAt = ts;
+        e.updatedBy = by;
+      }
+      const nextRecoveryVersion = (Number((await this.storage.get(STORAGE_KEYS.RECOVERY_VERSION))[STORAGE_KEYS.RECOVERY_VERSION]) || 1) + 1;
+      await this.storage.remove([STORAGE_KEYS.BIOMETRIC_CRED_ID, STORAGE_KEYS.BIOMETRIC_WRAPPED]);
+      await this.storage.set({
+        [STORAGE_KEYS.VAULT_SALT]: bytesToBase64(salt),
+        [STORAGE_KEYS.KDF_PARAMS]: kdfParams,
+        [STORAGE_KEYS.WRAPPED_BY_MASTER]: wrappedMaster,
+        [STORAGE_KEYS.WRAPPED_BY_RECOVERY]: wrappedRecovery,
+        [STORAGE_KEYS.RECOVERY_VERSION]: nextRecoveryVersion,
+      });
+      await this._persist();
+    };
+    const discard = () => { if (!committed) { committed = true; secureWipe(newDek); } };
+    return { recoveryMnemonic, commit, discard };
+  }
 
-    await this.storage.set({
-      [STORAGE_KEYS.VAULT_SALT]: bytesToBase64(salt),
-      [STORAGE_KEYS.KDF_PARAMS]: kdfParams,
-      [STORAGE_KEYS.WRAPPED_BY_MASTER]: wrappedMaster,
-      [STORAGE_KEYS.WRAPPED_BY_RECOVERY]: wrappedRecovery,
-    });
-    await this._persist();
+  /**
+   * Full re-key: new DEK, re-encrypt every entry, re-wrap under master+recovery.
+   * @param {string} masterPassword
+   * @returns {Promise<{ recoveryMnemonic: string }>}
+   */
+  async rekey(masterPassword) {
+    const { recoveryMnemonic, commit } = await this.prepareRekey(masterPassword);
+    await commit();
     return { recoveryMnemonic };
   }
 
@@ -550,7 +571,7 @@ export class Vault {
     const e = this._entries.find((x) => x.id === id && !x.isDeleted);
     if (!e) throw new ValidationError('Entry not found');
     const merged = createEntry({ ...e, ...updates, id: e.id, createdAt: e.createdAt, passwordHistory: updates.passwordHistory ?? e.passwordHistory }, generateUuid, nowIso);
-    if (e.password && updates.password !== undefined && updates.password !== e.password) {
+    if (e.password && merged.entryType === ENTRY_TYPES.PASSWORD && e.entryType === ENTRY_TYPES.PASSWORD && updates.password !== undefined && updates.password !== e.password) {
       merged.passwordHistory = [{ password: e.password, changedAt: nowIso() }, ...(e.passwordHistory || [])].slice(0, APP.MAX_PASSWORD_HISTORY);
     }
     merged.updatedAt = nowIso();

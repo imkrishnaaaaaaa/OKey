@@ -13,6 +13,18 @@
   "include": [
     "src/core/**/*.js",
     "src/ui/route.js",
+    "src/ui/latest.js",
+    "src/ui/idle.js",
+    "src/extension/content/split-otp.js",
+    "src/extension/content/fill-guard.js",
+    "src/extension/content/field-kinds.js",
+    "src/extension/content/fill-targets.js",
+    "src/extension/content/submit-button.js",
+    "src/extension/content/visibility.js",
+    "src/ui/session-neutral.js",
+    "src/pwa/lib/idb-adapter.js",
+    "src/pwa/lib/session.js",
+    "src/pwa/lib/pwa-ux.js",
     "src/pwa/lib/native-bridge.js"
   ]
 }

@@ -107,9 +107,13 @@ export async function enableBiometricUnlock({
   }
 
   const prfBytes = new Uint8Array(first).slice();
-  const wrapKey = await deriveWrapKeyFromPrf(prfBytes, prfSalt);
-  const wrappedDek = await sealDek(dekBytes, wrapKey);
-  prfBytes.fill(0);
+  let wrappedDek;
+  try {
+    const wrapKey = await deriveWrapKeyFromPrf(prfBytes, prfSalt);
+    wrappedDek = await sealDek(dekBytes, wrapKey);
+  } finally {
+    prfBytes.fill(0);
+  }
 
   await store.set({
     [STORAGE_KEYS.BIOMETRIC_CRED_ID]: bytesToBase64(new Uint8Array(cred.rawId)),

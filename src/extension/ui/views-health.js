@@ -36,7 +36,7 @@ function healthSection(title, count, rows) {
 
 export function renderHealth(c, root) {
   const report = analyzeVaultHealth(ctx.vault.getEntries());
-  const { header, footer } = shell({ title: 'Vault health', back: () => setView('settings') });
+  const { header, footer } = shell({ title: t('health.title'), back: () => setView('settings') });
 
   const body = h('main', { class: 'ok-body nb-view' });
 
@@ -66,7 +66,7 @@ export function renderHealth(c, root) {
   if (report.issueCount === 0) {
     body.append(h('div', { class: 'ok-empty' },
       h('div', { class: 'ok-empty-art', html: I.shield }),
-      h('h3', { text: 'All checks clear' }),
+      h('h3', { text: t('health.allClear') }),
       h('p', { text: 'No weak, reused, or old passwords found. Every login has a domain and 2FA.' })));
     body.append(buildDuplicateSection());
     body.append(buildBreachSection());
@@ -79,7 +79,7 @@ export function renderHealth(c, root) {
 
   const sections = [
     healthSection('Weak passwords', report.weak.length, report.weak.map((item) => healthRow(item, item.label, 'danger'))),
-    healthSection('Reused passwords', report.reused.length, reusedRows),
+    healthSection('Reused passwords (groups)', report.reused.length, reusedRows),
     healthSection('Old passwords (180+ days)', report.old.length, report.old.map((item) => healthRow(item, `${item.ageDays}d`, 'warn'))),
     healthSection('Missing 2FA', report.missingTotp.length, report.missingTotp.map((item) => healthRow(item, 'No 2FA', 'muted'))),
     healthSection('No domain', report.missingDomain.length, report.missingDomain.map((item) => healthRow(item, 'Missing', 'muted'))),
@@ -118,7 +118,7 @@ function buildDuplicateSection() {
           let merged = g.primary;
           for (const dup of g.duplicates) merged = mergeDuplicateEntries(merged, dup);
           await ctx.vault.updateEntry(g.primary.id, merged);
-          for (const dup of g.duplicates) await ctx.vault.deleteEntry(dup.id);
+          await ctx.vault.deleteEntries(g.duplicates.map((d) => d.id));
           scheduleSync();
           toast('Duplicates merged', 'success');
           rerender();
@@ -187,10 +187,18 @@ function buildBreachSection() {
         h('div', { style: { padding: '12px 16px 8px', fontSize: 'var(--nb-fs-sm)', color: 'var(--nb-text-mut)', lineHeight: '1.5' },
           text: 'Off by default. If you turn this on, only the first 5 characters of each password SHA-1 hash are sent to Have I Been Pwned. Your real password never leaves this device. Results are cached locally for 7 days.' }),
         h('div', { class: 'ok-setting-row' },
-          h('button', { type: 'button', class: 'nb-btn nb-btn-primary nb-btn-sm', text: 'Turn on and check', onclick: async () => {
-            await saveSettings({ breachCheckEnabled: true });
-            const nextCard = paint();
-            runCheck(nextCard);
+          h('button', { type: 'button', class: 'nb-btn nb-btn-primary nb-btn-sm', text: 'Turn on and check', onclick: async (ev) => {
+            const btn = ev.currentTarget;
+            if (btn.disabled || busy) return;
+            btn.disabled = true;
+            try {
+              await saveSettings({ breachCheckEnabled: true });
+              const nextCard = paint();
+              runCheck(nextCard);
+            } catch (e) {
+              btn.disabled = false;
+              toast(e?.message || 'Could not enable breach check', 'error');
+            }
           } })));
       return card;
     }

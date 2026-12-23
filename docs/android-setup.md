@@ -5,31 +5,28 @@ The app config (`capacitor.config.json`), mobile safe-area CSS, hardware Back
 button bridge, and deep-link parser (`src/pwa/lib/native-bridge.js`) are
 already prepared in this repo.
 
-## Why this was not built on the work laptop
+## Current status (2026-12-23)
 
-- `@capacitor/*` packages need internet access to install (`npm install`).
-- Release signing keys (`*.jks` / `*.keystore`) must live only on your
-  personal PC and never inside git.
+- `@capacitor/core`, `@capacitor/app`, `@capacitor/cli`, and `@capacitor/android` are installed.
+- `android/` is scaffolded and synced with `dist/pwa` (`node scripts/setup-android.mjs` shows `7/7 ok`).
+- `android/app/src/main/AndroidManifest.xml` includes the `okey://` deep-link intent filter and `android:allowBackup="false"`.
+- `android/app/build.gradle` sets `versionName "2.3.0"`.
+- Custom OKey launcher icons and splash screens (26 PNGs from `assets/okey-orb.svg`, `#F5F5F7` background) are in `android/app/src/main/res/`.
+- `android/gradle/wrapper/gradle-wrapper.properties` uses `gradle-8.14.3-bin.zip` (requires JDK 17 to 24; Gradle 8.14.3 fails on JDK 25).
+- Debug APK builds cleanly to `android/app/build/outputs/apk/debug/app-debug.apk` (6.3 MB, gitignored).
+- Release signing keys (`*.jks` / `*.keystore`) must live only outside git.
 
 ## Steps on your personal PC
 
 1. Check what is installed:
    `node scripts/setup-android.mjs`
-2. Build the web app:
-   `npm run build:pwa`
-3. Install Capacitor (one time):
-   `npm install @capacitor/core @capacitor/app`
-   `npm install -D @capacitor/cli @capacitor/android`
-4. Create and sync the Android project:
-   `node scripts/setup-android.mjs --init`
-5. Add deep-link intent filter (`okey://`) in
-   `android/app/src/main/AndroidManifest.xml` inside `.MainActivity` if you
-   want `okey://new`, `okey://generator`, or `okey://health` links to open OKey.
-6. Set app icons and splash screen from `assets/okey-orb.svg`.
-7. Build a debug APK for sideload testing:
-   `cd android && ./gradlew assembleDebug`
+2. Rebuild and sync after PWA changes:
+   `npm run build:pwa && npx cap sync android`
+3. Build a debug APK for sideload testing (use JDK 17 to 24):
+   `JAVA_HOME=/path/to/jdk21 android/gradlew -p android assembleDebug`
    Output: `android/app/build/outputs/apk/debug/app-debug.apk`
-8. For Play Store release, create a keystore outside git and build an AAB:
+4. Sideload and test using [HANDOFF.md](../HANDOFF.md) Section B.
+5. For Play Store release, create a keystore outside git and build an AAB:
    `cd android && ./gradlew bundleRelease`
 
 ## Optional native plugins (later)

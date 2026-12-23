@@ -72,7 +72,7 @@ export function mergeRemoteSettings(local, remote) {
  * Settings that decide whether OKey fills or submits a page without being asked stay on
  * this device. Someone with write access to the cloud copy must not be able to turn them on.
  */
-const DEVICE_ONLY = ['autoSubmitEnabled', 'autoFillSingleMatch', 'breachCheckEnabled', 'diagnosticsEnabled'];
+const DEVICE_ONLY = ['biometricEnabled', 'autoSubmitEnabled', 'autoFillSingleMatch', 'breachCheckEnabled', 'diagnosticsEnabled'];
 export function stripDeviceOnly(settings) {
   if (!settings || typeof settings !== 'object') return settings;
   const out = { ...settings };

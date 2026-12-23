@@ -67,15 +67,15 @@ export function memoryFirestore() {
       if (q.limit) rows = rows.slice(0, q.limit);
       return rows.map(([p, fields]) => ({ document: { name: `projects/x/databases/(default)/documents${p}`, fields } }));
     }
-    // List a collection, one page at a time: GET /users/u/entries?pageSize=n&pageToken=k
-    if (method === 'GET' && path.includes('?') && /\/entries$/.test(path.split('?')[0])) {
+    // List a collection, one page at a time: GET /users/u/(entries|devices)?pageSize=n&pageToken=k
+    if (method === 'GET' && path.includes('?') && /\/(entries|devices)$/.test(path.split('?')[0])) {
       const [coll, query] = path.split('?');
       const q = new URLSearchParams(query);
       const size = Number(q.get('pageSize')) || 300;
       const from = Number(q.get('pageToken')) || 0;
       const all = [...docs.keys()].filter((p) => p.startsWith(coll + '/'));
       const page = all.slice(from, from + size);
-      return { documents: page.map((p) => ({ name: `projects/x/databases/(default)/documents${p}` })),
+      return { documents: page.map((p) => ({ name: `projects/x/databases/(default)/documents${p}`, fields: docs.get(p) })),
         ...(from + size < all.length ? { nextPageToken: String(from + size) } : {}) };
     }
     if (method === 'PATCH') {

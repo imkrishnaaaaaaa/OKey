@@ -10,22 +10,18 @@
  */
 
 import { h, copyValue, toast } from './kit.js';
+import { saveFile } from './save-file.js';
 import { I } from './icons.js';
 import { pickCheckPositions, checkWords } from '../core/recovery-check.js';
 
-function downloadWords(mnemonic) {
-  const blob = new Blob([mnemonic], { type: 'text/plain' });
-  const url = URL.createObjectURL(blob);
-  const a = h('a', { href: url, download: 'okey-recovery-key.txt' });
-  document.body.append(a); a.click(); a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
-}
+const downloadWords = (mnemonic) => saveFile('okey-recovery-key.txt', mnemonic)
+  .catch(() => toast('Could not save the file. Copy the words instead.', 'error'));
 
 /**
  * @param {string} mnemonic the 24 words
  * @param {{ onConfirmed: () => void, confirmLabel?: string, positions?: number[] }} opts
  *   positions: which words to ask for (random unless a test passes some)
- * @returns {{ el: HTMLElement, positions: number[], reblur: () => void }}
+ * @returns {{ el: HTMLElement, positions: number[], reblur: () => void, cleanup: () => void }}
  */
 export function recoveryReveal(mnemonic, { onConfirmed, confirmLabel = 'I saved it. Continue', positions = pickCheckPositions() }) {
   const words = mnemonic.split(' ');

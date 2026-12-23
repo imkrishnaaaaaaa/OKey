@@ -6,7 +6,8 @@
  *   - ChromeSessionAdapter  → chrome.storage.session (RAM-only, TRUSTED_CONTEXTS)
  */
 
-/** @implements {import('../../core/adapters.js').StorageAdapter} */
+/** @typedef {import('../../core/adapters.js').StorageAdapter} StorageAdapter */
+/** @implements {StorageAdapter} */
 export class ChromeStorageAdapter {
   constructor(area = 'local') {
     this.area = chrome.storage[area];

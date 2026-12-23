@@ -5,38 +5,54 @@
  */
 
 import { attachCore, mountCore, configureShell, relayout } from '../ui/app-core.js';
-import { mountNebula } from '../ui/nebula-canvas.js';
 import { Vault } from '../core/vault.js';
 import { IndexedDbAdapter } from './lib/idb-adapter.js';
 import { cacheDek, getCachedDek, touchSession, clearSession } from './lib/session.js';
 import { setSessionBridge } from '../ui/session-neutral.js';
-import { mountOfflineBanner, mountInstallBanner, registerPwaServiceWorker } from './lib/pwa-ux.js';
+import { mountOfflineBanner, mountInstallBanner, registerPwaServiceWorker, removeServiceWorker, keepStorage } from './lib/pwa-ux.js';
 import { bindNativeBackButton, bindNativeDeepLinks } from './lib/native-bridge.js';
 import { setView, ctx } from '../ui/app-core.js';
-import { isModalOpen, closeModal } from '../ui/kit.js';
+import { isModalOpen, closeModal, setClipboardPolicy } from '../ui/kit.js';
+import { isNativeApp, nativePlugin } from '../core/native.js';
 import { hashFor } from '../ui/route.js';
-
-mountNebula(document.getElementById('nebula'));
+import { setQrReader } from '../core/qr-scan.js';
+import { readQr } from './lib/qr-reader.js';
+import { autofillPicker } from './views-autofill.js';
 
 const storage = new IndexedDbAdapter();
 attachCore({ storage, vault: new Vault(storage) });
 
-setSessionBridge({ cacheDek, getCachedDek, touchSession, clearSession });
+setQrReader(readQr);
+
+const inApp = isNativeApp();
+// Set when another Android app is waiting for a login. Then OKey shows only the screen to pick one.
+const waiting = inApp ? await nativePlugin().autofillRequest().catch(() => null) : null;
+const picker = waiting?.fields ? autofillPicker(waiting, nativePlugin()) : null;
+// The key kept for a page reload. The Android app has no reload button, and Android may write session storage to disk,
+// so there the key is never stored.
+if (!inApp) setSessionBridge({ cacheDek, getCachedDek, touchSession, clearSession });
+else setClipboardPolicy({ native: (text, clearAfterSeconds) => nativePlugin().copySecret({ text, clearAfterSeconds }) });
 
 // Wide windows get a list and a detail side by side; every unlocked screen has an address.
 const TWO_PANE = matchMedia('(min-width: 1000px)');
-configureShell({ routing: true, twoPane: () => TWO_PANE.matches, webApp: true });
+configureShell({ routing: !picker, twoPane: () => !picker && TWO_PANE.matches, webApp: true, picker, onFirstOpen: () => { keepStorage().catch(() => {}); } });
 TWO_PANE.addEventListener('change', relayout);
 
 const bars = document.createElement('div');
 bars.className = 'ok-pwa-bars';
 document.getElementById('app')?.before(bars);
 mountOfflineBanner(bars);
-mountInstallBanner(bars);
-registerPwaServiceWorker(bars);
+if (inApp) removeServiceWorker().catch(() => {});
+else {
+  mountInstallBanner(bars);
+  registerPwaServiceWorker(bars);
+}
 
-bindNativeBackButton({ isModalOpen, closeModal, isUnlocked: () => !!ctx.vault?.isUnlocked() });
-bindNativeDeepLinks({
+bindNativeBackButton({
+  isModalOpen, closeModal, isUnlocked: () => !!ctx.vault?.isUnlocked(), onHome: () => setView('list'),
+  ...(picker ? { onLeave: () => nativePlugin().autofillFinish({}) } : {}),
+});
+if (!picker) bindNativeDeepLinks({
   onRoute: ({ view, args }) => {
     if (ctx.vault?.isUnlocked()) {
       setView(view, ...args);

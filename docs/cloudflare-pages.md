@@ -20,5 +20,5 @@ The built web app lives in `dist/pwa` and already includes:
    `curl -I https://okey.pages.dev`
    Confirm `Content-Security-Policy`, `X-Content-Type-Options: nosniff`, and
    `X-Frame-Options: DENY` appear in the reply.
-5. Capture real desktop/mobile screenshots and update `screenshots` in
-   `src/pwa/manifest.webmanifest` if desired.
+5. Install the app from the live address once. The install window shows the three
+   pictures that `src/pwa/manifest.webmanifest` lists under `screenshots`.

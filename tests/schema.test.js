@@ -40,7 +40,7 @@ test('mergeRemoteSettings drops unknown keys', () => {
   assert.equal('evilKey' in out, false);
 });
 
-test('mergeRemoteSettings clamps security-critical numbers (revamp H3)', () => {
+test('mergeRemoteSettings clamps security-critical numbers', () => {
   const out = mergeRemoteSettings({ autoLockTimeout: 60, clipboardClearTimeout: 30 },
     { autoLockTimeout: 86400, clipboardClearTimeout: -5, syncIntervalMinutes: 999999 });
   assert.equal(out.autoLockTimeout, 1800);   // MAX_AUTO_LOCK_SECONDS
@@ -55,10 +55,10 @@ test('non-string themes are rejected', () => {
 
 test('sanitizeSettings accepts valid full object', () => {
   const out = sanitizeSettings({
-    faviconsEnabled: true,
+    breachCheckEnabled: true,
     passwordGeneratorDefaults: { length: 999, symbols: false },
   });
-  assert.equal(out.faviconsEnabled, true);
+  assert.equal(out.breachCheckEnabled, true);
   assert.equal(out.passwordGeneratorDefaults.length, 128);
   assert.equal(out.passwordGeneratorDefaults.symbols, false);
 });

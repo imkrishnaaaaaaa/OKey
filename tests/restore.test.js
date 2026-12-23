@@ -5,7 +5,7 @@ import { CloudStore, toFsFields } from '../src/core/cloud.js';
 import { CloudSync } from '../src/core/cloud-sync.js';
 import { STORAGE_KEYS } from '../src/core/constants.js';
 import { generateRecoveryMnemonic } from '../src/core/recovery.js';
-import { MemoryStorage, memoryFirestore } from './helpers.js';
+import { MemoryStorage, memoryFirestore, newRecoveryWords } from './helpers.js';
 
 const UID = 'u1';
 const META = `/users/${UID}/vault/meta`;
@@ -77,7 +77,7 @@ test('a weak new PIN restores nothing', async () => {
 test('after a new recovery key, the new words restore and the old ones fail', async () => {
   const db = memoryFirestore();
   const { a, words: oldWords } = await deviceWithCloudVault(db);
-  const { recoveryMnemonic: newWords } = await a.vault.regenerateRecovery();
+  const { recoveryMnemonic: newWords } = await newRecoveryWords(a.vault);
   await a.sync.sync(a.vault);
 
   const old = device(db);
@@ -115,7 +115,7 @@ test('a device holding an old recovery wrap does not undo newer words', async ()
   const { a, words: oldWords } = await deviceWithCloudVault(db);
   const b = device(db);
   await b.sync.restoreFromCloud(b.vault, oldWords, PIN_B); // B holds the OLD wrap
-  const { recoveryMnemonic: newWords } = await a.vault.regenerateRecovery();
+  const { recoveryMnemonic: newWords } = await newRecoveryWords(a.vault);
   await a.sync.sync(a.vault); // A uploads the new wrap
   await b.sync.sync(b.vault); // B syncs later with its stale wrap
 
@@ -129,10 +129,10 @@ test('a stale device adopts the newer wrap, so its own next key carries on from 
   const { a, words: oldWords } = await deviceWithCloudVault(db);
   const b = device(db);
   await b.sync.restoreFromCloud(b.vault, oldWords, PIN_B);
-  await a.vault.regenerateRecovery();
+  await newRecoveryWords(a.vault);
   await a.sync.sync(a.vault);
   await b.sync.sync(b.vault); // adopts A's wrap and number
-  const { recoveryMnemonic: thirdWords } = await b.vault.regenerateRecovery();
+  const { recoveryMnemonic: thirdWords } = await newRecoveryWords(b.vault);
   await b.sync.sync(b.vault);
 
   const c = device(db);

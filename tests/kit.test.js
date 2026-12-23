@@ -82,6 +82,32 @@ function fakeClipboard({ canRead = true } = {}) {
 }
 const flush = () => new Promise((r) => setImmediate(r));
 
+// Runs before the other clipboard tests: Node's fake timers mix up leftover toast timers of earlier tests.
+test('a page in the background clears the clipboard when the user comes back to it', async () => {
+  mock.timers.enable({ apis: ['setTimeout'] });
+  const board = fakeClipboard();
+  let focused = false;
+  const write = navigator.clipboard.writeText;
+  navigator.clipboard.writeText = async (t) => { if (!focused) throw new Error('Document is not focused'); return write(t); };
+  const win = new EventTarget();
+  globalThis.window = win;
+  document.hasFocus = () => focused;
+  try {
+    setClipboardPolicy({ seconds: () => 30, remote: null });
+    focused = true;
+    await copyValue('s3cret');
+    focused = false; // the user went to another tab to paste
+    mock.timers.tick(30_000); await flush();
+    assert.equal(board.text, 's3cret', 'a page without focus cannot clear it');
+    focused = true;
+    win.dispatchEvent(new Event('focus')); await flush();
+    assert.equal(board.text, '');
+    board.text = 'a shopping list';
+    win.dispatchEvent(new Event('focus')); await flush();
+    assert.equal(board.text, 'a shopping list', 'only once');
+  } finally { delete globalThis.window; delete document.hasFocus; mock.timers.reset(); }
+});
+
 test('a copied value is cleared after the set time', async () => {
   mock.timers.enable({ apis: ['setTimeout'] });
   const board = fakeClipboard();
@@ -150,6 +176,39 @@ test('recovery words stay on the clipboard, they are the only copy', async () =>
   mock.timers.tick(60_000); await flush();
   assert.equal(board.text, 'word word word', 'never cleared');
   assert.deepEqual(told, [], 'the extension is not asked to clear it either');
+  mock.timers.reset();
+});
+
+test('a newer copy cancels a clear that was waiting for the user to come back', async () => {
+  mock.timers.enable({ apis: ['setTimeout'] });
+  const board = fakeClipboard({ canRead: false });
+  let focused = true;
+  const win = new EventTarget();
+  globalThis.window = win;
+  document.hasFocus = () => focused;
+  try {
+    setClipboardPolicy({ seconds: () => 30, remote: null });
+    await copyValue('first');
+    focused = false;
+    mock.timers.tick(30_000); await flush();
+    focused = true;
+    await copyValue('word word word', 'Recovery key copied', { clearAfter: false });
+    win.dispatchEvent(new Event('focus')); await flush();
+    assert.equal(board.text, 'word word word');
+  } finally { delete globalThis.window; delete document.hasFocus; mock.timers.reset(); }
+});
+
+test('in the Android app the phone copies and clears, not the page', async () => {
+  mock.timers.enable({ apis: ['setTimeout'] });
+  const board = fakeClipboard();
+  const calls = [];
+  setClipboardPolicy({ seconds: () => 45, remote: null, native: async (text, secs) => { calls.push([text, secs]); } });
+  await copyValue('s3cret');
+  await copyValue('word word word', 'Copied', { clearAfter: false });
+  mock.timers.tick(60_000); await flush();
+  assert.deepEqual(calls, [['s3cret', 45], ['word word word', 0]]);
+  assert.equal(board.text, '', 'the page clipboard is never used');
+  setClipboardPolicy({ native: null });
   mock.timers.reset();
 });
 

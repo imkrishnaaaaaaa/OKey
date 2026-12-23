@@ -136,7 +136,7 @@ export function matchDomain(url, entries) {
     if (!entry || !entry.domain) continue;
     const entryDomain = normalizeDomain(entry.domain);
     // A dotless entry domain ("com") would match every site under that TLD —
-    // only "localhost" is a legitimate dotless host (revamp M8).
+    // only "localhost" is a legitimate dotless host.
     if (!entryDomain.includes('.') && entryDomain !== 'localhost') continue;
     // A login saved on a shared suffix itself ("github.io") would be offered on
     // every site under it. Skip it, like the dotless case above.
@@ -145,7 +145,7 @@ export function matchDomain(url, entries) {
 
     // Highest precedence: explicit path pattern match. The pattern's host
     // part must actually belong to the current site, so "site.com*" can
-    // never bless "site.com.evil.com" (revamp M8).
+    // never bless "site.com.evil.com".
     if (Array.isArray(entry.matchPatterns)) {
       for (const pat of entry.matchPatterns) {
         const normPat = String(pat || '').trim().toLowerCase().replace(/^https?:\/\//, '').replace(/^www\./, '').replace(/\/$/, '');

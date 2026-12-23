@@ -1,6 +1,5 @@
 /* ============================================================================
- * OKEY 2.2 — BLOOM BACKDROP & SOFT SURFACES
- * Pastel ambient color drifts behind frosted-white surfaces.
+ * OKEY 2.2 — PAGE AND SURFACES
  * ==========================================================================*/
 
 .nb-app {
@@ -14,34 +13,12 @@
   -webkit-font-smoothing: antialiased;
 }
 
-/* ---- Frosted surfaces ---- */
-.glass {
-  background: var(--glass);
-  backdrop-filter: var(--blur);
-  -webkit-backdrop-filter: var(--blur);
-  border: 1px solid rgba(255, 255, 255, 0.7);
-  box-shadow: var(--shadow-1);
-}
-
-.glass-strong {
-  background: var(--glass-strong);
-  backdrop-filter: var(--blur);
-  -webkit-backdrop-filter: var(--blur);
-  border: 1px solid rgba(255, 255, 255, 0.8);
-  box-shadow: var(--shadow-2);
-}
-
-.card {
-  border-radius: var(--r-lg);
-  transition:
-    transform var(--dur-med) var(--spring),
-    box-shadow var(--dur-med) var(--glide),
-    background var(--dur-med);
-}
-.card.hoverable:hover {
-  transform: translateY(-3px);
-  box-shadow: var(--shadow-2);
-}
+/* ---- Cards ---- */
+/* Plain white. A blur behind each card is drawn again on every scroll step and shows nothing on a flat page. */
+.glass { background: var(--surface); border: 1px solid var(--glass-edge); box-shadow: var(--shadow-1); }
+.glass-strong { background: var(--surface); border: 1px solid var(--glass-edge); box-shadow: var(--shadow-2); }
+.card { border-radius: var(--r-lg); transition: box-shadow var(--dur-med) var(--glide), background var(--dur-med); }
+.card.hoverable:hover { box-shadow: var(--shadow-2); }
 
 /* Headlines stay near-black; accent color is earned, not sprayed */
 .text-hero {

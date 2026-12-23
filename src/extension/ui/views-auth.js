@@ -9,8 +9,8 @@ import { isExtensionContext } from '../../lib/google-auth.js';
 import { h, clear, toast, buzz, confirmModal, pinInput, keyholeOrb } from '../../ui/kit.js';
 import { recoveryReveal } from '../../ui/recovery-ui.js';
 import { restoreFromBackup } from '../../core/backup-restore.js';
-import { wrongPinMessage } from '../../core/pin-messages.js';
-import { hasBiometricUnlock, isWebAuthnSupported, unlockWithBiometric } from '../../core/biometric.js';
+import { hasBiometricUnlock, isBiometricSupported, unlockWithBiometric } from '../../core/biometric.js';
+import { clearPinFailures, showPinError, tryPin } from '../../ui/pin-gate.js';
 import { I } from '../../ui/icons.js';
 import { setView, goHome, trySync, eraseLocalVault, ctx, resetIdle } from '../../ui/app-core.js';
 import { cacheDek } from '../../ui/session-neutral.js';
@@ -123,12 +123,13 @@ export function renderWelcome(c, root, auth = cloudAuth) {
       const onEnter = (e) => { if (e.key === 'Enter') { e.preventDefault(); submitBtn.click(); } };
       email.addEventListener('keydown', onEnter);
       pass.addEventListener('keydown', onEnter);
+      const newHere = h('span', { class: 'nb-dim', style: { fontSize: 'var(--nb-fs-xs)' }, text: 'New here?' });
       card.append(email, pass, errEl, submitBtn,
         h('div', { class: 'nb-row', style: { justifyContent: 'center', marginTop: '12px', gap: '4px' } },
-          h('span', { class: 'nb-dim', style: { fontSize: 'var(--nb-fs-xs)' }, text: creating ? 'Have an account?' : 'New here?' }),
+          newHere,
           h('button', { class: 'nb-btn-ghost', style: { border: 'none', background: 'none', color: 'var(--nb-cyan)', font: 'inherit', fontSize: 'var(--nb-fs-xs)', cursor: 'pointer' },
-            text: creating ? 'Sign in' : 'Create account',
-            onclick: (ev) => { creating = !creating; ev.currentTarget.textContent = creating ? 'Sign in' : 'Create account'; submitBtn.textContent = creating ? 'Create account' : 'Sign in'; pass.setAttribute('autocomplete', creating ? 'new-password' : 'current-password'); } })),
+            text: 'Create account',
+            onclick: (ev) => { creating = !creating; newHere.textContent = creating ? 'Have an account?' : 'New here?'; ev.currentTarget.textContent = creating ? 'Sign in' : 'Create account'; submitBtn.textContent = creating ? 'Create account' : 'Sign in'; pass.setAttribute('autocomplete', creating ? 'new-password' : 'current-password'); } })),
         h('button', { class: 'nb-btn nb-btn-glass nb-btn-block', style: { marginTop: '10px' }, text: 'Back',
           onclick: () => { emailOpen = false; buildCard(); } }));
     }
@@ -398,6 +399,7 @@ export function renderOnboarding(c, root) {
   }
 
   /* step 3: feature tour */
+  let shownSlide = -1;
   function tour(i) {
     clear(stage); // one slide at a time
     const slide = TOUR[i];
@@ -407,8 +409,8 @@ export function renderOnboarding(c, root) {
         onclick: () => tour(j),
       })));
     // Slides come in from the right going forward and from the left going back (dots can jump either way).
-    const artCls = i >= (tour.at ?? -1) ? 'nb-slide-next' : 'nb-slide-prev';
-    tour.at = i;
+    const artCls = i >= shownSlide ? 'nb-slide-next' : 'nb-slide-prev';
+    shownSlide = i;
     stage.append(h('div', { class: 'ok-tour-stage ' + artCls },
       h('div', { class: 'ok-tour-art', html: slide.art }),
       h('h3', { class: 'ok-tour-h', text: slide.h }),
@@ -439,31 +441,7 @@ export function renderOnboarding(c, root) {
 }
 
 /* ============================ LOCK ============================ */
-async function loadLockout() {
-  const s = await local().get([STORAGE_KEYS.PIN_UI_FAILURES, STORAGE_KEYS.PIN_LOCKED_UNTIL]);
-  return {
-    count: Number(s[STORAGE_KEYS.PIN_UI_FAILURES]) || 0,
-    until: Number(s[STORAGE_KEYS.PIN_LOCKED_UNTIL]) || 0,
-  };
-}
-
-async function recordFailure(state) {
-  state.count += 1;
-  const secs = state.count >= 10 ? 300 : state.count >= 5 ? 30 : 0;
-  if (secs) state.until = Date.now() + secs * 1000;
-  await local().set({
-    [STORAGE_KEYS.PIN_UI_FAILURES]: state.count,
-    [STORAGE_KEYS.PIN_LOCKED_UNTIL]: state.until,
-  });
-  return secs;
-}
-
-async function clearFailures() {
-  await local().remove([STORAGE_KEYS.PIN_UI_FAILURES, STORAGE_KEYS.PIN_LOCKED_UNTIL]);
-}
-
 export function renderLock(c, root) {
-  const state = loadLockout();
   const hour = new Date().getHours();
   const greeting = hour < 5 ? 'Late night' : hour < 12 ? 'Good morning' : hour < 18 ? 'Good afternoon' : 'Good evening';
 
@@ -485,34 +463,23 @@ export function renderLock(c, root) {
 
   /** @returns {Promise<boolean>} true when the vault unlocked */
   async function attempt() {
-    const st = await state;
-    if (Date.now() < st.until) {
-      say('Too many attempts. Wait ' + Math.ceil((st.until - Date.now()) / 1000) + ' seconds.');
-      return false;
-    }
     if (pin.value.length < 4) return false;
     btn.disabled = true; btn.textContent = 'Unlocking…'; say('');
     try {
-      await ctx.vault.unlock(pin.value);
-      await clearFailures();
+      await tryPin(pin.value, (p) => ctx.vault.unlock(p));
       buzz([10, 30, 10]);
       pin.pulseSuccess();
       orb.success();
-      root.querySelector('.ok-fullscreen')?.classList.add('nb-flare');
       await cacheDek(ctx.vault.exportDek(), ctx.settings.autoLockTimeout);
       resetIdle();
-      setTimeout(() => { goHome(); trySync().catch(() => {}); }, 650);
+      setTimeout(() => { goHome(); trySync().catch(() => {}); }, 560); // long enough to see the key turn
       return true;
     } catch (e) {
       buzz(60);
       orb.fail();
-      if (e.code === 'DECRYPTION_FAILED') {
-        const secs = await recordFailure(st);
-        say(wrongPinMessage(st.count, secs));
-        pin.shake();
-      } else {
-        say(e.message || 'Unlock failed');
-      }
+      if (e.erased) { await showPinError(e); return false; }
+      say(e.message || 'Unlock failed');
+      if (e.counted) pin.shake();
       btn.disabled = false; btn.textContent = 'Unlock';
       pin.reset();
       return false;
@@ -530,7 +497,9 @@ export function renderLock(c, root) {
       try {
         const dek = await unlockWithBiometric({ store: local() });
         try { await ctx.vault.unlockWithDek(dek); } finally { dek.fill(0); }
-        await clearFailures();
+        // The owner is here, so earlier wrong PINs no longer count towards erasing the vault.
+        await local().remove(STORAGE_KEYS.FAILED_UNLOCK_ATTEMPTS);
+        await clearPinFailures();
         await cacheDek(ctx.vault.exportDek(), ctx.settings.autoLockTimeout);
         resetIdle();
         orb.success();
@@ -544,7 +513,7 @@ export function renderLock(c, root) {
       }
     },
   });
-  if (isWebAuthnSupported()) {
+  if (isBiometricSupported()) {
     hasBiometricUnlock(local()).then((ok) => { if (ok) bioBtn.style.display = ''; }).catch(() => {});
   }
 
@@ -580,7 +549,7 @@ function renderRecover(c, root) {
     try {
       await ctx.vault.recoverWithMnemonic(ta.value);
       await ctx.vault.changeMasterPassword(np.value);
-      await clearFailures(); // the screen's own wait timer, separate from the vault's counter
+      await clearPinFailures(); // the screen's own wait timer, separate from the vault's counter
       buzz([10, 30, 10]);
       await cacheDek(ctx.vault.exportDek(), ctx.settings.autoLockTimeout);
       resetIdle();

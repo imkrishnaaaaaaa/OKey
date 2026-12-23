@@ -74,11 +74,11 @@ test('the confirm button is off until all three words are right', () => {
   type(0, words[positions[0] - 1]);
   type(1, words[positions[1] - 1]);
   assert.equal(button.disabled, true, 'two of three is not enough');
-  type(2, 'zebra');
+  type(2, 'notaword'); // not in the BIP39 list, so it can never be the right answer
   assert.equal(button.disabled, true, 'a wrong word keeps it off');
   type(2, ` ${words[positions[2] - 1].toUpperCase()} `);
   assert.equal(button.disabled, false, 'case and spaces do not matter');
-  type(0, 'wrong');
+  type(0, 'notaword');
   assert.equal(button.disabled, true, 'it turns off again if an answer is changed');
 });
 

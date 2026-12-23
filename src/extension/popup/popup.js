@@ -1,9 +1,8 @@
 /**
  * OKey 2.0 — popup entry point (extension shell around the shared core).
  */
-import { attachCore, mountCore } from '../../ui/app-core.js';
+import { attachCore, configureShell, mountCore } from '../../ui/app-core.js';
 import { setSessionBridge } from '../../ui/session-neutral.js';
-import { mountNebula } from '../../ui/nebula-canvas.js';
 import { setClipboardPolicy } from '../../ui/kit.js';
 import { MSG } from '../lib/messages.js';
 import { Vault } from '../../core/vault.js';
@@ -11,10 +10,11 @@ import { ChromeStorageAdapter } from '../lib/platform.js';
 import { setPopupOpen, cacheDek, getCachedDek,
          touchSession, clearSession } from '../lib/session.js';
 
-mountNebula(document.getElementById('nebula'));
-
 const storage = new ChromeStorageAdapter('local');
 attachCore({ storage, vault: new Vault(storage) });
+
+// This popup and its timers are gone as soon as the user clicks the page. The worker syncs then.
+configureShell({ onChange: () => { chrome.runtime.sendMessage({ type: MSG.TRIGGER_SYNC }).catch(() => {}); } });
 
 setSessionBridge({ cacheDek, getCachedDek, touchSession, clearSession });
 

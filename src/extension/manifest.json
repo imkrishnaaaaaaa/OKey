@@ -15,9 +15,6 @@
     "clipboardWrite",
     "identity"
   ],
-  "host_permissions": [
-    "https://www.google.com/s2/favicons*"
-  ],
   "action": {
     "default_popup": "popup/popup.html",
     "default_title": "OKey"

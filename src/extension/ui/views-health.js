@@ -38,16 +38,15 @@ export function renderHealth(c, root) {
   const report = analyzeVaultHealth(ctx.vault.getEntries());
   const { header, footer } = shell({ title: t('health.title'), back: () => setView('settings') });
 
-  const body = h('main', { class: 'ok-body nb-view' });
+  const body = h('main', { class: 'ok-body' });
 
   const summaryTone = report.score >= 85 ? 'ok' : report.score >= 60 ? 'warn' : 'danger';
-  const summaryText = report.total === 0
-    ? 'Add logins to run health checks on this device.'
-    : report.issueCount === 0
-      ? `All ${report.total} item${report.total === 1 ? '' : 's'} passed every check.`
-      : `${report.issueCount} issue${report.issueCount === 1 ? '' : 's'} across ${report.total} item${report.total === 1 ? '' : 's'}. Checked locally.`;
+  const summaryText = report.issueCount === 0
+    ? `All ${report.total} item${report.total === 1 ? '' : 's'} passed every check.`
+    : `${report.issueCount} issue${report.issueCount === 1 ? '' : 's'} across ${report.total} item${report.total === 1 ? '' : 's'}. Checked locally.`;
 
-  body.append(h('div', { class: 'ok-health-summary' },
+  // With no logins there is nothing to score.
+  if (report.total > 0) body.append(h('div', { class: 'ok-health-summary' },
     h('div', { class: `ok-health-score ok-health-${summaryTone}`, text: `${report.score}` }),
     h('div', { class: 'ok-health-summary-copy' },
       h('div', { class: 'ok-health-summary-title', text: report.issueCount === 0 ? 'Looking good' : 'Needs attention' }),
@@ -117,8 +116,7 @@ function buildDuplicateSection() {
         try {
           let merged = g.primary;
           for (const dup of g.duplicates) merged = mergeDuplicateEntries(merged, dup);
-          await ctx.vault.updateEntry(g.primary.id, merged);
-          await ctx.vault.deleteEntries(g.duplicates.map((d) => d.id));
+          await ctx.vault.updateEntry(g.primary.id, merged, { replaces: g.duplicates.map((d) => d.id) });
           scheduleSync();
           toast('Duplicates merged', 'success');
           rerender();
@@ -135,14 +133,14 @@ function buildBreachSection() {
   const slot = h('div', {});
   let busy = false;
 
-  async function runCheck(cardBody) {
+  async function runCheck(cardBody, { again = false } = {}) {
     if (busy) return;
     busy = true;
     clear(cardBody);
     cardBody.append(h('div', { class: 'ok-setting-row' },
       h('span', { class: 'nb-muted', style: { fontSize: 'var(--nb-fs-sm)' }, text: 'Checking hashes privately…' })));
     try {
-      const res = await checkPasswordsForBreaches(ctx.vault.getEntries(), { store: ctx.store });
+      const res = await checkPasswordsForBreaches(ctx.vault.getEntries(), { store: ctx.store, again });
       // User may have turned breach checks off while the network request was running.
       if (!ctx.settings.breachCheckEnabled) {
         await ctx.store.remove(STORAGE_KEYS.BREACH_CACHE);
@@ -158,7 +156,7 @@ function buildBreachSection() {
         }
       }
       cardBody.append(h('div', { class: 'ok-setting-row', style: { gap: '8px' } },
-        h('button', { type: 'button', class: 'nb-btn nb-btn-glass nb-btn-sm', text: 'Check again', onclick: () => runCheck(cardBody) }),
+        h('button', { type: 'button', class: 'nb-btn nb-btn-glass nb-btn-sm', text: 'Check again', onclick: () => runCheck(cardBody, { again: true }) }),
         h('div', { class: 'nb-spacer' }),
         h('button', { type: 'button', class: 'nb-btn nb-btn-ghost nb-btn-sm', text: 'Turn off', onclick: async () => {
           await saveSettings({ breachCheckEnabled: false });
@@ -167,6 +165,7 @@ function buildBreachSection() {
           paint();
         } })));
     } catch (e) {
+      if (!ctx.settings.breachCheckEnabled) { await ctx.store.remove(STORAGE_KEYS.BREACH_CACHE); return; }
       clear(cardBody);
       cardBody.append(
         h('div', { class: 'ok-setting-row' },

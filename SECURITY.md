@@ -13,7 +13,7 @@ Report it privately through GitHub Security Advisories on this repository, or by
 Include these details in your report:
 
 - The version or commit hash you tested.
-- Whether it affects the Chrome extension, the PWA, Firestore rules, or the core crypto modules.
+- Whether it affects the Chrome extension, the PWA, the Android app, Firestore rules, or the core crypto modules.
 - Steps to reproduce the problem, or a small proof of concept.
 
 You should expect an initial response after the maintainer sees the report. No bug bounty is offered at this time.
@@ -47,10 +47,16 @@ OKey is a zero-knowledge password and 2FA manager. The server is treated as untr
 - **Risk:** A user loses both their PIN and their 24 recovery words.
 - **Controls:** Nobody can decrypt the vault without one of those keys. If another device is still unlocked, generate new recovery words there. Otherwise, "Forgot your 24 words?" on the restore screen deletes the cloud vault (entries, settings, then meta last) after the user types `DELETE`, so a new vault can be created on the same account.
 
+### 6. Other apps on the same phone (Android)
+
+- **Risk:** Another app pretends to be a website or a known app to get a login, reads the clipboard, or records the screen.
+- **Controls:** OKey fills only after the user unlocks the vault and picks a login. It believes the website name only from the browsers listed in `LoginForm.java`, and only when the system or an app store installed them. For every other app the choice is remembered on this device under the package name together with the signing key, so a copy with the same name gets no offer. Copied secrets are hidden from the clipboard preview and cleared after the chosen time. Screenshots are blocked, and Android backup is off (`android:allowBackup="false"`). Fingerprint unlock uses an Android Keystore key that Android deletes when a new fingerprint is added.
+
 ## Known limits
 
 - Auto-clear clipboard in the extension uses a background alarm and does not read the clipboard first (`clipboardRead` permission is not requested). Another item copied during the clear window can also be cleared.
 - On the PWA, `sessionStorage` holds the reload key for up to 2 minutes to avoid re-typing the PIN on refresh. A cross-site scripting bug on the PWA host could read it during that window.
+- On Android, a paused app clears the clipboard only when it wakes up, which can be later than the chosen time.
 - `domain` and `folder` are stored as unencrypted metadata in Firestore so search and site matching work cleanly before decrypting.
 - Opt-in breach checks (off by default, device-only setting) send only the first 5 uppercase hex characters of each password's SHA-1 hash to `https://api.pwnedpasswords.com/range/` with `Add-Padding: true`. Plaintext passwords never leave the device.
 - Device list records under `users/{uid}/devices/{deviceId}` store only device ID, name, platform, and last-seen time.

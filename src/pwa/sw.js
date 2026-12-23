@@ -29,29 +29,32 @@ const SHELL = [
   './icons/icon-192.png',
   './icons/icon-512.png',
   './icons/icon-maskable-512.png',
+  './icons/icon-monochrome.svg',
 ];
 
-self.addEventListener('install', (e) => {
+const worker = /** @type {any} */ (self);
+
+worker.addEventListener('install', (e) => {
   // cache: 'reload' skips the browser's HTTP cache, so a new release is never
   // filled from a stale copy of the old files.
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL.map((u) => new Request(u, { cache: 'reload' })))));
 });
 
-self.addEventListener('message', (e) => {
-  if (e.data?.type === 'SKIP_WAITING') self.skipWaiting();
+worker.addEventListener('message', (e) => {
+  if (e.data?.type === 'SKIP_WAITING') worker.skipWaiting();
 });
 
-self.addEventListener('activate', (e) => {
+worker.addEventListener('activate', (e) => {
   e.waitUntil(
-    caches.keys().then((keys) => Promise.all(keys.filter((k) => k !== CACHE).map((k) => caches.delete(k)))).then(() => self.clients.claim()),
+    caches.keys().then((keys) => Promise.all(keys.filter((k) => k !== CACHE).map((k) => caches.delete(k)))).then(() => worker.clients.claim()),
   );
 });
 
-self.addEventListener('fetch', (e) => {
+worker.addEventListener('fetch', (e) => {
   const url = new URL(e.request.url);
   if (e.request.method !== 'GET') return;
   // Never cache cross-origin (sync / Google) requests.
-  if (url.origin !== self.location.origin) return;
+  if (url.origin !== worker.location.origin) return;
   e.respondWith(
     caches.match(e.request).then((cached) =>
       cached ||
@@ -63,7 +66,8 @@ self.addEventListener('fetch', (e) => {
           }
           return res;
         })
-        .catch(() => caches.match('./index.html')),
+        // Only a page visit gets the app page. An image or script must fail, not turn into HTML.
+        .catch(async () => (e.request.mode === 'navigate' && await caches.match('./index.html')) || Response.error()),
     ),
   );
 });

@@ -1,87 +1,66 @@
 /**
- * Render extension and PWA PNG icons from assets/okey-orb.svg using headless Chrome.
- * Usage: node scripts/render-icons.mjs [--check]
- * Zero npm dependencies.
+ * Draw every PNG icon from the two SVG files in assets/: extension, web app and Android.
+ * Usage: node scripts/render-icons.mjs           draws them (needs `npx playwright install chromium` once)
+ *        node scripts/render-icons.mjs --check   only checks that they exist
  */
-import { existsSync, readFileSync, mkdirSync, writeFileSync, unlinkSync } from 'node:fs';
-import { spawnSync } from 'node:child_process';
+import { existsSync, readFileSync, mkdirSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const SVG_PATH = path.join(ROOT, 'assets', 'okey-orb.svg');
+const GROUND = 'linear-gradient(150deg,#8b7bf4 0%,#6552d9 48%,#43339f 100%)';
+const PAGE = '#f5f5f7';
 
+/**
+ * art: which drawing. part: how much of the shorter side it takes. ground: what is behind it.
+ * round: corner size in percent. Maskable and Android pictures have none, because the phone cuts them.
+ */
 export const ICON_TARGETS = [
-  { file: 'src/extension/icons/icon-16.png', size: 16, maskable: false },
-  { file: 'src/extension/icons/icon-32.png', size: 32, maskable: false },
-  { file: 'src/extension/icons/icon-48.png', size: 48, maskable: false },
-  { file: 'src/extension/icons/icon-128.png', size: 128, maskable: false },
-  { file: 'src/pwa/icons/icon-192.png', size: 192, maskable: false },
-  { file: 'src/pwa/icons/icon-512.png', size: 512, maskable: false },
-  { file: 'src/pwa/icons/icon-maskable-512.png', size: 512, maskable: true },
+  ...[16, 32, 48, 128].map((n) => ({ file: `src/extension/icons/icon-${n}.png`, w: n, h: n, art: 'orb', part: 1 })),
+  ...[192, 512].map((n) => ({ file: `src/pwa/icons/icon-${n}.png`, w: n, h: n, art: 'app', part: 0.68, ground: GROUND, round: 23 })),
+  { file: 'src/pwa/icons/icon-maskable-512.png', w: 512, h: 512, art: 'app', part: 0.56, ground: GROUND },
 ];
-
-const CHROME_CANDIDATES = [
-  '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
-  'google-chrome',
-  'chromium',
-  'chromium-browser',
-];
-
-function findChrome() {
-  for (const bin of CHROME_CANDIDATES) {
-    if (bin.startsWith('/') && existsSync(bin)) return bin;
-    const probe = spawnSync('which', [bin], { encoding: 'utf8' });
-    if (probe.status === 0 && probe.stdout.trim()) return probe.stdout.trim();
-  }
-  return null;
-}
-
-function htmlFor(svg, size, maskable) {
-  const pad = maskable ? Math.round(size * 0.12) : 0;
-  const bg = maskable ? '#f5f5f7' : 'transparent';
-  const inner = size - pad * 2;
-  return `<!doctype html><html><body style="margin:0;width:${size}px;height:${size}px;background:${bg};display:flex;align-items:center;justify-content:center;overflow:hidden"><div style="width:${inner}px;height:${inner}px">${svg}</div></body></html>`;
-}
+const RES = 'android/app/src/main/res';
+const DENSITY = { mdpi: 1, hdpi: 1.5, xhdpi: 2, xxhdpi: 3, xxxhdpi: 4 };
+const SPLASH = { mdpi: [320, 480], hdpi: [480, 800], xhdpi: [720, 1280], xxhdpi: [960, 1600], xxxhdpi: [1280, 1920] };
+export const ANDROID_TARGETS = Object.entries(DENSITY).flatMap(([name, x]) => {
+  const [short, long] = SPLASH[name];
+  const splash = { art: 'orb', part: 0.34, ground: PAGE };
+  return [
+    { file: `${RES}/mipmap-${name}/ic_launcher.png`, w: 48 * x, h: 48 * x, art: 'app', part: 0.68, ground: GROUND, round: 23 },
+    { file: `${RES}/mipmap-${name}/ic_launcher_round.png`, w: 48 * x, h: 48 * x, art: 'app', part: 0.66, ground: GROUND, round: 50 },
+    { file: `${RES}/mipmap-${name}/ic_launcher_foreground.png`, w: 108 * x, h: 108 * x, art: 'app', part: 0.45 },
+    { file: `${RES}/drawable-port-${name}/splash.png`, w: short, h: long, ...splash },
+    { file: `${RES}/drawable-land-${name}/splash.png`, w: long, h: short, ...splash },
+  ];
+}).concat({ file: `${RES}/drawable/splash.png`, w: 480, h: 320, art: 'orb', part: 0.34, ground: PAGE });
+const ALL = [...ICON_TARGETS, ...ANDROID_TARGETS];
 
 export function checkIcons(root = ROOT) {
-  const missing = ICON_TARGETS.filter((t) => !existsSync(path.join(root, t.file))).map((t) => t.file);
+  const missing = ALL.filter((t) => !existsSync(path.join(root, t.file))).map((t) => t.file);
   return { ok: missing.length === 0, missing };
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   if (process.argv.includes('--check')) {
     const res = checkIcons();
-    if (!res.ok) {
-      console.error('[render-icons] missing:', res.missing.join(', '));
-      process.exit(1);
-    }
-    console.log(`[render-icons] ok: ${ICON_TARGETS.length} icons present`);
+    if (!res.ok) { console.error('[render-icons] missing:', res.missing.join(', ')); process.exit(1); }
+    console.log(`[render-icons] ok: ${ALL.length} icons present`);
     process.exit(0);
   }
-  const chrome = findChrome();
-  if (!chrome) {
-    console.error('[render-icons] Chrome or Chromium not found.');
-    process.exit(1);
+  const { chromium } = await import('playwright');
+  const svg = Object.fromEntries(['orb', 'app'].map((n) => [n, readFileSync(path.join(ROOT, 'assets', `okey-${n}.svg`), 'utf8')]));
+  const browser = await chromium.launch({ channel: 'chromium' });
+  const page = await browser.newPage();
+  for (const t of ALL) {
+    const size = Math.round(Math.min(t.w, t.h) * t.part);
+    await page.setViewportSize({ width: t.w, height: t.h });
+    // The ground is on a box, not on the page: a page colour also fills the corners.
+    await page.setContent(`<body style="margin:0"><div style="height:100vh;display:grid;place-items:center;background:${t.ground || 'transparent'};border-radius:${t.round || 0}%">
+      <div style="width:${size}px;height:${size}px;line-height:0">${svg[t.art].replace('<svg ', '<svg width="100%" height="100%" ')}</div></div>`);
+    mkdirSync(path.dirname(path.join(ROOT, t.file)), { recursive: true });
+    await page.screenshot({ path: path.join(ROOT, t.file), omitBackground: true });
   }
-  const svg = readFileSync(SVG_PATH, 'utf8');
-  for (const target of ICON_TARGETS) {
-    const out = path.join(ROOT, target.file);
-    mkdirSync(path.dirname(out), { recursive: true });
-    const tmpHtml = out + '.tmp.html';
-    writeFileSync(tmpHtml, htmlFor(svg, target.size, target.maskable), 'utf8');
-    try {
-      const r = spawnSync(chrome, [
-        '--headless=new', '--disable-gpu', '--hide-scrollbars',
-        '--default-background-color=00000000',
-        `--window-size=${target.size},${target.size}`,
-        `--screenshot=${out}`,
-        `file://${tmpHtml}`,
-      ], { encoding: 'utf8' });
-      if (r.status !== 0) throw new Error(r.stderr || `exit ${r.status}`);
-      console.log(`[render-icons] wrote ${target.file} (${target.size}px)`);
-    } finally {
-      if (existsSync(tmpHtml)) unlinkSync(tmpHtml);
-    }
-  }
+  await browser.close();
+  console.log(`[render-icons] wrote ${ALL.length} icons`);
 }

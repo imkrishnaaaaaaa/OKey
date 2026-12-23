@@ -12,10 +12,19 @@ test('every extension icon is a PNG of the size the manifest says', () => {
   }
 });
 
-test('every PWA icon is a PNG of the size the manifest says', () => {
+test('every PNG icon of the PWA has the size the manifest says', () => {
   const m = JSON.parse(readFileSync('src/pwa/manifest.webmanifest', 'utf8'));
-  for (const icon of m.icons) {
+  for (const icon of m.icons.filter((i) => i.type === 'image/png')) {
     const n = Number(icon.sizes.split('x')[0]);
     assert.deepEqual(pngSize(`src/pwa/${icon.src}`), [n, n], icon.src);
+  }
+});
+
+test('every picture in the web app manifest exists in the size it says, and is not too big', () => {
+  const m = JSON.parse(readFileSync('src/pwa/manifest.webmanifest', 'utf8'));
+  assert.ok(m.screenshots.some((s) => s.form_factor === 'wide') && m.screenshots.some((s) => s.form_factor === 'narrow'));
+  for (const s of m.screenshots) {
+    assert.equal(pngSize(`src/pwa/${s.src}`).join('x'), s.sizes);
+    assert.ok(readFileSync(`src/pwa/${s.src}`).length < 400_000, s.src);
   }
 });

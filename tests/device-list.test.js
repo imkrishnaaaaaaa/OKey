@@ -45,18 +45,16 @@ test('CloudStore.pushDevice writes allowed device fields and listDevices sorts n
   }
 });
 
-test('CloudSync.listDevices and registerDevice delegate with signed-in uid', async () => {
+test('CloudSync.listDevices asks for the signed-in account', async () => {
   const seen = [];
   const fakeCloud = {
-    pushDevice: async (uid, dev) => { seen.push(['push', uid, dev.id, dev.name]); },
     listDevices: async (uid) => { seen.push(['list', uid]); return [{ id: 'd1', name: 'Mac', platform: 'macOS', lastSeenAt: '2026-12-21T00:00:00.000Z' }]; },
   };
   const sync = new CloudSync({
     store: new MemoryStorage(), cloud: fakeCloud, getUid: async () => 'u1',
     getLastSyncAt: async () => null, setLastSyncAt: async () => {},
   });
-  await sync.registerDevice({ id: 'd1', name: 'Mac', platform: 'macOS' });
   const list = await sync.listDevices();
   assert.equal(list.length, 1);
-  assert.deepEqual(seen, [['push', 'u1', 'd1', 'Mac'], ['list', 'u1']]);
+  assert.deepEqual(seen, [['list', 'u1']]);
 });

@@ -29,6 +29,9 @@
 :root,
 [data-theme='light'] {
   color-scheme: light;
+  /* The Android app sets --safe-area-inset-*, because older WebViews report 0 for env(). */
+  --inset-top: var(--safe-area-inset-top, env(safe-area-inset-top, 0px));
+  --inset-bottom: var(--safe-area-inset-bottom, env(safe-area-inset-bottom, 0px));
 
   /* ---- Brand ---- */
   --purple-50: #f3f1ff;
@@ -102,11 +105,11 @@
   --fs-xl: 21px; --fs-2xl: 26px; --fs-display: 33px; --fs-mega: 40px;
 
   /* ---- Motion ---- */
-  --spring: cubic-bezier(.34, 1.56, .64, 1);
-  --glide: cubic-bezier(.32, .72, 0, 1);
-  --dur-fast: 150ms;
-  --dur-med: 240ms;
-  --dur-view: 320ms;
+  --glide: cubic-bezier(.16, 1, .3, 1);      /* arrives fast, settles softly. The default. */
+  --spring: cubic-bezier(.3, 1.25, .4, 1);   /* a hint of overshoot, only for things a finger moves: switch, PIN cell */
+  --dur-fast: 120ms;
+  --dur-med: 200ms;
+  --dur-view: 280ms;
 
   /* ---- Back-compat aliases (older call sites) ---- */
   --nb-cyan: var(--purple-600);

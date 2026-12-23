@@ -15,6 +15,8 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm test
+      - run: npm run typecheck
+      - run: npm run check:contrast
       - run: npm run build
       # The build itself fails when a file named by the manifest or an extension page is missing.
       - name: Bundle sanity
@@ -25,5 +27,29 @@ jobs:
           test -f dist/pwa/sw.js
           test -f dist/pwa/_headers
           node -e "const fs = require('fs'); const size = fs.statSync('dist/extension/popup/popup.js').size; const limit = 900 * 1024; console.log('popup.js bytes:', size, 'limit:', limit); if (size > limit) process.exit(1);"
+      # The Firestore emulator needs Java. It uses the project name demo-okey, so no account or key is involved.
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - run: npm run test:rules
       # Blocks on critical advisories only. High ones are listed but do not fail the run.
       - run: npm audit --omit=dev --audit-level=critical
+
+  # A debug build with the placeholder Firebase values: it proves that the Java code and the Gradle files work.
+  # No signing key is involved. The release build is made by hand, see docs/android-setup.md.
+  android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - run: npm ci
+      - run: npm run android:debug
+      - run: test -f android/app/build/outputs/apk/debug/app-debug.apk

@@ -71,6 +71,7 @@ test('review #2, #3 & #5: prepareRekey waits for commit, wipes biometric keys, b
     pushMeta: async () => {},
     pushEntries: async () => 1,
     pullMeta: async () => ({ salt: oldSalt }),
+    pullEntriesDelta: async () => ({ records: [], cursor: null }),
   };
   const cs = new CloudSync({
     store, cloud: fakeCloud, getUid: async () => 'u1',
@@ -191,7 +192,9 @@ test('review #9: account deletion blocks Escape while busy and switches to retry
   assert.equal(cloudCalls, 1);
   del.dispatch('click');
   await flush();
-  assert.equal(cloudCalls, 1, 'retry does not call deleteAccount again');
+  finishCloud();
+  await flush();
+  assert.equal(cloudCalls, 2, 'retry deletes again, because a sync in between may have uploaded the vault');
   assert.equal(authCalls, 2);
 });
 

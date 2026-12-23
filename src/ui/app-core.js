@@ -12,7 +12,7 @@ export { touchSession, clearSession };
 export { setSessionBridge } from './session-neutral.js';
 import { firebaseReady, onAuthChanged, signOutUser, getCurrentUser } from '../lib/firebase.js';
 import { FIREBASE_CONFIG } from '../lib/firebase-config.js';
-import { h, clear, toast, buzz, closeModal, setClipboardPolicy, isModalOpen, avatarImage } from './kit.js';
+import { h, clear, toast, buzz, closeModal, confirmModal, setClipboardPolicy, isModalOpen, avatarImage } from './kit.js';
 import { hashFor, viewFromHash } from './route.js';
 import { createIdleTimer } from './idle.js';
 import { I } from './icons.js';
@@ -34,7 +34,7 @@ export const ctx = {
   syncStatus: 'idle', // idle | syncing | ok | err | off
   syncError: null, // { code, message } of the last failed sync
   lastSyncAt: 0, // when the last sync worked, for "Last synced 2 min ago" in Settings
-  syncNote: '', // a short warning after a sync that worked, for example logins too big to sync
+  syncNote: '', // a short warning after a sync that worked, for example logins the cloud refused
 };
 
 /**
@@ -47,12 +47,13 @@ export function attachCore({ storage, vault }) {
   ctx.store = storage;
   local = storage;
   ctx.vault = vault;
+  unsaved = null;
 }
 
 /* ---------- cloud wiring ---------- */
 function buildCloud() {
   if (!firebaseReady()) return null;
-  ctx.cloudSync = createCloudSync({ store: local, projectId: FIREBASE_CONFIG.projectId, getUser: getCurrentUser });
+  ctx.cloudSync = createCloudSync({ store: local, projectId: FIREBASE_CONFIG.projectId, emulatorHost: FIREBASE_CONFIG.emulatorHost, getUser: getCurrentUser });
   return ctx.cloudSync;
 }
 
@@ -61,12 +62,23 @@ export function applyTheme() {
   document.documentElement.setAttribute('data-theme', 'light');
 }
 
+let settingsEdits = 0; // counts changes, so a pull that is already running can see it is out of date
+
 export async function saveSettings(patch) {
+  settingsEdits++;
   ctx.settings = sanitizeSettings(patch, ctx.settings);
-  await local.set({ [STORAGE_KEYS.SETTINGS]: ctx.settings });
-  if (ctx.user && ctx.cloudSync) {
-    ctx.cloudSync.pushSettings(ctx.settings).catch(() => {});
-  }
+  // The mark stays until the cloud has the change. Without it, the next sync brings the old value back.
+  await local.set({ [STORAGE_KEYS.SETTINGS]: ctx.settings, ...(ctx.user ? { [STORAGE_KEYS.SETTINGS_PENDING]: `${Date.now()}-${settingsEdits}` } : {}) });
+  pushPendingSettings().catch(() => {}); // the next sync tries again
+}
+
+async function pushPendingSettings() {
+  if (!ctx.user || !ctx.cloudSync) return;
+  const mark = async () => (await local.get(STORAGE_KEYS.SETTINGS_PENDING))[STORAGE_KEYS.SETTINGS_PENDING];
+  const pushing = await mark();
+  if (!pushing) return;
+  await ctx.cloudSync.pushSettings(ctx.settings);
+  if (await mark() === pushing) await local.remove(STORAGE_KEYS.SETTINGS_PENDING);
 }
 
 /* ---------- view router ---------- */
@@ -75,7 +87,7 @@ let currentArgs = [];
 
 // Switched on by the PWA entry only. The extension never calls configureShell, so
 // its popup keeps one screen at a time and does not touch the address bar.
-const layout = { routing: false, twoPane: () => false, webApp: false };
+const layout = { routing: false, twoPane: () => false, webApp: false, onFirstOpen: null, picker: null, onChange: null };
 let routingBound = false;
 const VIEWS = {
   welcome: renderWelcome, onboarding: renderOnboarding, restore: renderRestore, lock: renderLock,
@@ -83,31 +95,58 @@ const VIEWS = {
   generator: renderGenerator, settings: renderSettings, health: renderHealth, diagnostics: renderDiagnostics,
 };
 const RIGHT_PANE_VIEWS = new Set(['detail', 'edit', 'generator', 'settings', 'health', 'diagnostics']);
+// How deep a screen lies. Going deeper comes in from the right, going back from the left.
+const DEPTH = { list: 1, detail: 2, generator: 2, settings: 2, edit: 3, health: 3, diagnostics: 3 };
 const APP_VIEWS = new Set(['list', ...RIGHT_PANE_VIEWS]);
 let split = null; // { el, left, right } while two panes are on screen
 
 /**
- * @param {{ routing?: boolean, twoPane?: () => boolean, webApp?: boolean }} opts
+ * @param {{ routing?: boolean, twoPane?: () => boolean, webApp?: boolean, onFirstOpen?: () => void, picker?: ((c: object, root: HTMLElement) => void) | null, onChange?: (() => void) | null }} opts
  *   webApp: the PWA. A web page cannot fill other sites, so page-filling settings are hidden.
  *   routing: unlocked screens get addresses (#/item/<id>) so reload and Back work.
  *   twoPane: true when the window is wide enough for a list and a detail side by side.
+ *   onFirstOpen: runs once, when the first unlocked screen shows. From then on there is a vault to protect.
+ *   onChange: runs at every change that has to be synced. The popup tells its worker, which outlives it.
+ *   picker: Android autofill. This one screen replaces every screen except the lock screen.
  */
-export function configureShell({ routing = false, twoPane = () => false, webApp = false } = {}) {
+export function configureShell({ routing = false, twoPane = () => false, webApp = false, onFirstOpen = null, picker = null, onChange = null } = {}) {
   layout.routing = routing;
   layout.webApp = webApp;
   layout.twoPane = twoPane;
+  layout.onFirstOpen = onFirstOpen;
+  layout.picker = picker;
+  layout.onChange = onChange;
   if (routing && !routingBound) {
     routingBound = true;
     addEventListener('popstate', () => {
       if (!ctx.vault?.isUnlocked()) return; // the lock screen has no address
       const { view, args } = viewFromHash(location.hash);
-      render(view, args);
+      if (!unsaved?.()) return render(view, args);
+      // The address has already changed. Put the one of the form back, and ask.
+      const target = location.hash;
+      history.pushState(null, '', hashFor(currentView, currentArgs));
+      leaveForm(() => { history.replaceState(null, '', target); render(view, args); });
     });
   }
 }
 
+// Set by a form while it is on screen: has the user changed something that is not saved?
+let unsaved = null;
+/** @param {() => boolean} changed asked before another screen takes the place of this one */
+export function guardLeaving(changed) { unsaved = changed; }
+
+/** Ask before a changed form is thrown away. Runs `leave` only when the user presses Discard. */
+async function leaveForm(leave) {
+  const form = unsaved;
+  if (!await confirmModal('Discard your changes? What you typed is not saved.', { danger: true, confirmLabel: 'Discard' })) return;
+  if (unsaved === form) unsaved = null;
+  leave();
+}
+
 /** Show a screen, and give it an address when routing is on. */
 export function setView(name, ...args) {
+  // Locking never waits for an answer.
+  if (unsaved?.() && APP_VIEWS.has(name)) { leaveForm(() => setView(name, ...args)); return; }
   if (layout.routing) {
     const hash = hashFor(name, args);
     if (hash && hash !== location.hash) history.pushState(null, '', hash);
@@ -123,49 +162,85 @@ export function goHome() {
 
 /** The window crossed the two-pane breakpoint: draw the current screen again in the right layout. */
 export function relayout() {
-  if (APP_VIEWS.has(currentView)) render(currentView, currentArgs);
+  if (!APP_VIEWS.has(currentView)) return;
+  if (unsaved?.()) moveForm();
+  else render(currentView, currentArgs);
+}
+
+/** Drawing a changed form again would empty it, so the same elements go to their new place. */
+function moveForm() {
+  const app = document.getElementById('app');
+  const form = [...(split ? split.right : app).children];
+  if (layout.twoPane()) {
+    buildSplit(app);
+    clear(split.right);
+    split.right.append(...form);
+    return;
+  }
+  split = null;
+  document.body?.classList?.toggle('ok-has-split', false);
+  clear(app);
+  app.append(...form);
+  const [header, , footer] = form;
+  if (footer?._sync) adoptFooter(footer);
+  // It was made for a wide window, where the list beside it needs no Back arrow.
+  if (![...header.children].some((n) => n.getAttribute?.('aria-label') === 'Back')) {
+    header.replaceChildren(h('button', { class: 'nb-icon-btn', 'aria-label': 'Back', html: I.back, onclick: () => setView('list') }), ...header.children);
+  }
 }
 
 function render(name, args) {
-  const fn = VIEWS[name];
+  const fn = layout.picker && name !== 'lock' ? layout.picker : VIEWS[name];
   if (!fn) return;
+  unsaved = null;
+  const way = name === currentView ? '' : (DEPTH[name] ?? 0) >= (DEPTH[currentView] ?? 0) ? 'nb-deeper' : 'nb-back';
   currentView = name;
   currentArgs = args;
   ctx.selectedId = (name === 'detail' || name === 'edit') ? args[0] ?? null : null;
+  if (APP_VIEWS.has(name) && layout.onFirstOpen) {
+    const run = layout.onFirstOpen;
+    layout.onFirstOpen = null;
+    run();
+  }
   const app = document.getElementById('app');
   if (APP_VIEWS.has(name) && layout.twoPane()) return renderSplit(app, name, args, fn);
   split = null;
   document.body?.classList?.toggle('ok-has-split', false);
   clear(app);
-  app.classList.remove('nb-view');
-  void app.offsetWidth;
   fn(ctx, app, ...args);
-  // re-trigger entrance animation
-  for (const child of app.children) child.classList?.add('nb-view');
+  if (!way) return;
+  // The page moves in the direction the user went. The bottom bar is the same on every screen, so it stays.
+  for (const child of app.children) {
+    if (child.classList?.contains('ok-footer')) continue;
+    if (child.classList?.contains('ok-header')) { child.classList.add('nb-appear'); continue; }
+    child.classList?.add('nb-view');
+    if (APP_VIEWS.has(name)) child.classList?.add(way);
+  }
 }
 
 /** List on the left (kept, so its search text stays), the chosen screen on the right. */
 function renderSplit(app, name, args, fn) {
-  if (!split || !app.contains(split.el)) {
-    clear(app);
-    const left = h('section', { class: 'ok-pane ok-pane-list' });
-    const right = h('section', { class: 'ok-pane ok-pane-main' });
-    const el = h('div', { class: 'ok-split' }, left, right);
-    app.append(el);
-    split = { el, left, right };
-    document.body?.classList?.toggle('ok-has-split', true);
-    renderVaultList(ctx, left);
-    // The footer belongs to the window, not the list column.
-    const footer = left.find
-      ? left.find((n) => n.classList?.contains('ok-footer'))
-      : left.querySelector('.ok-footer');
-    if (footer) { app.append(footer); adoptFooter(footer); }
-  } else {
-    refreshVaultList(); // marks the selected row and picks up edits
-  }
+  if (!split || !app.contains(split.el)) buildSplit(app);
+  else refreshVaultList(); // marks the selected row and picks up edits
   clear(split.right);
   if (name === 'list') renderEmptyPane(ctx, split.right);
   else fn(ctx, split.right, ...args);
+}
+
+function buildSplit(app) {
+  clear(app);
+  const left = h('section', { class: 'ok-pane ok-pane-list' });
+  const right = h('section', { class: 'ok-pane ok-pane-main' });
+  const el = h('div', { class: 'ok-split' }, left, right);
+  app.append(el);
+  split = { el, left, right };
+  document.body?.classList?.toggle('ok-has-split', true);
+  renderVaultList(ctx, left);
+  // The footer belongs to the window, not the list column.
+  const footer = left.find
+    ? left.find((n) => n.classList?.contains('ok-footer'))
+    : left.querySelector('.ok-footer');
+  if (footer) { app.append(footer); adoptFooter(footer); }
 }
 
 // Escape closes the open item/sub-view unless a dialog or the account menu wants the key.
@@ -173,16 +248,14 @@ document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape' && !isModalOpen() && !acctOpen && RIGHT_PANE_VIEWS.has(currentView)) setView('list');
 });
 
-/** Are the list and the detail side by side? Then a Back arrow in the right pane has nowhere to go. */
-export const isTwoPane = () => layout.twoPane();
-
 /** Is this the PWA (no page filling), not the extension? */
 export const isWebApp = () => layout.webApp;
 
-export function rerender() { if (currentView) render(currentView, currentArgs); }
+export function rerender() { if (currentView && !unsaved?.()) render(currentView, currentArgs); }
 
 /* ---------- sync ---------- */
 let syncTimer = null;
+const SYNC_AFTER_AWAY_MS = 5 * 60_000;
 function setSyncStatus(s) {
   ctx.syncStatus = s;
   document.dispatchEvent(new CustomEvent('okey-sync-status'));
@@ -193,6 +266,9 @@ function setSyncStatus(s) {
 let syncRun = null;
 let syncAgain = false;
 export function trySync(reason = '') {
+  // While the account is being deleted a new sync would upload the vault again. A running one is still returned.
+  if (ctx.deletingAccount) return syncRun || Promise.resolve();
+  if (layout.picker) return Promise.resolve(); // it lives for a few seconds. The app itself syncs.
   if (!ctx.cloudSync || !ctx.user || !ctx.vault.isUnlocked()) return Promise.resolve();
   // Only a call that says something changed asks for another run. A double click on "Sync now" does not.
   if (syncRun) { if (reason === 'change') syncAgain = true; return syncRun; }
@@ -204,6 +280,20 @@ export function trySync(reason = '') {
   return syncRun;
 }
 
+/** Our own unsent change goes first, then the cloud's copy comes in. */
+async function syncSettings() {
+  await pushPendingSettings();
+  const edits = settingsEdits;
+  await ctx.cloudSync.pullSettings(ctx.settings, {
+    apply: (merged) => {
+      if (edits !== settingsEdits) return; // changed while the pull was running
+      ctx.settings = merged;
+      local.set({ [STORAGE_KEYS.SETTINGS]: merged });
+      applyTheme();
+    },
+  });
+}
+
 async function runSync(reason) {
   clearTimeout(syncTimer);
   setSyncStatus('syncing');
@@ -211,13 +301,12 @@ async function runSync(reason) {
     const result = await ctx.cloudSync.sync(ctx.vault);
     const note = [];
     const n = result?.skipped?.length || 0;
-    if (n) note.push(`${n} login${n === 1 ? ' is' : 's are'} too big to sync`);
+    if (n) note.push(`${n} login${n === 1 ? '' : 's'} could not be synced`);
     // Settings are not worth failing the whole sync for, but say so.
-    await ctx.cloudSync.pullSettings(ctx.settings, {
-      apply: (merged) => { ctx.settings = merged; local.set({ [STORAGE_KEYS.SETTINGS]: merged }); applyTheme(merged.theme); },
-    }).catch(() => note.push('settings could not be updated'));
+    await syncSettings().catch(() => note.push('settings could not be updated'));
     ctx.syncError = null;
     ctx.lastSyncAt = Date.now();
+    local.set({ [STORAGE_KEYS.LAST_SYNC_AT]: { uid: ctx.user?.uid, at: ctx.lastSyncAt } }).catch(() => {});
     ctx.syncNote = note.join(', ');
     setSyncStatus('ok');
     if (reason === 'manual') toast('Synced', 'success');
@@ -230,7 +319,9 @@ async function runSync(reason) {
   }
 }
 
+/** Something was changed. Sync after a pause, so that a few changes go out together. */
 export function scheduleSync(delay = 6000) {
+  layout.onChange?.(); // this window can close before the pause is over
   clearTimeout(syncTimer);
   syncTimer = setTimeout(() => trySync('change'), delay);
 }
@@ -268,7 +359,11 @@ export function shell({ active = '', title = null, back = null, actions = [] } =
     h('button', {
       class: 'nb-btn-ghost nb-icon-btn', style: { width: '44px', height: '44px' },
       'aria-label': 'Sync now', html: I.refresh,
-      onclick: (ev) => { ev.currentTarget.classList.add('nb-spin'); trySync('manual').finally(() => ev.currentTarget.classList.remove('nb-spin')); },
+      onclick: (ev) => {
+        const btn = ev.currentTarget; // the event forgets it once the click is over
+        btn.classList.add('nb-spin');
+        trySync('manual').finally(() => btn.classList.remove('nb-spin'));
+      },
     }),
     label,
     h('div', { class: 'nb-spacer' }),
@@ -284,7 +379,7 @@ function paintSync({ dot, label }) {
   dot.className = 'ok-dot' + ({ ok: ' ok', syncing: ' syncing', err: ' err' }[ctx.syncStatus] || '');
   label.textContent = syncLabel();
 }
-function syncLabel() {
+export function syncLabel() {
   if (ctx.syncStatus === 'err') {
     const { code, message } = ctx.syncError || {};
     if (code === 'VAULT_EXISTS') return 'This account has a different vault';
@@ -346,7 +441,13 @@ function openMenuShell(menu) {
   return { close };
 }
 
-export async function lockNow() {
+// Every web app tab has its own open vault. Locking one of them locks all.
+const lockChannel = typeof BroadcastChannel === 'function' ? new BroadcastChannel('okey-lock') : null;
+/** @type {any} */ (lockChannel)?.unref?.(); // Node only: do not keep a test running
+if (lockChannel) lockChannel.onmessage = () => { if (ctx.vault?.isUnlocked()) lockNow({ tell: false }); };
+
+export async function lockNow({ tell = true } = {}) {
+  if (tell) lockChannel?.postMessage('lock');
   buzz([10, 30, 10]);
   resetIdle.cancel();
   await clearSession();
@@ -378,6 +479,39 @@ export const resetIdle = createIdleTimer({
 ['pointerdown', 'keydown'].forEach((ev) =>
   document.addEventListener(ev, () => { resetIdle(); }, { passive: true }));
 
+// Shown again after a sleep or from the background: lock before the user can read anything.
+for (const ev of ['visibilitychange', 'resume']) document.addEventListener(ev, () => {
+  if (resetIdle.check() || document.visibilityState === 'hidden') return;
+  if (ctx.user && Date.now() - ctx.lastSyncAt > SYNC_AFTER_AWAY_MS) trySync().catch(() => {});
+});
+// The footer promises a retry when the network is back.
+globalThis.addEventListener?.('online', () => { trySync('change').catch(() => {}); });
+
+/** When this account last synced on this device, or 0. */
+export async function readLastSync(uid) {
+  const saved = (await local.get(STORAGE_KEYS.LAST_SYNC_AT))[STORAGE_KEYS.LAST_SYNC_AT];
+  return saved?.uid === uid && Number(saved.at) || 0;
+}
+
+/** Signed in, signed out, or another account. */
+export async function onUserChanged(user) {
+  const was = ctx.user;
+  ctx.user = user;
+  if (was?.uid !== user?.uid) {
+    // What the footer says belongs to the account before.
+    ctx.syncStatus = 'idle'; ctx.syncError = null; ctx.syncNote = ''; ctx.lastSyncAt = 0;
+    if (user) {
+      const at = await readLastSync(user.uid).catch(() => 0);
+      if (ctx.user?.uid === user.uid) ctx.lastSyncAt ||= at;
+    }
+  }
+  if (was && !user && !ctx.deletingAccount) {
+    toast('Signed out — vault stays local', 'info');
+    rerender();
+  }
+  document.dispatchEvent(new CustomEvent('okey-sync-status'));
+}
+
 /* ---------- boot (platform shells call mountCore) ---------- */
 export async function mountCore() {
   local = ctx.store;
@@ -386,15 +520,7 @@ export async function mountCore() {
   applyTheme();
   setClipboardPolicy({ seconds: () => ctx.settings.clipboardClearTimeout });
 
-  onAuthChanged((user) => {
-    const was = ctx.user;
-    ctx.user = user;
-    if (was && !user && !ctx.deletingAccount) {
-      toast('Signed out — vault stays local', 'info');
-      rerender();
-    }
-    document.dispatchEvent(new CustomEvent('okey-sync-status'));
-  });
+  onAuthChanged((user) => { onUserChanged(user); });
 
   buildCloud();
 

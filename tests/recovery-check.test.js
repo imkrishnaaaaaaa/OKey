@@ -89,10 +89,3 @@ test('new words really open the vault, and the old ones do not', async () => {
   await again.recoverWithMnemonic(newWords);
   assert.equal(again.getEntries().length, 1);
 });
-
-test('regenerateRecovery still works as prepare plus commit', async () => {
-  const { v, words: oldWords } = await vaultWithWords();
-  const { recoveryMnemonic } = await v.regenerateRecovery();
-  assert.equal(await v.verifyRecoveryWords(recoveryMnemonic), true);
-  assert.equal(await v.verifyRecoveryWords(oldWords), false);
-});

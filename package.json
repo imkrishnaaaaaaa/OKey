@@ -8,13 +8,19 @@
     "build": "node build.mjs",
     "build:extension": "node build.mjs extension",
     "build:pwa": "node build.mjs pwa",
+    "android:sync": "npm run build:pwa && cap sync android",
+    "android:debug": "npm run android:sync && cd android && ./gradlew assembleDebug",
+    "android:release": "npm run android:sync && cd android && ./gradlew bundleRelease",
     "checksums": "node scripts/checksums.mjs",
     "check:contrast": "node scripts/check-contrast.mjs",
     "package:extension": "node scripts/package-extension.mjs",
     "typecheck": "tsc --noEmit",
+    "progress": "node scripts/progress.mjs",
     "watch": "node build.mjs --watch",
     "test": "node --test tests/*.test.js",
-    "test:rules": "npx -y firebase-tools@14.27.0 emulators:exec --only firestore --project demo-okey \"node --test tests/rules/*.test.mjs\""
+    "test:rules": "npx -y firebase-tools@14.27.0 emulators:exec --only firestore --project demo-okey \"node --test tests/rules/*.test.mjs\"",
+    "test:local": "npx -y firebase-tools@14.27.0 emulators:exec --only auth,firestore --project demo-okey \"node --test --test-concurrency=1 tests/local/web.test.mjs tests/local/extension.test.mjs\"",
+    "test:android": "node tests/local/prepare.mjs .test-build && cd .test-build && cap sync android && cd android && ./gradlew assembleDebug && cd ../.. && tests/local/login-app/build.sh .test-build/login && OKEY_LOGIN_APK=.test-build/login/login.apk node --test tests/local/android.test.mjs"
   },
   "keywords": [
     "password-manager",
@@ -29,8 +35,11 @@
   "license": "MIT",
   "devDependencies": {
     "@capacitor/android": "^9.2.0",
-    "@capacitor/cli": "^8.7.1",
-    "esbuild": "^0.25.0"
+    "@capacitor/cli": "^9.2.1",
+    "@types/chrome": "^0.3.10",
+    "esbuild": "^0.25.0",
+    "playwright": "^1.66.1",
+    "typescript": "^6.0.3"
   },
   "dependencies": {
     "@capacitor/app": "^9.0.2",
@@ -38,6 +47,7 @@
     "@scure/bip39": "^1.6.0",
     "firebase": "^11.10.0",
     "hash-wasm": "^4.12.0",
+    "jsqr": "^1.4.0",
     "tldts": "^7.4.19"
   }
 }

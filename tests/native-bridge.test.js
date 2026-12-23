@@ -1,33 +1,26 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  isNativeApp,
   parseDeepLink,
   bindNativeBackButton,
   bindNativeDeepLinks,
-  selectSecureStorage,
 } from '../src/pwa/lib/native-bridge.js';
 
 function fakeCapacitor() {
   const listeners = new Map();
-  let exited = 0;
+  let minimized = 0;
   return {
     isNativePlatform: () => true,
     Plugins: {
       App: {
         addListener: (name, fn) => listeners.set(name, fn),
-        exitApp: () => { exited++; },
+        minimizeApp: () => { minimized++; },
       },
     },
     emit: (name, payload) => listeners.get(name)?.(payload),
-    get exited() { return exited; },
+    get minimized() { return minimized; },
   };
 }
-
-test('isNativeApp is false outside Capacitor and true when native flag is set', () => {
-  assert.equal(isNativeApp({}), false);
-  assert.equal(isNativeApp({ Capacitor: fakeCapacitor() }), true);
-});
 
 test('parseDeepLink maps safe okey:// and https:// hash routes and blocks bad schemes', () => {
   assert.deepEqual(parseDeepLink('okey://new'), { view: 'edit', args: [] });
@@ -39,7 +32,7 @@ test('parseDeepLink maps safe okey:// and https:// hash routes and blocks bad sc
   assert.equal(parseDeepLink('https://okey.pages.dev/no-hash'), null);
 });
 
-test('bindNativeBackButton closes modals first, exits when locked or at home, otherwise navigates back', () => {
+test('bindNativeBackButton closes modals first, minimizes when locked or at home, otherwise navigates back', () => {
   const cap = fakeCapacitor();
   let modalOpen = true;
   let closed = 0;
@@ -65,12 +58,12 @@ test('bindNativeBackButton closes modals first, exits when locked or at home, ot
 
   unlocked = false;
   cap.emit('backButton', { canGoBack: true });
-  assert.equal(cap.exited, 1);
+  assert.equal(cap.minimized, 1);
 
   unlocked = true;
   hash = '#/';
   cap.emit('backButton', { canGoBack: false });
-  assert.equal(cap.exited, 2);
+  assert.equal(cap.minimized, 2);
 });
 
 test('bindNativeDeepLinks forwards valid routes only', () => {
@@ -82,12 +75,11 @@ test('bindNativeDeepLinks forwards valid routes only', () => {
   assert.deepEqual(seen, [{ view: 'generator', args: [] }]);
 });
 
-test('selectSecureStorage uses native OKeyKeystore when available, else fallback', () => {
-  const fallback = { get: async () => ({}), set: async () => {}, remove: async () => {} };
-  assert.equal(selectSecureStorage({ Capacitor: fakeCapacitor(), fallback }), fallback);
-
-  const nativeStore = { get: async () => ({}), set: async () => {}, remove: async () => {} };
+test('Back on a screen opened by a link goes to the list, because there is no earlier page', () => {
   const cap = fakeCapacitor();
-  cap.Plugins.OKeyKeystore = nativeStore;
-  assert.equal(selectSecureStorage({ Capacitor: cap, fallback }), nativeStore);
+  let home = 0;
+  bindNativeBackButton({ Capacitor: cap, getHash: () => '#/health', onBack: () => assert.fail('no history'), onHome: () => { home++; } });
+  cap.emit('backButton', { canGoBack: false });
+  assert.equal(home, 1);
+  assert.equal(cap.minimized, 0);
 });

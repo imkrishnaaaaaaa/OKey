@@ -25,4 +25,6 @@ export const FIREBASE_CONFIG = {
   storageBucket: 'YOUR_PROJECT.appspot.com',
   messagingSenderId: 'YOUR_SENDER_ID',
   appId: 'YOUR_APP_ID',
+  // Tests only (tests/local): the computer that runs the Firebase emulators. Leave it out of your real config.
+  emulatorHost: '',
 };

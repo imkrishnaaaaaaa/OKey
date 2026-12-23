@@ -1,8 +1,8 @@
 /**
  * OKey Core: Opt-in local-only diagnostics.
  *
- * Tracks safe operational counters on this device (app version, failed unlock
- * count, last sync error code, cache byte sizes). Never stores passwords,
+ * Tracks safe operational counters on this device (app version,
+ * last sync error code, cache byte sizes). Never stores passwords,
  * usernames, domains, recovery words, tokens, or error message bodies.
  */
 import { APP, STORAGE_KEYS } from './constants.js';
@@ -63,7 +63,6 @@ export async function clearDiagnosticsLog(store) {
  */
 export async function buildDiagnosticsSnapshot({ store, entryCount = 0, settings = {} }) {
   const keys = [
-    STORAGE_KEYS.FAILED_UNLOCK_ATTEMPTS,
     STORAGE_KEYS.FAVICON_CACHE,
     STORAGE_KEYS.BREACH_CACHE,
     STORAGE_KEYS.VAULT_DATA,
@@ -74,7 +73,6 @@ export async function buildDiagnosticsSnapshot({ store, entryCount = 0, settings
   return {
     appVersion: APP.VERSION,
     entryCount: Number.isFinite(entryCount) ? entryCount : 0,
-    failedUnlocks: Number(raw[STORAGE_KEYS.FAILED_UNLOCK_ATTEMPTS]) || 0,
     lastSyncErrorCode: log.lastSyncErrorCode || '',
     lastSyncErrorAt: log.lastSyncErrorAt || '',
     eventCount: log.events.length,

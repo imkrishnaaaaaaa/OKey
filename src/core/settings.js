@@ -4,7 +4,7 @@
  * Single gatekeeper for settings coming from ANY untrusted source (remote sync,
  * storage, message router). Only allowlisted keys pass; every value
  * is type-checked and clamped. This closes the "compromised sync disables
- * auto-lock on every device" hole (revamp H3/M10).
+ * auto-lock on every device" hole.
  */
 
 import { DEFAULT_SETTINGS, PASSWORD_GEN, SECURITY, SYNC } from './constants.js';
@@ -14,10 +14,9 @@ const NUMERIC_RANGES = {
   autoLockTimeout: [SECURITY.MIN_AUTO_LOCK_SECONDS, SECURITY.MAX_AUTO_LOCK_SECONDS],
   clipboardClearTimeout: [SECURITY.MIN_CLIPBOARD_CLEAR_SECONDS, SECURITY.MAX_CLIPBOARD_CLEAR_SECONDS],
   syncIntervalMinutes: [SYNC.MIN_INTERVAL_MINUTES, SYNC.MAX_INTERVAL_MINUTES],
-  recentsMaxCount: [1, 100],
 };
 
-const BOOLEAN_KEYS = ['biometricEnabled', 'autoSyncEnabled', 'showRecents', 'faviconsEnabled', 'breachCheckEnabled', 'diagnosticsEnabled', 'autoSubmitEnabled', 'autoFillSingleMatch'];
+const BOOLEAN_KEYS = ['biometricEnabled', 'breachCheckEnabled', 'diagnosticsEnabled', 'autoSubmitEnabled', 'autoFillSingleMatch'];
 const NUMBER_KEYS = Object.keys(NUMERIC_RANGES);
 const THEMES = ['system', 'dark', 'light'];
 
@@ -42,10 +41,6 @@ export function sanitizeSettings(raw, base = DEFAULT_SETTINGS) {
     }
   }
   if (THEMES.includes(raw.theme)) out.theme = raw.theme;
-  if (raw.sessionReunlockCooldown !== undefined) {
-    const n = Number(raw.sessionReunlockCooldown);
-    if (Number.isFinite(n)) out.sessionReunlockCooldown = Math.min(Math.max(n, 0), 60);
-  }
   if (raw.passwordGeneratorDefaults && typeof raw.passwordGeneratorDefaults === 'object') {
     const pg = { ...out.passwordGeneratorDefaults };
     const p = raw.passwordGeneratorDefaults;

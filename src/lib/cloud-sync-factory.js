@@ -13,6 +13,7 @@ import { CloudSync, rememberSyncKey } from '../core/cloud-sync.js';
 import { STORAGE_KEYS } from '../core/constants.js';
 import { generateUuid } from '../core/util.js';
 import { isExtensionContext } from './google-auth.js';
+import { isNativeApp } from '../core/native.js';
 
 function detectPlatform() {
   const raw = globalThis.navigator?.userAgentData?.platform || globalThis.navigator?.platform || '';
@@ -24,9 +25,10 @@ function detectPlatform() {
   return 'Web';
 }
 
-export function createCloudSync({ store, projectId, getUser }) {
+export function createCloudSync({ store, projectId, getUser, emulatorHost = '' }) {
   const cloud = new CloudStore({
     projectId,
+    emulatorHost,
     getToken: async () => {
       let user = null;
       try { user = await getUser(); } catch { return null; }
@@ -47,7 +49,7 @@ export function createCloudSync({ store, projectId, getUser }) {
     let id = (await store.get(STORAGE_KEYS.DEVICE_ID))[STORAGE_KEYS.DEVICE_ID];
     if (!id) { id = generateUuid(); await store.set({ [STORAGE_KEYS.DEVICE_ID]: id }); }
     const platform = detectPlatform();
-    const kind = isExtensionContext() ? 'Chrome Extension' : 'Web App';
+    const kind = isExtensionContext() ? 'Chrome Extension' : isNativeApp() ? 'Android App' : 'Web App';
     return { id: String(id), name: `${kind} (${platform})`, platform, lastSeenAt: new Date().toISOString() };
   };
   return new CloudSync({

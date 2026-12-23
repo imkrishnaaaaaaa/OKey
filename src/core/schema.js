@@ -43,8 +43,21 @@ import { normalizeTotpParams } from './totp.js';
  * @property {number} schemaVersion
  */
 
+export const MAX_NOTES = 20_000;
+
+// createEntry cuts at these limits without a word, so tooLong() must be asked first.
+/** @type {Record<string, [string, number]>} the name shown to the user, and the most characters */
+const LIMITS = {
+  siteName: ['Site name', 200], nickname: ['Nickname', 200], folder: ['Folder', 200], domain: ['Domain', 253],
+  username: ['Username', 1000], password: ['Password', 10_000], totpSecret: ['2FA secret', 1000], notes: ['Notes', MAX_NOTES],
+};
+const MAX_CUSTOM_FIELDS = 50;
+
 const isString = (v) => typeof v === 'string';
 const clampStr = (v, max) => (isString(v) ? v.slice(0, max) : '');
+
+/** @type {Set<any>} */
+const VALID_ENTRY_TYPES = new Set(Object.values(ENTRY_TYPES));
 
 /**
  * Build a fully-formed entry from partial user/import data.
@@ -53,18 +66,16 @@ const clampStr = (v, max) => (isString(v) ? v.slice(0, max) : '');
  * @param {() => string} nowIso timestamp generator (injected)
  * @returns {VaultEntry}
  */
-const VALID_ENTRY_TYPES = new Set(Object.values(ENTRY_TYPES));
-
 export function createEntry(data, genId, nowIso) {
   const ts = nowIso();
   const entryType = VALID_ENTRY_TYPES.has(data.entryType) ? data.entryType : ENTRY_TYPES.PASSWORD;
   return {
     id: data.id || genId(),
-    domain: clampStr(data.domain, 253).toLowerCase(),
-    siteName: clampStr(data.siteName, 200),
-    nickname: clampStr(data.nickname, 200),
+    domain: clampStr(data.domain, LIMITS.domain[1]).toLowerCase(),
+    siteName: clampStr(data.siteName, LIMITS.siteName[1]),
+    nickname: clampStr(data.nickname, LIMITS.nickname[1]),
     entryType,
-    folder: clampStr(data.folder, 200),
+    folder: clampStr(data.folder, LIMITS.folder[1]),
     tags: sanitizeStringArray(data.tags, 30, 50),
     matchPatterns: sanitizeStringArray(data.matchPatterns, 20, 300),
     isFavorite: !!data.isFavorite,
@@ -76,12 +87,12 @@ export function createEntry(data, genId, nowIso) {
     lastUsedAt: data.lastUsedAt || ts,
     version: Number.isInteger(data.version) && data.version > 0 ? data.version : 1,
     isDeleted: !!data.isDeleted,
-    username: clampStr(data.username, 1000),
-    password: clampStr(data.password, 10000),
+    username: clampStr(data.username, LIMITS.username[1]),
+    password: clampStr(data.password, LIMITS.password[1]),
     passwordHistory: sanitizePasswordHistory(data.passwordHistory, APP.MAX_PASSWORD_HISTORY),
-    totpSecret: clampStr(data.totpSecret, 1000).replace(/\s+/g, ''),
+    totpSecret: clampStr(data.totpSecret, LIMITS.totpSecret[1]).replace(/\s+/g, ''),
     ...normalizeTotpParams({ digits: data.totpDigits, period: data.totpPeriod, algorithm: data.totpAlgorithm }),
-    notes: clampStr(data.notes, 20000),
+    notes: clampStr(data.notes, LIMITS.notes[1]),
     card: sanitizeCard(data.card),
     identity: sanitizeIdentity(data.identity),
     attachments: sanitizeAttachments(data.attachments),
@@ -163,7 +174,26 @@ export function sanitizeCustomFields(fields) {
   return fields
     .filter((f) => f && isString(f.label))
     .map((f) => ({ label: f.label.slice(0, 200), value: clampStr(f.value, 10000), hidden: !!f.hidden }))
-    .slice(0, 50);
+    .slice(0, MAX_CUSTOM_FIELDS);
+}
+
+const count = (n) => n.toLocaleString('en-US');
+
+/**
+ * What the user typed or imported and would lose, or '' when all of it fits. Records from the
+ * cloud are not asked: they are cut, because refusing one would stop the whole sync.
+ * @param {Partial<VaultEntry>} data
+ */
+export function tooLong(data) {
+  for (const [key, [label, max]] of Object.entries(LIMITS)) {
+    if (isString(data[key]) && data[key].length > max) return `${label} can hold at most ${count(max)} characters. This has ${count(data[key].length)}.`;
+  }
+  const fields = Array.isArray(data.customFields) ? data.customFields : [];
+  if (fields.length > MAX_CUSTOM_FIELDS) return `A login can have at most ${MAX_CUSTOM_FIELDS} custom fields. This has ${fields.length}.`;
+  for (const f of fields) {
+    if (isString(f?.value) && f.value.length > 10_000) return `The custom field "${String(f.label).slice(0, 40)}" can hold at most 10,000 characters. This has ${count(f.value.length)}.`;
+  }
+  return '';
 }
 
 /**

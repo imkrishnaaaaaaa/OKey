@@ -9,7 +9,9 @@
  * @returns {() => Promise<void>}
  */
 export function createClipboardCleaner({ offscreen, runtime }) {
-  return async function clearClipboard() {
+  /** @type {Promise<void>|null} */
+  let running = null;
+  async function clearOnce() {
     try {
       try {
         await offscreen.createDocument({
@@ -27,5 +29,7 @@ export function createClipboardCleaner({ offscreen, runtime }) {
     } finally {
       await offscreen.closeDocument().catch(() => {});
     }
-  };
+  }
+  // The timer and the backup alarm can fire together. Two runs share one page, and the first to end would close it.
+  return () => (running ||= clearOnce().finally(() => { running = null; }));
 }

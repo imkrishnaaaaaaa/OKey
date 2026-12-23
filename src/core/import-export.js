@@ -6,11 +6,13 @@
  * backup) and are hardened against CSV formula injection.
  */
 
-import { ENTRY_TYPES } from './constants.js';
+import { APP, ENTRY_TYPES } from './constants.js';
+import { MAX_NOTES, sanitizeAttachments } from './schema.js';
 import { cleanKdfParams } from './kdf.js';
 import { parseOtpAuthUri, parseTotpInput, normalizeTotpParams, hasCustomTotp, buildOtpAuthUri } from './totp.js';
 import { normalizeDomain } from './domain-matcher.js';
 import { nowIso } from './util.js';
+import { base64ToBytes } from './encoding.js';
 import { ValidationError } from './errors.js';
 
 /** The backup file format this version writes and reads. */
@@ -66,7 +68,7 @@ const tag = (...t) => t.filter(Boolean);
 
 // ---- Importers (→ partial entries) ----
 
-/** Chrome passwords CSV: name,url,username,password. */
+/** Chrome passwords CSV: name,url,username,password,note. */
 export function importChrome(csv) {
   return parseCsv(csv)
     .map((r) => ({
@@ -76,21 +78,24 @@ export function importChrome(csv) {
       password: r.password || '',
       entryType: ENTRY_TYPES.PASSWORD,
       tags: tag('imported', 'chrome'),
-      notes: r.url && r.url !== `https://${normalizeDomain(r.url)}` ? `Original URL: ${r.url}` : '',
+      notes: [r.note || r.notes, r.url && r.url !== `https://${normalizeDomain(r.url)}` ? `Original URL: ${r.url}` : ''].filter(Boolean).join('\n\n'),
     }))
     .filter((e) => e.domain || e.siteName);
 }
+
+// LastPass writes this address on every secure note.
+const LASTPASS_NOTE_URL = 'http://sn';
 
 /** LastPass CSV: url,username,password,totp,extra,name,grouping,fav. */
 export function importLastPass(csv) {
   return parseCsv(csv)
     .map((r) => ({
       siteName: r.name || '',
-      domain: normalizeDomain(r.url || ''),
+      domain: r.url === LASTPASS_NOTE_URL ? '' : normalizeDomain(r.url || ''),
       username: r.username || '',
       password: r.password || '',
       totpSecret: r.totp || '',
-      entryType: ENTRY_TYPES.PASSWORD,
+      entryType: r.url === LASTPASS_NOTE_URL ? ENTRY_TYPES.NOTE : ENTRY_TYPES.PASSWORD,
       tags: tag('imported', 'lastpass', r.grouping),
       notes: r.extra || '',
       isFavorite: r.fav === '1',
@@ -115,35 +120,43 @@ export function importZohoVault(csv) {
 
 /** OKey's own CSV export: Site Name,Domain,Username,Password,TOTP Secret,Notes,Tags,Type. */
 export function importOkeyCsv(csv) {
+  // csvCell puts a ' before text that a spreadsheet would run. Take it off again.
+  const plain = (s) => String(s || '').replace(/^'(?=[=+\-@\t\r])/, '');
   return parseCsv(csv)
     .map((r) => ({
-      siteName: r['site name'] || '',
-      domain: normalizeDomain(r.domain || ''),
-      username: r.username || '',
+      siteName: plain(r['site name']),
+      domain: normalizeDomain(plain(r.domain)),
+      username: plain(r.username),
       password: r.password || '',
-      totpSecret: r['totp secret'] || '',
-      notes: r.notes || '',
-      tags: (r.tags || '').split(';').map((t) => t.trim()).filter(Boolean),
+      ...readTotp(r['totp secret']),
+      notes: plain(r.notes),
+      tags: plain(r.tags).split(';').map((t) => t.trim()).filter(Boolean),
       entryType: Object.values(ENTRY_TYPES).includes(r.type) ? r.type : ENTRY_TYPES.PASSWORD,
     }))
     .filter((e) => e.domain || e.siteName);
 }
 
+/** The secret and its settings from a bare secret or an otpauth link. A broken link gives no secret. */
+function readTotp(value) {
+  if (typeof value !== 'string' || !value) return { totpSecret: '' };
+  try {
+    const { secret, params } = parseTotpInput(value);
+    return { totpSecret: secret, ...(params || {}) };
+  } catch {
+    return { totpSecret: '' };
+  }
+}
+
 function importTypedCsv(csv, { totpKey, urlKeys, tagsFor }) {
   return parseCsv(csv)
     .map((r) => {
-      let totp = { secret: '', params: null };
-      if (r[totpKey]) {
-        try { totp = parseTotpInput(r[totpKey]); } catch { /* ignore invalid link */ }
-      }
       const rawUrl = urlKeys.map((k) => r[k]).find(Boolean) || '';
       return {
         siteName: r.title || '',
         domain: normalizeDomain(rawUrl),
         username: r.username || '',
         password: r.password || '',
-        totpSecret: totp.secret,
-        ...(totp.params || {}),
+        ...readTotp(r[totpKey]),
         entryType: ENTRY_TYPES.PASSWORD,
         tags: tagsFor(r),
         notes: r.notes || '',
@@ -193,7 +206,19 @@ export function findDuplicateEntries(entries) {
     });
 }
 
-/** Merge one duplicate entry into the primary entry without losing unique data. */
+/** History of both logins, newest first. The other login's own password always stays in it. */
+function mergeHistory(primary, dup) {
+  const seen = new Set([primary.password]);
+  const lead = dup.password && dup.password !== primary.password ? [{ password: dup.password, changedAt: dup.updatedAt || '' }] : [];
+  const older = [...(primary.passwordHistory || []), ...(dup.passwordHistory || [])]
+    .sort((a, b) => String(b.changedAt || '').localeCompare(String(a.changedAt || '')));
+  return [...lead, ...older].filter((x) => !seen.has(x.password) && seen.add(x.password)).slice(0, APP.MAX_PASSWORD_HISTORY);
+}
+
+/**
+ * Merge one duplicate entry into the primary entry without losing unique data.
+ * Throws when the notes or files of both do not fit in one login, because saving would cut them off.
+ */
 export function mergeDuplicateEntries(primary, dup) {
   const tags = [...new Set([...(primary.tags || []), ...(dup.tags || [])])];
   const notesParts = [primary.notes, dup.notes].map((s) => String(s || '').trim()).filter(Boolean);
@@ -204,17 +229,28 @@ export function mergeDuplicateEntries(primary, dup) {
     const k = `${f.label}\0${f.value}`;
     if (!seenFields.has(k)) { seenFields.add(k); customFields.push(f); }
   }
-  const passwordHistory = [...(primary.passwordHistory || [])];
-  if (dup.password && dup.password !== primary.password && !passwordHistory.some((h) => h.password === dup.password)) {
-    passwordHistory.unshift({ password: dup.password, changedAt: dup.updatedAt || '' });
+  const files = new Map([...(primary.attachments || []), ...(dup.attachments || [])].map((f) => [`${f.name}\0${f.dataBase64}`, f]));
+  const attachments = [...files.values()];
+  if (sanitizeAttachments(attachments).length < attachments.length) {
+    throw new ValidationError(`The attachments of both logins do not fit in one (${APP.MAX_ATTACHMENTS} files, 32 KB in total). Remove one first.`);
   }
+  if (notes.length > MAX_NOTES) throw new ValidationError('The notes of both logins are too long for one. Shorten one first.');
+  // The code settings belong to the secret, so they come from the same login as the secret.
+  const code = primary.totpSecret ? primary : dup;
   return {
     ...primary,
-    totpSecret: primary.totpSecret || dup.totpSecret || '',
+    totpSecret: code.totpSecret || '',
+    totpDigits: code.totpDigits,
+    totpPeriod: code.totpPeriod,
+    totpAlgorithm: code.totpAlgorithm,
+    folder: primary.folder || dup.folder || '',
+    isFavorite: !!(primary.isFavorite || dup.isFavorite),
+    matchPatterns: [...new Set([...(primary.matchPatterns || []), ...(dup.matchPatterns || [])])],
+    attachments,
     tags,
     notes,
     customFields,
-    passwordHistory,
+    passwordHistory: mergeHistory(primary, dup),
   };
 }
 
@@ -226,44 +262,68 @@ export function countCsvRows(csv) {
 /** Which importer fits this file? Decided by the file itself, from the header row of a CSV. */
 export function sniffFormat(text) {
   if (/^\s*\{/.test(text)) return 'bitwarden';
-  if (text.includes('otpauth://')) return 'otp';
-  const header = String(text).split(/\r?\n/, 1)[0].toLowerCase().replace(/\s+/g, ' ');
+  const header = String(text).trimStart().split(/\r?\n/, 1)[0].toLowerCase().replace(/\s+/g, ' ');
+  if (header.includes('otpauth://')) return 'otp';
   if (header.includes('site name') && header.includes('domain')) return 'okey';
   if (header.includes('grouping') && header.includes('extra')) return 'lastpass';
   if (header.includes('secretname') || header.includes('secreturl')) return 'zoho';
   if (header.includes('otpauth') && header.includes('title')) return '1password';
   if (header.includes('group') && header.includes('title') && header.includes('url')) return 'keepass';
   if (header.includes('title') && header.includes('url') && header.includes('username')) return '1password';
+  // Last, because a password manager's CSV can have otpauth links in its rows.
+  if (text.includes('otpauth://') && !header.includes('password')) return 'otp';
   return 'chrome';
 }
 
+const BITWARDEN = { LOGIN: 1, NOTE: 2, CARD: 3, IDENTITY: 4 };
+/** The objects in a list from a file. Anything else in it, or no list at all, is left out. */
+const asList = (v) => (Array.isArray(v) ? v.filter((x) => x && typeof x === 'object') : []);
+const asText = (v) => (typeof v === 'string' ? v : '');
+
 /** Bitwarden unencrypted JSON export. */
 export function importBitwarden(jsonText) {
-  const data = JSON.parse(jsonText);
-  if (data.encrypted) throw new Error('Encrypted Bitwarden exports are not supported — export as unencrypted JSON');
-  return (data.items || [])
-    .filter((it) => it.type === 1 || it.login)
+  let data;
+  try {
+    data = JSON.parse(jsonText);
+  } catch {
+    throw new Error('This file is damaged or is not a Bitwarden JSON export');
+  }
+  if (data?.encrypted) throw new Error('Encrypted Bitwarden exports are not supported. Export it as unencrypted JSON');
+  return asList(data?.items)
     .map((it) => {
-      const login = it.login || {};
-      const uri = (login.uris || [])[0]?.uri || '';
-      // Bitwarden stores an otpauth:// URI here when the account is not 6 digits / 30 s / SHA-1.
-      let totp = { secret: login.totp || '', params: null };
-      try { totp = parseTotpInput(login.totp); } catch {
-        // A broken otpauth link is not a secret. Import the login without the code.
-        if (/^otpauth:/i.test(String(login.totp || ''))) totp = { secret: '', params: null };
-      }
-      return {
-        siteName: it.name || '',
-        domain: uri ? normalizeDomain(uri) : '',
-        username: login.username || '',
-        password: login.password || '',
-        totpSecret: totp.secret,
-        ...(totp.params || {}),
-        entryType: ENTRY_TYPES.PASSWORD,
+      /** @type {any} */
+      const common = {
+        siteName: asText(it.name),
+        folder: asText(asList(data.folders).find((f) => f?.id && f.id === it.folderId)?.name),
         tags: tag('imported', 'bitwarden'),
-        notes: it.notes || '',
+        notes: asText(it.notes),
         isFavorite: !!it.favorite,
-        customFields: (it.fields || []).map((f) => ({ label: f.name || '', value: f.value || '', hidden: f.type === 1 })),
+        customFields: asList(it.fields).map((f) => ({ label: asText(f.name), value: asText(f.value), hidden: f.type === 1 })),
+      };
+      if (it.type === BITWARDEN.NOTE) return { ...common, entryType: ENTRY_TYPES.NOTE };
+      if (it.type === BITWARDEN.CARD) {
+        const c = it.card || {};
+        return { ...common, entryType: ENTRY_TYPES.CARD, card: {
+          holder: asText(c.cardholderName), number: asText(c.number), expMonth: asText(c.expMonth), expYear: asText(c.expYear), cvv: asText(c.code),
+        } };
+      }
+      if (it.type === BITWARDEN.IDENTITY) {
+        const p = it.identity || {};
+        const join = (sep, ...parts) => parts.map(asText).filter(Boolean).join(sep);
+        return { ...common, entryType: ENTRY_TYPES.IDENTITY, identity: {
+          fullName: join(' ', p.firstName, p.middleName, p.lastName), email: asText(p.email), phone: asText(p.phone),
+          address: join(', ', p.address1, p.address2, p.address3), city: asText(p.city), postalCode: asText(p.postalCode), country: asText(p.country),
+        } };
+      }
+      const login = it.login || {};
+      return {
+        ...common,
+        domain: normalizeDomain(asText(asList(login.uris)[0]?.uri)),
+        username: asText(login.username),
+        password: asText(login.password),
+        // Bitwarden stores an otpauth:// URI here when the account is not 6 digits / 30 s / SHA-1.
+        ...readTotp(login.totp),
+        entryType: ENTRY_TYPES.PASSWORD,
       };
     })
     .filter((e) => e.domain || e.siteName);
@@ -314,8 +374,9 @@ export function importOkeyBackup(jsonText) {
     throw new ValidationError('This backup was made by a newer version of OKey. Update OKey and try again');
   }
   const damaged = (what) => new ValidationError(`This backup file is damaged (missing ${what})`);
-  if (typeof data.salt !== 'string' || !data.salt) throw damaged('the salt');
-  if (typeof data.wrappedRecovery !== 'string' || !data.wrappedRecovery) throw damaged('the recovery key part');
+  const readable = (v) => { try { return typeof v === 'string' && base64ToBytes(v).length > 0; } catch { return false; } };
+  if (!readable(data.salt)) throw damaged('the salt');
+  if (!readable(data.wrappedRecovery)) throw damaged('the recovery key part');
   if (!Array.isArray(data.records)) throw damaged('the records');
   if (data.records.some((r) => !r || typeof r.id !== 'string' || typeof r.payload !== 'string')) throw damaged('some records');
   return {
@@ -348,7 +409,7 @@ export function exportCsv(entries) {
   const rows = entries
     .filter((e) => !e.isDeleted)
     .map((e) =>
-      [e.siteName, e.domain, e.username, e.password, e.totpSecret, e.notes, (e.tags || []).join('; '), e.entryType]
+      [e.siteName, e.domain, e.username, e.password, exportTotp(e), e.notes, (e.tags || []).join('; '), e.entryType]
         .map((v, i) => csvCell(v, i !== 3 && i !== 4))
         .join(','),
     );
@@ -356,7 +417,7 @@ export function exportCsv(entries) {
 }
 
 /** Bare secret for default settings, otpauth:// URI otherwise, so digits/period/algorithm survive. */
-function bitwardenTotp(e) {
+function exportTotp(e) {
   if (!e.totpSecret) return null;
   if (!hasCustomTotp(e)) return e.totpSecret;
   return buildOtpAuthUri({
@@ -365,24 +426,61 @@ function bitwardenTotp(e) {
   });
 }
 
+/** What each file type has no place for. Checked per item, so the user hears only about what they really have. */
+const LEFT_OUT = {
+  bitwarden: { attachments: (e) => e.attachments?.length, tags: (e) => e.tags?.length, 'address patterns': (e) => e.matchPatterns?.length },
+  csv: {
+    attachments: (e) => e.attachments?.length, 'card details': (e) => e.card, 'identity details': (e) => e.identity,
+    'custom fields': (e) => e.customFields?.length, folders: (e) => e.folder, favorites: (e) => e.isFavorite, 'address patterns': (e) => e.matchPatterns?.length,
+  },
+};
+
+/** @returns {{ items: number, what: string[] }} how many items lose something in this file, and what */
+export function notExported(entries, kind) {
+  const parts = Object.entries(LEFT_OUT[kind]);
+  return {
+    items: entries.filter((e) => parts.some(([, has]) => has(e))).length,
+    what: parts.filter(([, has]) => entries.some(has)).map(([name]) => name),
+  };
+}
+
+/** The part of a Bitwarden item that depends on its type. */
+function bitwardenBody(e) {
+  if (e.entryType === ENTRY_TYPES.NOTE) return { type: BITWARDEN.NOTE, secureNote: { type: 0 } };
+  if (e.entryType === ENTRY_TYPES.CARD) {
+    const c = e.card || {};
+    return { type: BITWARDEN.CARD, card: { cardholderName: c.holder || null, brand: null, number: c.number || null, expMonth: c.expMonth || null, expYear: c.expYear || null, code: c.cvv || null } };
+  }
+  if (e.entryType === ENTRY_TYPES.IDENTITY) {
+    const p = e.identity || {};
+    // OKey keeps one name field and one address field, so they go into the first of Bitwarden's.
+    return { type: BITWARDEN.IDENTITY, identity: { firstName: p.fullName || null, email: p.email || null, phone: p.phone || null, address1: p.address || null, city: p.city || null, postalCode: p.postalCode || null, country: p.country || null } };
+  }
+  return { type: BITWARDEN.LOGIN, login: {
+    uris: e.domain ? [{ match: null, uri: `https://${e.domain}` }] : [],
+    username: e.username || null,
+    password: e.password || null,
+    totp: exportTotp(e),
+  } };
+}
+
 /** Bitwarden-compatible plaintext JSON export. */
 export function exportBitwardenJson(entries) {
+  const names = [...new Set(entries.filter((e) => !e.isDeleted && e.folder).map((e) => e.folder))];
+  const folders = names.map((name, i) => ({ id: `okey-folder-${i + 1}`, name }));
   const items = entries
     .filter((e) => !e.isDeleted)
     .map((e) => ({
-      type: 1,
+      ...bitwardenBody(e),
+      folderId: folders.find((f) => f.name === e.folder)?.id ?? null,
       name: e.siteName || e.domain || 'Untitled',
       notes: e.notes || null,
       favorite: !!e.isFavorite,
-      login: {
-        uris: e.domain ? [{ match: null, uri: `https://${e.domain}` }] : [],
-        username: e.username || null,
-        password: e.password || null,
-        totp: bitwardenTotp(e),
-      },
-      fields: (e.customFields || []).map((f) => ({ name: f.label, value: f.value, type: f.hidden ? 1 : 0 })),
+      // Bitwarden cards have no PIN, so it travels as a hidden field.
+      fields: [...(e.card?.pin ? [{ label: 'PIN', value: e.card.pin, hidden: true }] : []), ...(e.customFields || [])]
+        .map((f) => ({ name: f.label, value: f.value, type: f.hidden ? 1 : 0 })),
     }));
-  return JSON.stringify({ encrypted: false, folders: [], items }, null, 2);
+  return JSON.stringify({ encrypted: false, folders, items }, null, 2);
 }
 
 /**

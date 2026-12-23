@@ -43,16 +43,22 @@ export function renderDiagnostics(c, root) {
   );
 
   async function paint() {
-    clear(statsWrap);
-    const snap = await buildDiagnosticsSnapshot({
-      store: ctx.store,
-      entryCount: ctx.vault.isUnlocked() ? ctx.vault.getEntries().length : 0,
-      settings: ctx.settings,
-    });
+    let snap;
+    try {
+      snap = await buildDiagnosticsSnapshot({
+        store: ctx.store,
+        entryCount: ctx.vault.isUnlocked() ? ctx.vault.getEntries().length : 0,
+        settings: ctx.settings,
+      });
+    } catch {
+      clear(statsWrap);
+      statsWrap.append(h('div', { class: 'ok-setting-row', role: 'alert', text: 'Could not read the counters from this device.' }));
+      return;
+    }
+    clear(statsWrap); // after the wait, so two paints at once cannot both add their rows
     const rows = [
       [t('diagnostics.version'), snap.appVersion],
       [t('diagnostics.entries'), String(snap.entryCount)],
-      [t('diagnostics.failedUnlocks'), String(snap.failedUnlocks)],
       [t('diagnostics.lastSyncError'), snap.lastSyncErrorCode || t('diagnostics.none')],
       [t('diagnostics.cacheSize'), `${formatBytes(snap.faviconCacheBytes + snap.breachCacheBytes)} (vault ${formatBytes(snap.vaultBytes)})`],
     ];
@@ -64,6 +70,6 @@ export function renderDiagnostics(c, root) {
   }
 
   const { header, footer } = shell({ title: t('diagnostics.title'), back: () => setView('settings') });
-  root.append(header, h('main', { class: 'ok-body nb-view' }, body), footer);
+  root.append(header, h('main', { class: 'ok-body' }, body), footer);
   paint();
 }

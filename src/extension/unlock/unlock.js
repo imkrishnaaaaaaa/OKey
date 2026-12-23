@@ -6,7 +6,7 @@
  * service worker directly; tells the host page only "unlocked".
  */
 
-const pin = document.getElementById('pin');
+const pin = /** @type {HTMLInputElement} */ (document.getElementById('pin'));
 const err = document.getElementById('err');
 let busy = false;
 

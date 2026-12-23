@@ -3,6 +3,8 @@
  * Thin DOM helpers over the Nebula CSS system. No framework.
  */
 
+import { I } from './icons.js';
+
 export function h(tag, props = {}, ...kids) {
   const el = document.createElement(tag);
   for (const [k, v] of Object.entries(props || {})) {
@@ -57,6 +59,7 @@ export function timeAgo(then, now = Date.now()) {
   return `${d} ${d === 1 ? 'day' : 'days'} ago`;
 }
 
+/** @param {number|number[]} [pattern] milliseconds, or on/off steps */
 export function buzz(pattern = 10) {
   try { navigator.vibrate?.(pattern); } catch { /* noop */ }
 }
@@ -64,6 +67,8 @@ export function buzz(pattern = 10) {
 /* ---------- toast ---------- */
 let toastBox = null;
 let currentToast = null; // { el, timer }: only one toast is on screen
+
+const TOAST_ICONS = { success: I.check, error: I.warn, info: I.sparkle };
 
 export function toast(msg, type = 'info', ms = 2400) {
   if (!toastBox) {
@@ -81,7 +86,7 @@ export function toast(msg, type = 'info', ms = 2400) {
     }
   }
   toastBox.replaceChildren();
-  const t = h('div', { class: 'nb-toast nb-toast-' + type }, msg);
+  const t = h('div', { class: 'nb-toast nb-toast-' + type }, h('span', { class: 'nb-toast-icon', html: TOAST_ICONS[type] || TOAST_ICONS.info }), msg);
   toastBox.append(t);
   const cur = { el: t, msg, type, timer: null };
   currentToast = cur;
@@ -100,29 +105,45 @@ function dismiss(cur) {
 // How long a copied value stays on the clipboard, and who else clears it.
 // `seconds` reads the user's setting live. The extension adds `remote`, because
 // its popup closes when the user switches to the site to paste, taking this timer with it.
-let clipboardPolicy = { seconds: () => 30, remote: null, cancel: null };
+// `native` (the Android app) copies and clears by itself, so the page does neither.
+let clipboardPolicy = { seconds: () => 30, remote: null, cancel: null, native: null };
 let clipboardTimer = null;
+let clearOnReturn = null; // a clear that waits until the user is back on this page
 
 export function setClipboardPolicy(policy) {
   clipboardPolicy = { ...clipboardPolicy, ...policy };
 }
 
+function stopPageClear() {
+  clearTimeout(clipboardTimer);
+  clipboardTimer = null;
+  if (clearOnReturn) window.removeEventListener('focus', clearOnReturn);
+  clearOnReturn = null;
+}
+
 // A copy that must stay replaces the older one, so the older clear must not wipe it.
 function cancelClipboardClear() {
-  clearTimeout(clipboardTimer);
+  stopPageClear();
   try { clipboardPolicy.cancel?.(); } catch { /* nothing to cancel */ }
 }
 
 function scheduleClipboardClear(text) {
-  clearTimeout(clipboardTimer);
+  stopPageClear();
   const secs = clipboardPolicy.seconds();
   try { clipboardPolicy.remote?.(text, secs); } catch { /* the page timer below still runs */ }
-  clipboardTimer = setTimeout(async () => {
+  const wipe = async () => {
+    stopPageClear();
     try {
       // Leave it alone if the user copied something else since.
       if ((await navigator.clipboard.readText()) !== text) return;
     } catch { /* reading may be refused. Clear anyway. */ }
     try { await navigator.clipboard.writeText(''); } catch { /* nothing more to do */ }
+  };
+  clipboardTimer = setTimeout(() => {
+    // Browsers refuse the clipboard to a page without focus, and the user is often in another tab, pasting.
+    if (typeof window === 'undefined' || document.hasFocus?.() !== false) return wipe();
+    clearOnReturn = wipe;
+    window.addEventListener('focus', wipe);
   }, secs * 1000);
 }
 
@@ -130,16 +151,21 @@ function scheduleClipboardClear(text) {
  * Copy text, then clear it after the set time.
  * `clearAfter: false` is for the recovery words: they are a backup, and a
  * timed clear can wipe the only copy before the user pastes it.
+ * @returns {Promise<boolean>} was it copied?
  */
 export async function copyValue(text, label = 'Copied', { clearAfter = true } = {}) {
   try {
-    await navigator.clipboard.writeText(text);
+    if (clipboardPolicy.native) await clipboardPolicy.native(text, clearAfter ? clipboardPolicy.seconds() : 0);
+    else await navigator.clipboard.writeText(text);
     buzz(12);
     toast(label, 'success');
+    if (clipboardPolicy.native) return true;
     if (clearAfter) scheduleClipboardClear(text);
     else cancelClipboardClear();
+    return true;
   } catch {
     toast('Copy failed', 'error');
+    return false;
   }
 }
 
@@ -283,44 +309,35 @@ export function keyholeOrb({ size = 96 } = {}) {
   const R = 44;
   const CIRC = 2 * Math.PI * R;
   const el = h('div', { class: 'orb', 'data-state': 'idle', style: { width: size + 'px', height: size + 'px' } });
-  // SVG must come from markup — createElement lands in the HTML namespace and never renders.
+  // SVG must come from markup: createElement lands in the HTML namespace and never renders.
   el.innerHTML = '<svg viewBox="0 0 100 100" aria-hidden="true">'
     + '<defs>'
     + `<linearGradient id="${id}" x1="0" y1="0" x2="1" y2="1">`
-    + '<stop offset="0%" stop-color="#9a8af7"/><stop offset="55%" stop-color="#7b68ee"/><stop offset="100%" stop-color="#6a56e0"/>'
+    + '<stop offset="0%" stop-color="#9a8af7"/><stop offset="55%" stop-color="#7b68ee"/><stop offset="100%" stop-color="#5a48c8"/>'
     + '</linearGradient>'
-    + `<radialGradient id="${id}c" cx="0.5" cy="0.35" r="0.8">`
-    + '<stop offset="0%" stop-color="rgba(233,229,255,0.95)"/><stop offset="100%" stop-color="rgba(214,207,255,0.9)"/>'
+    + `<radialGradient id="${id}c" cx="0.42" cy="0.28" r="0.85">`
+    + '<stop offset="0%" stop-color="#ffffff"/><stop offset="45%" stop-color="#ece8ff"/><stop offset="100%" stop-color="#c9c0fb"/>'
     + '</radialGradient></defs>'
-    + '<circle class="orb-halo" cx="50" cy="50" r="47"/>'
+    + '<circle class="orb-dial" cx="50" cy="50" r="47.7" pathLength="300"/>'
     + `<circle class="orb-track" cx="50" cy="50" r="${R}"/>`
     + `<circle class="orb-ring" cx="50" cy="50" r="${R}" stroke="url(#${id})"`
     + ` style="stroke-dasharray:${CIRC}px;stroke-dashoffset:${CIRC}px"/>`
-    + `<circle class="orb-core" cx="50" cy="50" r="33" fill="url(#${id}c)"/>`
+    + `<circle class="orb-core" cx="50" cy="50" r="33.5" fill="url(#${id}c)"/>`
+    + '<ellipse class="orb-shine" cx="42" cy="28.5" rx="14" ry="5.5" transform="rotate(-24 42 28.5)"/>'
     + '<path class="orb-key" d="M50 34a8.6 8.6 0 0 1 3.3 16.5L56.6 66H43.4l3.3-15.5A8.6 8.6 0 0 1 50 34z"/>'
     + '</svg>';
   const ring = el.querySelector('.orb-ring');
 
-  function burst(n = 14) {
-    for (let i = 0; i < n; i++) {
-      const p = h('span', { class: 'orb-spark' });
-      const a = (i / n) * Math.PI * 2 + Math.random() * 0.5;
-      const d = 34 + Math.random() * 30;
-      p.style.setProperty('--dx', Math.cos(a) * d + 'px');
-      p.style.setProperty('--dy', Math.sin(a) * d + 'px');
-      p.style.animationDelay = Math.random() * 60 + 'ms';
-      el.append(p);
-      setTimeout(() => p.remove(), 900);
-    }
-  }
+  const turn = (steps) => el.style.setProperty('--turn', `${steps * 30}deg`); // the dial moves one notch per digit
   return {
     el,
     state(name) { el.dataset.state = name; if (name === 'idle' || name === 'open') ring.style.strokeDashoffset = name === 'open' ? '0px' : CIRC + 'px'; },
     fill(filled, total = 4) {
       el.dataset.state = 'fill';
+      turn(filled);
       ring.style.strokeDashoffset = (CIRC * (1 - Math.min(1, filled / total))) + 'px';
     },
-    success() { el.dataset.state = 'unlocking'; burst(); setTimeout(() => { el.dataset.state = 'open'; }, 750); },
+    success() { el.dataset.state = 'unlocking'; setTimeout(() => { el.dataset.state = 'open'; }, 620); },
     fail() {
       el.classList.remove('orb-fail'); void el.offsetWidth;
       el.classList.add('orb-fail');
@@ -387,11 +404,12 @@ export function dropdown({ options, value, onchange, placeholder = 'Select…' }
 }
 
 /* ---------- switch row ---------- */
-export function switchRow(labelText, checked, onchange, hint = '') {
-  const input = h('input', { type: 'checkbox' });
+export function switchRow(labelText, checked, onchange, hint = '', icon = null) {
+  const input = h('input', { type: 'checkbox', 'aria-label': labelText });
   input.checked = !!checked;
   input.addEventListener('change', () => { buzz(8); onchange(input.checked); });
   const row = h('div', { class: 'nb-row ok-switch-row', style: { padding: '13px 0', borderBottom: '1px solid var(--hairline)' } },
+    icon ? h('span', { class: 'ok-row-icon', html: icon }) : null,
     h('div', { class: 'nb-spacer nb-col', style: { gap: '2px' } }, h('span', { text: labelText }),
       hint ? h('span', { class: 'nb-muted', style: { fontSize: 'var(--nb-fs-xs, 12px)' }, text: hint }) : null),
     h('label', { class: 'nb-switch' }, input, h('span', { class: 'nb-switch-track' })));
@@ -407,9 +425,12 @@ export function segmented(options, value, onchange) {
       'aria-selected': String(o.value === value),
       onclick: () => { buzz(6); set(o.value); },
     }));
-  const wrap = h('div', { class: 'nb-seg', role: 'tablist' }, ...buttons);
+  const slideTo = (v) => wrap.style.setProperty('--i', String(Math.max(0, options.findIndex((o) => o.value === v))));
+  const wrap = h('div', { class: 'nb-seg', role: 'tablist', style: { '--n': String(options.length) } }, ...buttons);
+  slideTo(value);
   function set(v) {
     value = v;
+    slideTo(v);
     buttons.forEach((b, i) => b.setAttribute('aria-selected', String(options[i].value === v)));
     onchange?.(v);
   }

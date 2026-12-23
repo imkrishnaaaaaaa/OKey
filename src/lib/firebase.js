@@ -11,13 +11,14 @@
 
 import { initializeApp } from 'firebase/app';
 import {
-  getAuth, initializeAuth, indexedDBLocalPersistence, onAuthStateChanged, signInWithPopup, signInWithRedirect,
+  getAuth, initializeAuth, connectAuthEmulator, indexedDBLocalPersistence, onAuthStateChanged, signInWithPopup, signInWithRedirect,
   getRedirectResult, GoogleAuthProvider, signInWithCredential,
   createUserWithEmailAndPassword, signInWithEmailAndPassword, signOut,
   EmailAuthProvider, reauthenticateWithCredential, reauthenticateWithPopup, deleteUser,
 } from 'firebase/auth';
 import { FIREBASE_CONFIG, GOOGLE_EXTENSION_CLIENT_ID } from './firebase-config.js';
-import { isExtensionContext, googleSignInAvailable, signInGoogleViaWindow } from './google-auth.js';
+import { isExtensionContext, googleSignInAvailable, signInGoogleViaWindow, googleTokenFromPhone } from './google-auth.js';
+import { isNativeApp, nativePlugin } from '../core/native.js';
 
 const configured = !/^YOUR_/.test(FIREBASE_CONFIG.apiKey || 'YOUR_');
 
@@ -27,11 +28,12 @@ const listeners = new Set();
 
 if (configured) {
   app = initializeApp(FIREBASE_CONFIG);
-  if (isExtensionContext()) {
+  if (isExtensionContext() || isNativeApp()) {
     // IndexedDB, which the popup and the background worker share (localStorage is
     // invisible to the worker). No popup/redirect resolver: it would load a script
     // from apis.google.com, which the extension's security policy blocks.
     // Google sign-in here goes through chrome.identity instead (google-auth.js).
+    // The Android app asks the phone for the account, so it needs no resolver either.
     auth = initializeAuth(app, { persistence: indexedDBLocalPersistence });
   } else {
     // Default persistence prefers IndexedDB too.
@@ -40,6 +42,7 @@ if (configured) {
     // normal onAuthStateChanged flow. No-op when there is none.
     getRedirectResult(auth).catch(() => {});
   }
+  if (FIREBASE_CONFIG.emulatorHost) connectAuthEmulator(auth, `http://${FIREBASE_CONFIG.emulatorHost}:9099`, { disableWarnings: true });
   onAuthStateChanged(auth, (user) => {
     for (const fn of listeners) fn(normalize(user));
   });
@@ -72,9 +75,9 @@ export function onAuthChanged(fn) {
   return () => listeners.delete(fn);
 }
 
-/** Is there a working "Continue with Google" here? (The extension needs its client id set.) */
+/** Is there a working "Continue with Google" here? (The extension and the Android app need the client id set.) */
 export const googleSignInReady = () =>
-  configured && googleSignInAvailable({ isExtension: isExtensionContext(), clientId: GOOGLE_EXTENSION_CLIENT_ID });
+  configured && googleSignInAvailable({ needsClientId: isExtensionContext() || isNativeApp(), clientId: GOOGLE_EXTENSION_CLIENT_ID });
 
 /**
  * Extension only, and it runs in the background worker: open Google's sign-in page
@@ -96,6 +99,12 @@ export async function signInGoogle() {
     const res = await chrome.runtime.sendMessage({ type: 'GOOGLE_SIGN_IN' });
     if (!res?.success) throw new Error(res?.error || 'Google sign-in failed. Try again, or use email and password');
     return res.user;
+  }
+  if (isNativeApp()) {
+    const token = await googleTokenFromPhone(nativePlugin(), GOOGLE_EXTENSION_CLIENT_ID);
+    try {
+      return normalize((await signInWithCredential(auth, GoogleAuthProvider.credential(token))).user);
+    } catch (e) { throw humanizeAuthError(e); }
   }
   try {
     const cred = await signInWithPopup(auth, new GoogleAuthProvider());
@@ -157,6 +166,11 @@ export async function reauthenticateUser({ password = '' } = {}) {
     }
     if (isExtensionContext()) {
       throw new Error('Google re-login for account deletion is not available in the extension popup. Open the OKey web app to delete your account.');
+    }
+    if (isNativeApp()) {
+      const token = await googleTokenFromPhone(nativePlugin(), GOOGLE_EXTENSION_CLIENT_ID);
+      await reauthenticateWithCredential(user, GoogleAuthProvider.credential(token));
+      return;
     }
     await reauthenticateWithPopup(user, new GoogleAuthProvider());
   } catch (e) {

@@ -18,7 +18,6 @@ and fills login forms only when the user asks.
 - `offscreen`: Clears copied passwords from the clipboard after the popup closes using an offscreen document.
 - `clipboardWrite`: Copies passwords, usernames, and 2FA codes when the user clicks copy.
 - `identity`: Supports optional Google sign-in for Firebase cloud sync.
-- Host permission `https://www.google.com/s2/favicons*`: Fetches website icons only when the user turns on the optional Favicons setting (off by default).
 - Content script `<all_urls>` (`http://*/*`, `https://*/*`): Draws OKey's autofill badge on login and 2FA fields and fills credentials only after user interaction.
 
 ## Privacy practices
@@ -31,7 +30,8 @@ and fills login forms only when the user asks.
 
 ## Owner items still needed before submission
 
-- [ ] Capture 1280x800 or 640x400 store screenshots from real Chrome.
+- [ ] At the first upload, check whether the store accepts the `key` line in the manifest. If it is refused, remove it only in `scripts/package-extension.mjs`, and add the new extension id to the Google sign-in address, because that id then changes.
+- [x] Three 1280x800 pictures are in `docs/store/`.
 - [ ] Publish `docs/privacy.md` at a public HTTPS URL.
 - [ ] Replace `[REPLACE_WITH_SECURITY_EMAIL]` and `[REPLACE_WITH_OWNER_NAME]`.
 - [ ] Upload `dist/okey-extension-v2.3.0.zip` in Chrome Web Store Developer Dashboard.

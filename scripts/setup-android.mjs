@@ -28,6 +28,7 @@ const checks = [
   ['Capacitor config', existsSync(join(root, 'capacitor.config.json'))],
   ['Capacitor packages', existsSync(join(root, 'node_modules', '@capacitor', 'core'))],
   ['Android folder', existsSync(join(root, 'android'))],
+  ['Signing file (release only)', existsSync(process.env.OKEY_ANDROID_SIGNING || join(homedir(), '.okey', 'android-signing.properties'))],
 ];
 
 for (const [label, ok] of checks) {
@@ -35,17 +36,14 @@ for (const [label, ok] of checks) {
 }
 
 if (!runInit) {
-  console.log('\nNext steps on your personal PC:');
-  console.log('1. npm run build:pwa');
-  console.log('2. npm install @capacitor/core @capacitor/app && npm install -D @capacitor/cli @capacitor/android');
-  console.log('3. npx cap add android');
-  console.log('4. npx cap sync android');
-  console.log('5. npx cap open android  (build debug APK or signed release AAB)');
+  console.log('\nBuild commands (docs/android-setup.md explains them):');
+  console.log('npm run android:debug     APK to install on your own phone');
+  console.log('npm run android:release   signed AAB for Google Play, needs the signing file');
   process.exit(0);
 }
 
 if (!existsSync(join(root, 'node_modules', '@capacitor', 'core'))) {
-  console.error('\nCapacitor packages are not installed yet. Run step 2 above with internet access.');
+  console.error('\nCapacitor packages are not installed yet. Run npm ci with internet access.');
   process.exit(1);
 }
 

@@ -11,6 +11,7 @@ import { analyzePassword } from './password-generator.js';
 
 const DEFAULT_MAX_AGE_DAYS = 180;
 const DAY_MS = 86400_000;
+const NOT_LOGINS = new Set([ENTRY_TYPES.NOTE, ENTRY_TYPES.CARD, ENTRY_TYPES.IDENTITY]);
 
 function summaryOf(entry) {
   const title = entry.nickname || entry.siteName || getDisplayDomain(entry.domain) || 'Untitled';
@@ -19,12 +20,22 @@ function summaryOf(entry) {
 }
 
 /**
+ * When this password was last changed. updatedAt is no use here, because a new note or a
+ * rekey moves it while the password stays the same.
+ */
+function passwordSetAt(entry) {
+  const times = [entry.createdAt || entry.updatedAt, ...(entry.passwordHistory || []).map((h) => h.changedAt)];
+  return Math.max(...times.map((x) => Date.parse(x || '')).filter(Number.isFinite));
+}
+
+/**
  * Analyze non-deleted vault entries.
  * @param {Array<object>} entries
  * @param {{ now?: number, maxAgeDays?: number }} [opts]
  */
 export function analyzeVaultHealth(entries, { now = Date.now(), maxAgeDays = DEFAULT_MAX_AGE_DAYS } = {}) {
-  const live = (entries || []).filter((e) => e && !e.isDeleted);
+  // Notes, cards and identities have no password, 2FA or domain to check.
+  const live = (entries || []).filter((e) => e && !e.isDeleted && !NOT_LOGINS.has(e.entryType));
   const weak = [];
   const old = [];
   const missingTotp = [];
@@ -33,8 +44,6 @@ export function analyzeVaultHealth(entries, { now = Date.now(), maxAgeDays = DEF
   const cutoff = now - maxAgeDays * DAY_MS;
 
   for (const e of live) {
-    // Only login and authenticator items participate in password/2FA/domain health checks.
-    if (e.entryType === ENTRY_TYPES.NOTE || e.entryType === ENTRY_TYPES.CARD || e.entryType === ENTRY_TYPES.IDENTITY) continue;
     const info = summaryOf(e);
     const hasPassword = typeof e.password === 'string' && e.password.length > 0;
     const isPasswordEntry = e.entryType !== ENTRY_TYPES.TOTP || hasPassword;
@@ -47,9 +56,9 @@ export function analyzeVaultHealth(entries, { now = Date.now(), maxAgeDays = DEF
       group.push(info);
       byPassword.set(e.password, group);
 
-      const updatedMs = Date.parse(e.updatedAt || '');
-      if (Number.isFinite(updatedMs) && updatedMs < cutoff) {
-        const ageDays = Math.floor((now - updatedMs) / DAY_MS);
+      const setAt = passwordSetAt(e);
+      if (Number.isFinite(setAt) && setAt < cutoff) {
+        const ageDays = Math.floor((now - setAt) / DAY_MS);
         old.push({ ...info, ageDays });
       }
     }

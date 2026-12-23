@@ -1,9 +1,19 @@
 /* OKey 2.0 — PWA mobile tuning over the shared Nebula system */
 
-.pwa-shell {
-  margin: 0 auto;
+/* A column: the status bars take their height, the app gets the rest. */
+body {
   height: 100vh;
   height: 100dvh;
+  display: flex;
+  flex-direction: column;
+}
+
+.pwa-shell {
+  margin: 0 auto;
+  flex: 1 1 auto;
+  min-height: 0;
+  width: 100%;
+  box-sizing: border-box;
   max-width: 480px;
   display: flex;
   flex-direction: column;
@@ -18,14 +28,14 @@
 .nb-pin-cell { width: 58px; height: 68px; }
 
 /* safe areas */
-.ok-header { padding-top: max(12px, env(safe-area-inset-top)); }
-.ok-footer { padding-bottom: calc(9px + env(safe-area-inset-bottom)); }
-.ok-body { padding-bottom: calc(28px + env(safe-area-inset-bottom)); }
-.ok-fullscreen { padding-bottom: calc(32px + env(safe-area-inset-bottom)); }
+.ok-header { padding-top: max(12px, var(--inset-top)); }
+.ok-footer { padding-bottom: calc(9px + var(--inset-bottom)); }
+.ok-body { padding-bottom: calc(28px + var(--inset-bottom)); }
+.ok-fullscreen { padding-bottom: calc(32px + var(--inset-bottom)); }
 
 /* toasts clear the footer */
 body:has(.ok-footer) .nb-toast-container {
-  bottom: calc(136px + env(safe-area-inset-bottom)); /* above the footer and the primary button */
+  bottom: calc(136px + var(--inset-bottom)); /* above the footer and the primary button */
 }
 
 /* tablet: wider column for forms */
@@ -35,23 +45,25 @@ body:has(.ok-footer) .nb-toast-container {
 
 /* desktop: full width for the two-pane layout */
 @media (min-width: 1000px) {
-  .pwa-shell { max-width: none; width: 100%; }
+  .pwa-shell { max-width: none; }
 }
 
-/* status, install, and update banners (fixed overlay so shell stays 100dvh) */
+/* status, install, and update bars. In the page flow, so they never cover the header buttons. */
 .ok-pwa-bars {
-  position: fixed;
-  top: max(8px, env(safe-area-inset-top));
-  left: 50%;
-  transform: translateX(-50%);
-  width: calc(100% - 24px);
-  max-width: 480px;
-  z-index: 950;
+  position: relative;
+  flex: 0 0 auto;
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 504px;
+  margin: 0 auto;
+  padding: max(8px, var(--inset-top)) 12px 0;
   display: flex;
   flex-direction: column;
   gap: 8px;
 }
-.ok-pwa-bars:empty { display: none; }
+.ok-pwa-bars:not(:has(> .ok-pwa-bar:not([hidden]))) { display: none; }
+/* The bar already keeps clear of the camera notch. */
+.ok-pwa-bars:has(> .ok-pwa-bar:not([hidden])) ~ .pwa-shell .ok-header { padding-top: 12px; }
 .ok-pwa-bar[hidden] { display: none; }
 .ok-pwa-bar {
   display: flex;

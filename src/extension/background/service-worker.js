@@ -14,7 +14,6 @@
 
 import { MSG } from '../lib/messages.js';
 import { SYNC, SECURITY, STORAGE_KEYS, DEFAULT_SETTINGS } from '../../core/constants.js';
-import { sanitizeSettings } from '../../core/settings.js';
 import { Vault } from '../../core/vault.js';
 import { extractDomain } from '../../core/domain-matcher.js';
 import { listSiteCredentials, getCredentialSecret, isSecurePage } from './credentials.js';
@@ -40,6 +39,7 @@ chrome.runtime.onMessage.addListener(onMessage);
 chrome.alarms.onAlarm.addListener(onAlarm);
 chrome.idle.setDetectionInterval(SECURITY.IDLE_DETECTION_INTERVAL);
 chrome.idle.onStateChanged.addListener(onIdle);
+chrome.storage.onChanged.addListener(onStorageChanged);
 
 // A browser restart drops alarms in some cases, so make sure the sync alarm exists.
 async function onStartup() {
@@ -90,8 +90,6 @@ async function route(message, sender) {
   switch (message.type) {
     case MSG.GET_SETTINGS:
       return { success: true, settings: await getSettings() };
-    case MSG.UPDATE_SETTINGS:
-      return updateSettings(message.settings);
     case MSG.COPY_TO_CLIPBOARD:
       return scheduleClipboardClear();
     case MSG.PICKER_OPENED:
@@ -112,26 +110,22 @@ async function route(message, sender) {
       if (isExtensionPageSender(sender, chrome.runtime.id)) return { success: false, error: 'Rejected sender' };
       return handleGenerated(message, sender);
     case MSG.CANCEL_CLIPBOARD_CLEAR:
+      clearTimeout(clipboardTimer);
       await chrome.alarms.clear(SYNC.CLIPBOARD_ALARM);
       return { success: true };
     case MSG.GET_CURRENT_SITE:
       return getCurrentSite();
     case MSG.GET_SITE_CREDENTIALS:
       // Trust only the tab the request actually came from — never a
-      // client-supplied URL (revamp H6).
-      return { ...(await getSiteCredentials(senderUrl(sender))), site: senderSite(sender, chrome.runtime.id) };
+      // client-supplied URL.
+      return { ...(await getSiteCredentials(senderUrl(sender), isExtensionPageSender(sender, chrome.runtime.id))), site: senderSite(sender, chrome.runtime.id) };
     case MSG.GET_CREDENTIAL_SECRET:
       return getSecret(message, sender);
     case MSG.TRIGGER_SYNC:
-      return backgroundSync();
-    case MSG.LOCK_VAULT:
-      await clearSession();
+      await syncSoon();
       return { success: true };
     case MSG.TOUCH_SESSION:
       await touchPageSession();
-      return { success: true };
-    case MSG.RESCHEDULE_SYNC:
-      await scheduleSyncAlarm();
       return { success: true };
     case MSG.ADD_CREDENTIAL:
       return addCredential(message.data);
@@ -152,10 +146,10 @@ async function route(message, sender) {
 
 /** Message types that may only come from OKey's own pages (popup, unlock frame), never a content script. */
 const EXTENSION_PAGE_ONLY_TYPES = new Set([
+  MSG.TRIGGER_SYNC,
   MSG.CANCEL_CLIPBOARD_CLEAR,
   MSG.UNLOCK_VAULT,
   MSG.GOOGLE_SIGN_IN,
-  MSG.UPDATE_SETTINGS,
   MSG.GET_CURRENT_SITE,
 ]);
 
@@ -189,33 +183,29 @@ async function getSettings() {
   return { ...DEFAULT_SETTINGS, ...(s[STORAGE_KEYS.SETTINGS] || {}) };
 }
 
-async function updateSettings(patch) {
-  // Allowlist + clamp: settings arrive from popup/content scripts and (via
-  // sync) ultimately from the cloud — treat all of it as untrusted.
-  const merged = sanitizeSettings(patch, await getSettings());
-  await local.set({ [STORAGE_KEYS.SETTINGS]: merged });
-  if (patch?.syncIntervalMinutes) await scheduleSyncAlarm();
-
-  // Broadcast settings update to content scripts in tabs
-  try {
-    const tabs = await chrome.tabs.query({});
-    for (const tab of tabs) {
-      if (tab.id) {
-        chrome.tabs.sendMessage(tab.id, { type: MSG.UPDATE_SETTINGS, settings: merged }).catch(() => {});
-      }
-    }
-  } catch (err) {
-    console.warn("Failed to broadcast settings to tabs:", err);
+/** Open pages keep their own copy of the two switches that fill and submit. Tell them when one changes. */
+async function onStorageChanged(changes, area) {
+  const now = area === 'local' && changes[STORAGE_KEYS.SETTINGS]?.newValue;
+  if (!now) return;
+  const settings = { autoFillSingleMatch: !!now.autoFillSingleMatch, autoSubmitEnabled: !!now.autoSubmitEnabled };
+  for (const tab of await chrome.tabs.query({}).catch(() => [])) {
+    if (tab.id) chrome.tabs.sendMessage(tab.id, { type: MSG.UPDATE_SETTINGS, settings }).catch(() => {}); // a tab without our script
   }
-
-  return { success: true, settings: merged };
 }
 
 // ---- Clipboard auto-clear ----
+let clipboardTimer;
 async function scheduleClipboardClear() {
   const settings = await getSettings();
   const secs = clampClip(settings.clipboardClearTimeout);
   await chrome.alarms.create(SYNC.CLIPBOARD_ALARM, { delayInMinutes: secs / 60 });
+  // Chrome rounds an alarm up to 30 seconds or more. A plain timer is exact, but it is gone when Chrome
+  // stops this worker, so the alarm stays as the backup.
+  clearTimeout(clipboardTimer);
+  clipboardTimer = setTimeout(async () => {
+    await chrome.alarms.clear(SYNC.CLIPBOARD_ALARM); // or it would wipe something copied later
+    await clearClipboard();
+  }, secs * 1000);
   return { success: true, clearInSeconds: secs };
 }
 
@@ -240,14 +230,14 @@ const senderUrl = (sender) => senderPageUrl(sender, chrome.runtime.id);
  * Names only (no passwords, no codes) for the requesting page. The secret of one
  * login is fetched by getSecret after the user clicks it (credentials.js).
  */
-async function getSiteCredentials(url) {
+async function getSiteCredentials(url, forPicker) {
   const settings = await getSettings();
   // Say so before asking for a PIN: nothing will be filled on this page anyway.
   if (!isSecurePage(url)) return { success: true, locked: false, matches: [], others: [], insecure: true, settings };
   const vault = await openTransientVault({ touch: false });
   if (!vault) return { success: true, locked: true, matches: [], others: [], settings };
   try {
-    return { success: true, locked: false, ...listSiteCredentials(vault, url), settings };
+    return { success: true, locked: false, ...listSiteCredentials(vault, url, { others: forPicker }), settings };
   } finally {
     vault.lock();
   }
@@ -303,12 +293,15 @@ async function backgroundSync() {
   return result;
 }
 
+/** An alarm, not a timer: it survives when Chrome stops this worker. 30 seconds is the shortest one. */
+const syncSoon = () => chrome.alarms.create(SYNC.SOON_ALARM, { delayInMinutes: 0.5 });
+
 /** Loaded on demand: a Firebase problem must disable sync, not stop the worker from starting. */
 async function getCloudSync() {
   const { firebaseReady, getCurrentUser } = await import('../../lib/firebase.js');
   if (!firebaseReady()) return null;
   const { FIREBASE_CONFIG } = await import('../../lib/firebase-config.js');
-  return createCloudSync({ store: local, projectId: FIREBASE_CONFIG.projectId, getUser: getCurrentUser });
+  return createCloudSync({ store: local, projectId: FIREBASE_CONFIG.projectId, emulatorHost: FIREBASE_CONFIG.emulatorHost, getUser: getCurrentUser });
 }
 
 /** Build a transient Vault from the session DEK, or null if locked. */
@@ -340,7 +333,7 @@ async function googleSignIn() {
   }
 }
 
-// ---- Unlock rate limiting (revamp M4) ----
+// ---- Unlock rate limiting ----
 // Tries run one at a time with a growing wait (see unlock-gate.js).
 async function unlockOnce(pin) {
   const settings = await getSettings();
@@ -363,15 +356,16 @@ const unlockVault = createUnlockGate({ storage: chrome.storage.session, tryUnloc
 async function onAlarm(alarm) {
   switch (alarm.name) {
     case SYNC.AUTO_LOCK_ALARM:
-      const cleared = await checkAndClearSessionIfExpired();
-      if (cleared) {
-      }
+      await checkAndClearSessionIfExpired();
       break;
     case SYNC.CLIPBOARD_ALARM:
       await clearClipboard();
       break;
     case SYNC.ALARM_NAME:
       await backgroundSync();
+      break;
+    case SYNC.SOON_ALARM:
+      if ((await backgroundSync()).skipped === 'popup-open') await syncSoon();
       break;
   }
 }
@@ -386,7 +380,7 @@ const clearClipboard = createClipboardCleaner({ offscreen: chrome.offscreen, run
 // ---- Idle / OS lock ----
 async function onIdle(state) {
   // Only the OS screen lock purges the session here (see idle-policy.js). Plain
-  // inactivity is handled by the auto-lock timers (revamp H7).
+  // inactivity is handled by the auto-lock timers.
   if (shouldLockOnIdleState(state)) {
     await clearSession();
   }
@@ -402,7 +396,7 @@ function clampClip(s) {
 
 // ---- Active Filling Session Storage ----
 // chrome.storage.session is memory-only and hidden from content scripts —
-// plaintext credentials never touch disk (revamp H5). A session is bound to its
+// plaintext credentials never touch disk. A session is bound to its
 // tab AND the page's origin (see lib/fill-session.js).
 const fillSessions = createFillSessions(chrome.storage.session);
 const senderOrigin = (sender) => sender.origin || (sender.url ? new URL(sender.url).origin : '');

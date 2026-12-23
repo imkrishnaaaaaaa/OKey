@@ -42,14 +42,10 @@ body {
   user-select: none;
   white-space: nowrap;
   position: relative;
-  transition:
-    transform var(--dur-med) var(--spring),
-    box-shadow var(--dur-med) var(--glide),
-    background var(--dur-med) var(--glide),
-    color var(--dur-med),
-    filter var(--dur-med);
+  transition: transform var(--dur-fast) var(--glide), box-shadow var(--dur-med) var(--glide), background var(--dur-med), color var(--dur-med);
 }
-.nb-btn:active:not(:disabled) { transform: scale(.96); }
+.nb-btn:active:not(:disabled) { transform: scale(.98); }
+.nb-btn > span:has(> svg), .ok-logo > span { display: inline-flex; } /* no text baseline under an icon */
 .nb-btn:disabled { background: var(--surface-2); color: var(--text-dim); box-shadow: none; opacity: 1; cursor: not-allowed; }
 .nb-btn svg { width: 17px; height: 17px; }
 
@@ -61,7 +57,6 @@ body {
 }
 .nb-btn-primary:hover:not(:disabled) {
   background: var(--purple-500);
-  transform: translateY(-2px);
   box-shadow: var(--shadow-accent);
 }
 
@@ -72,7 +67,6 @@ body {
   box-shadow: var(--shadow-1);
 }
 .nb-btn-glass:hover:not(:disabled) {
-  transform: translateY(-2px);
   box-shadow: var(--shadow-2);
   background: var(--purple-50);
   color: var(--accent-strong);
@@ -94,7 +88,7 @@ body {
   color: #fff;
   box-shadow: 0 4px 14px rgba(239, 94, 115, 0.28);
 }
-.nb-btn-danger:hover:not(:disabled) { transform: translateY(-2px); box-shadow: 0 8px 22px rgba(239, 94, 115, 0.38); }
+.nb-btn-danger:hover:not(:disabled) { box-shadow: 0 8px 22px rgba(239, 94, 115, 0.38); }
 
 .nb-btn-block { width: 100%; }
 .nb-btn-sm { min-height: 36px; padding: 7px 16px; font-size: var(--fs-xs); }
@@ -112,11 +106,11 @@ body {
   background: transparent;
   color: var(--text-dim);
   cursor: pointer;
-  transition: background var(--dur-fast) var(--glide), color var(--dur-med), transform var(--dur-fast) var(--spring), box-shadow var(--dur-med);
+  transition: background var(--dur-fast) var(--glide), color var(--dur-med), transform var(--dur-fast) var(--glide), box-shadow var(--dur-med);
 }
 .nb-icon-btn:hover { background: var(--accent-soft); color: var(--accent-strong); }
-.nb-icon-btn:active { transform: scale(.9); }
-.nb-icon-btn svg { width: 19px; height: 19px; }
+.nb-icon-btn:active { transform: scale(.94); }
+.nb-icon-btn svg { width: 21px; height: 21px; }
 
 /* ============================ INPUT WELLS ============================ */
 .nb-field { position: relative; margin-bottom: var(--sp-4); }
@@ -200,7 +194,8 @@ body {
   border: 1px solid rgba(255, 255, 255, 0.8);
   box-shadow: var(--shadow-2);
   padding: 6px;
-  animation: nb-pop var(--dur-med) var(--spring);
+  animation: nb-pop var(--dur-med) var(--glide);
+  transform-origin: top;
 }
 @keyframes nb-pop { from { opacity: 0; transform: translateY(-6px) scale(.97); } }
 .nb-option {
@@ -233,9 +228,22 @@ body {
   padding: 4px;
   border-radius: var(--r-pill);
   background: var(--surface-2);
+  position: relative;
+}
+/* One pill that slides to the chosen button. kit.js sets --n (how many) and --i (which one). */
+.nb-seg::before {
+  content: '';
+  position: absolute; top: 4px; bottom: 4px; left: 4px;
+  width: calc((100% - 8px - (var(--n, 1) - 1) * 4px) / var(--n, 1));
+  transform: translateX(calc(var(--i, 0) * (100% + 4px)));
+  border-radius: var(--r-pill);
+  background: var(--accent);
+  box-shadow: 0 2px 8px rgba(101, 82, 217, 0.28);
+  transition: transform var(--dur-view) var(--glide);
 }
 .nb-seg-btn {
-  flex: 1;
+  flex: 1 1 0;
+  min-width: 0;
   min-height: 38px;
   border: none;
   border-radius: var(--r-pill);
@@ -246,14 +254,9 @@ body {
   font-weight: 700;
   cursor: pointer;
   position: relative;
-  transition: color var(--dur-med), background var(--dur-med) var(--glide), box-shadow var(--dur-med), transform var(--dur-fast) var(--spring);
+  transition: color var(--dur-med);
 }
-.nb-seg-btn:active { transform: scale(.96); }
-.nb-seg-btn[aria-selected='true'] {
-  color: #fff;
-  background: var(--accent);
-  box-shadow: 0 3px 10px rgba(123, 104, 238, 0.3);
-}
+.nb-seg-btn[aria-selected='true'] { color: #fff; }
 .nb-seg-btn:not([aria-selected='true']):hover { color: var(--text); }
 
 /* ============================ SWITCH ============================ */
@@ -299,7 +302,7 @@ body {
   background: var(--surface);
   cursor: pointer;
   position: relative;
-  transition: all var(--dur-fast) var(--spring);
+  transition: background var(--dur-fast), border-color var(--dur-fast), box-shadow var(--dur-fast);
 }
 .nb-checkbox:hover { border-color: var(--accent); }
 .nb-checkbox:checked {
@@ -367,10 +370,10 @@ input[type='range'].nb-range::-moz-range-thumb {
   font-weight: 700;
   cursor: pointer;
   box-shadow: var(--shadow-1);
-  transition: all var(--dur-med) var(--glide), transform var(--dur-fast) var(--spring);
+  transition: background var(--dur-med), color var(--dur-med), box-shadow var(--dur-med), transform var(--dur-fast) var(--glide);
 }
-.nb-chip:hover { color: var(--accent-strong); transform: translateY(-1px); }
-.nb-chip:active { transform: scale(.95); }
+.nb-chip:hover { color: var(--accent-strong); }
+.nb-chip:active { transform: scale(.97); }
 .nb-chip[aria-selected='true'] {
   color: #fff;
   background: var(--accent);
@@ -381,7 +384,7 @@ input[type='range'].nb-range::-moz-range-thumb {
 .nb-toast-container {
   position: fixed;
   /* Above the footer and the primary button of a screen (the button's top edge is about 120 px up), not on top of them. */
-  bottom: calc(136px + env(safe-area-inset-bottom));
+  bottom: calc(136px + var(--inset-bottom));
   left: 50%;
   transform: translateX(-50%);
   display: flex;
@@ -399,20 +402,20 @@ input[type='range'].nb-range::-moz-range-thumb {
   gap: 9px;
   padding: 12px 18px;
   border-radius: var(--r-pill);
-  background: var(--surface);
-  border: 2px solid currentColor;
-  box-shadow: var(--shadow-2);
-  color: var(--text);
+  background: #232230;
+  box-shadow: 0 2px 6px rgba(28, 28, 46, 0.12), 0 12px 32px rgba(28, 28, 46, 0.22);
+  color: #fff;
   font-size: var(--fs-sm);
   font-weight: 700;
-  animation: nb-toast-in var(--dur-med) var(--spring);
+  animation: nb-toast-in var(--dur-view) var(--glide);
 }
-.nb-toast-success { color: var(--nb-success); }
-.nb-toast-error { color: var(--nb-danger); }
-.nb-toast-info { color: var(--accent-strong); }
-.nb-toast-exit { animation: nb-toast-out var(--dur-med) var(--glide) forwards; }
-@keyframes nb-toast-in { from { opacity: 0; transform: translateY(10px) scale(.96); } }
-@keyframes nb-toast-out { to { opacity: 0; transform: translateY(10px) scale(.96); } }
+.nb-toast svg { width: 18px; height: 18px; flex-shrink: 0; }
+.nb-toast-icon { display: inline-flex; color: #b7abff; }
+.nb-toast-success .nb-toast-icon { color: #6fe0bb; }
+.nb-toast-error .nb-toast-icon { color: #ff9dab; }
+.nb-toast-exit { animation: nb-toast-out var(--dur-fast) ease-in forwards; }
+@keyframes nb-toast-in { from { opacity: 0; transform: translateY(14px); } }
+@keyframes nb-toast-out { to { opacity: 0; transform: translateY(6px); } }
 
 /* ============================ MODAL / SHEET ============================ */
 .nb-overlay {
@@ -439,7 +442,7 @@ input[type='range'].nb-range::-moz-range-thumb {
   max-height: calc(100dvh - 2 * var(--sp-4));
   overflow-y: auto;
   overscroll-behavior: contain;
-  animation: nb-sheet-up var(--dur-view) var(--spring);
+  animation: nb-sheet-up 320ms var(--glide);
 }
 @media (max-width: 480px) {
   .nb-overlay { align-items: flex-end; padding: 0; }
@@ -447,13 +450,13 @@ input[type='range'].nb-range::-moz-range-thumb {
     max-width: none;
     max-height: 92dvh;
     border-radius: var(--r-lg) var(--r-lg) 0 0;
-    padding-bottom: calc(var(--sp-5) + env(safe-area-inset-bottom));
+    padding-bottom: calc(var(--sp-5) + var(--inset-bottom));
   }
 }
 @keyframes nb-fade { from { opacity: 0; } }
-@keyframes nb-sheet-up { from { opacity: 0; transform: translateY(24px) scale(.98); } }
+@keyframes nb-sheet-up { from { opacity: 0; transform: translateY(16px) scale(.985); } }
 @media (max-width: 480px) {
-  @keyframes nb-sheet-up { from { transform: translateY(48%); } }
+  @keyframes nb-sheet-up { from { transform: translateY(100%); } }
 }
 
 /* ============================ STRENGTH METER ============================ */
@@ -480,20 +483,15 @@ input[type='range'].nb-range::-moz-range-thumb {
   font-family: var(--font-display);
   font-weight: 800;
   font-size: var(--fs-lg);
-  color: #fff;
+  letter-spacing: -.02em;
+  /* One light tint and one deep ink of the same hue. Every site differs, none of them shouts. */
+  color: hsl(var(--av-hue, 252) 42% 34%);
+  background: linear-gradient(160deg, hsl(var(--av-hue, 252) 72% 96%), hsl(var(--av-hue, 252) 62% 90%));
+  box-shadow: inset 0 0 0 1px hsl(var(--av-hue, 252) 45% 50% / .16);
   overflow: hidden;
   position: relative;
 }
 .nb-avatar img { width: 100%; height: 100%; object-fit: contain; background: #fff; }
-/* pastel per-site wash via --av-hue, kept in the purple family */
-.nb-avatar::before {
-  content: '';
-  position: absolute; inset: 0;
-  background:
-    radial-gradient(circle at 30% 25%, hsl(var(--av-hue, 252) 85% 72%), transparent 65%),
-    linear-gradient(135deg, var(--purple-400), var(--purple-600));
-}
-.nb-avatar > * { position: relative; z-index: 1; }
 
 /* ============================ UTILITIES ============================ */
 .nb-row { display: flex; align-items: center; gap: var(--sp-3); }

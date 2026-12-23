@@ -30,7 +30,7 @@ import {
 import { bytesToBase64, base64ToBytes } from './encoding.js';
 import { deriveKek, getRecommendedKdfParams, cleanKdfParams } from './kdf.js';
 import { generateRecoveryMnemonic, deriveRecoveryKek } from './recovery.js';
-import { createEntry, validateEntry } from './schema.js';
+import { createEntry, tooLong, validateEntry } from './schema.js';
 import { generateUuid, nowIso, deepClone } from './util.js';
 import { VaultLockedError, DecryptionError, ValidationError } from './errors.js';
 
@@ -65,7 +65,7 @@ export class Vault {
   /** Remove the per-account sync cursor and ledger. After a wipe, an old cursor would skip cloud entries. */
   async forgetSyncState() {
     const list = (await this.storage.get(STORAGE_KEYS.SYNC_STATE_KEYS))[STORAGE_KEYS.SYNC_STATE_KEYS] || [];
-    await this.storage.remove([...list, STORAGE_KEYS.SYNC_STATE_KEYS]);
+    await this.storage.remove([...list, STORAGE_KEYS.SYNC_STATE_KEYS, STORAGE_KEYS.REKEY_CLOUD_PENDING, STORAGE_KEYS.REKEY_PREVIOUS_KEYS]);
   }
 
   isUnlocked() {
@@ -119,6 +119,7 @@ export class Vault {
       [STORAGE_KEYS.VAULT_DATA]: [],
       [STORAGE_KEYS.VAULT_METADATA]: { formatVersion: APP.VAULT_FORMAT_VERSION, createdAt: nowIso() },
       [STORAGE_KEYS.SETUP_COMPLETE]: true,
+      ...await this._sealedCheck(),
     });
 
     return { recoveryMnemonic };
@@ -138,7 +139,6 @@ export class Vault {
       throw new ValidationError('The cloud vault has no recovery key');
     }
     assertStrongPassword(newPin);
-    await this.forgetSyncState(); // this device starts this vault with no sync memory
 
     const salt = base64ToBytes(metadata.salt);
     const recoveryKek = await deriveRecoveryKek(mnemonic, salt);
@@ -156,6 +156,7 @@ export class Vault {
     const wrappedMaster = await wrapKeyMaterial(dek, kek);
     secureWipe(kek);
 
+    await this.forgetSyncState(); // this device starts this vault with no sync memory
     this._dek = dek;
     this._dekKey = await importAesKey(dek, false);
     this._salt = salt;
@@ -218,15 +219,43 @@ export class Vault {
     }
     
     await this._activateWithDek(dek, c);
+    await this._addKeyCheck();
   }
 
   /**
    * Re-activate from a previously exported DEK (session re-unlock / biometric).
    * @param {Uint8Array} dekBytes
+   * @throws {DecryptionError} when this key opens none of the logins, as a key from before a rekey does
    */
   async unlockWithDek(dekBytes) {
     const c = await this._loadContainer();
     await this._activateWithDek(Uint8Array.from(dekBytes), c);
+    if (!await this._keyFits() || (this._undecryptable.size && !this._entries.length)) {
+      this.lock();
+      throw new DecryptionError('This saved key no longer opens the vault. Use your PIN.');
+    }
+  }
+
+  /**
+   * @private A small text sealed with the vault's key. A key from before a rekey cannot open it, which
+   * also works in a vault with no logins. It names its salt, so an old one is never compared with a new vault.
+   */
+  async _sealedCheck() {
+    const salt = bytesToBase64(this._salt);
+    return { [STORAGE_KEYS.KEY_CHECK]: { salt, sealed: await encryptJson({ salt }, this._dekKey) } };
+  }
+
+  /** @private A vault from an older version has no check yet. The PIN or the 24 words proved this key. */
+  async _addKeyCheck() {
+    const check = (await this.storage.get(STORAGE_KEYS.KEY_CHECK))[STORAGE_KEYS.KEY_CHECK];
+    if (check?.salt !== bytesToBase64(this._salt)) await this.storage.set(await this._sealedCheck()).catch(() => {});
+  }
+
+  /** @private False only when the check is there and this key does not open it. */
+  async _keyFits() {
+    const check = (await this.storage.get(STORAGE_KEYS.KEY_CHECK))[STORAGE_KEYS.KEY_CHECK];
+    if (check?.salt !== bytesToBase64(this._salt)) return true;
+    return decryptJson(check.sealed, this._dekKey).then(() => true, () => false);
   }
 
   /** @private */
@@ -241,11 +270,7 @@ export class Vault {
     await this._resealLegacy();
   }
 
-  /**
-   * Entries saved by an older version keep their domain only in the clear, where a cloud writer
-   * could change it. Seal them once, with a new version so the next sync uploads the sealed copy.
-   * @private
-   */
+  /** @private The id this device writes on its changes. Made once. */
   async _deviceId() {
     if (this._deviceIdCache) return this._deviceIdCache;
     const saved = (await this.storage.get(STORAGE_KEYS.DEVICE_ID))[STORAGE_KEYS.DEVICE_ID];
@@ -256,6 +281,11 @@ export class Vault {
     return id;
   }
 
+  /**
+   * Entries saved by an older version keep their domain only in the clear, where a cloud writer
+   * could change it. Seal them once, with a new version so the next sync uploads the sealed copy.
+   * @private
+   */
   async _resealLegacy() {
     const ids = this._legacyIds;
     this._legacyIds = new Set();
@@ -316,6 +346,7 @@ export class Vault {
     // The 24 words prove ownership, so earlier wrong PINs no longer count.
     await this.storage.remove(STORAGE_KEYS.FAILED_UNLOCK_ATTEMPTS);
     await this._activateWithDek(dek, c);
+    await this._addKeyCheck();
   }
 
   /**
@@ -362,17 +393,6 @@ export class Vault {
       });
     };
     return { recoveryMnemonic, commit };
-  }
-
-  /**
-   * Regenerate the recovery key and activate it at once (vault must be unlocked).
-   * Prefer prepareRecoveryKey() when a person has to save the words first.
-   * @returns {Promise<{ recoveryMnemonic: string }>}
-   */
-  async regenerateRecovery() {
-    const { recoveryMnemonic, commit } = await this.prepareRecoveryKey();
-    await commit();
-    return { recoveryMnemonic };
   }
 
   /** Do these 24 words open this vault's recovery wrap? Reads only, never throws on bad words. */
@@ -425,36 +445,73 @@ export class Vault {
     const wrappedRecovery = await wrapKeyMaterial(newDek, recoveryKek);
     secureWipe(masterKek, recoveryKek);
 
-    let committed = false;
-    const commit = async () => {
-      if (committed) return;
+    let cancelled = false;
+    const drop = () => { cancelled = true; secureWipe(newDek); };
+    const run = async () => {
+      if (cancelled) throw new ValidationError('This rekey was cancelled. Start it again.');
       this._assertUnlocked();
-      committed = true;
-      secureWipe(this._dek);
+      // The service worker saves through its own Vault object. Take in its logins while this key still opens them.
+      await this.mergeRemoteRecords((await this._loadContainer()).records);
+      const old = { dek: this._dek, dekKey: this._dekKey, salt: this._salt, kdfParams: this._kdfParams };
+      const oldEntries = this._entries.map((e) => ({ ...e }));
+      // The cloud may still hold logins under the old key, so keep that key, sealed under
+      // the new one, until CloudSync.rekeyCloud has replaced the cloud copy.
+      const previous = [...await this._previousKeys(), { salt: bytesToBase64(old.salt), dek: bytesToBase64(old.dek) }];
+      const newDekKey = await importAesKey(newDek, false);
+      const sealedPrevious = await encryptJson(previous, newDekKey);
+      const by = await this._deviceId();
+      const nextRecoveryVersion = (Number((await this.storage.get(STORAGE_KEYS.RECOVERY_VERSION))[STORAGE_KEYS.RECOVERY_VERSION]) || 1) + 1;
+      await this.storage.remove([STORAGE_KEYS.BIOMETRIC_CRED_ID, STORAGE_KEYS.BIOMETRIC_WRAPPED]);
+      if (!this._unlocked) { // auto-lock came while we waited. Nothing is changed yet.
+        drop();
+        throw new VaultLockedError();
+      }
       this._dek = newDek;
-      this._dekKey = await importAesKey(newDek, false);
+      this._dekKey = newDekKey;
       this._salt = salt;
       this._kdfParams = kdfParams;
       this._payloadCache.clear(); // force re-encryption of every entry
-      const by = await this._deviceId();
       const ts = nowIso();
       for (const e of this._entries) {
         e.version += 1;
         e.updatedAt = ts;
         e.updatedBy = by;
       }
-      const nextRecoveryVersion = (Number((await this.storage.get(STORAGE_KEYS.RECOVERY_VERSION))[STORAGE_KEYS.RECOVERY_VERSION]) || 1) + 1;
-      await this.storage.remove([STORAGE_KEYS.BIOMETRIC_CRED_ID, STORAGE_KEYS.BIOMETRIC_WRAPPED]);
-      await this.storage.set({
-        [STORAGE_KEYS.VAULT_SALT]: bytesToBase64(salt),
-        [STORAGE_KEYS.KDF_PARAMS]: kdfParams,
-        [STORAGE_KEYS.WRAPPED_BY_MASTER]: wrappedMaster,
-        [STORAGE_KEYS.WRAPPED_BY_RECOVERY]: wrappedRecovery,
-        [STORAGE_KEYS.RECOVERY_VERSION]: nextRecoveryVersion,
-      });
-      await this._persist();
+      try {
+        // Keys and logins go in one write. With two, closing the app in between would leave
+        // logins that the stored key cannot open.
+        await this._persist({
+          [STORAGE_KEYS.VAULT_SALT]: bytesToBase64(salt),
+          [STORAGE_KEYS.KDF_PARAMS]: kdfParams,
+          [STORAGE_KEYS.WRAPPED_BY_MASTER]: wrappedMaster,
+          [STORAGE_KEYS.WRAPPED_BY_RECOVERY]: wrappedRecovery,
+          [STORAGE_KEYS.RECOVERY_VERSION]: nextRecoveryVersion,
+          [STORAGE_KEYS.REKEY_PREVIOUS_KEYS]: sealedPrevious,
+          ...await this._sealedCheck(),
+        });
+      } catch (err) {
+        // Nothing was written, so the stored vault still uses the old key.
+        if (!this._unlocked) { // locked meanwhile: leave no key behind
+          drop();
+          secureWipe(old.dek);
+          throw err;
+        }
+        // Go back to the old key.
+        this._dek = old.dek;
+        this._dekKey = old.dekKey;
+        this._salt = old.salt;
+        this._kdfParams = old.kdfParams;
+        this._entries = oldEntries;
+        this._payloadCache.clear();
+        throw err;
+      }
+      secureWipe(old.dek);
     };
-    const discard = () => { if (!committed) { committed = true; secureWipe(newDek); } };
+    // One run at a time, and never a second one after it worked. After a failure it can be tried again.
+    /** @type {Promise<void>|null} */
+    let running = null;
+    const commit = () => (running ||= run().catch((err) => { running = null; throw err; }));
+    const discard = () => { if (!running) drop(); };
     return { recoveryMnemonic, commit, discard };
   }
 
@@ -467,6 +524,50 @@ export class Vault {
     const { recoveryMnemonic, commit } = await this.prepareRekey(masterPassword);
     await commit();
     return { recoveryMnemonic };
+  }
+
+  /**
+   * Keys from rekeys the cloud has not caught up with yet, oldest first.
+   * @returns {Promise<Array<{ salt: string, dek: string }>>}
+   */
+  async _previousKeys() {
+    const sealed = (await this.storage.get(STORAGE_KEYS.REKEY_PREVIOUS_KEYS))[STORAGE_KEYS.REKEY_PREVIOUS_KEYS];
+    return sealed ? decryptJson(sealed, this._dekKey) : [];
+  }
+
+  /** Salts this vault had before a rekey. A cloud vault with one of these is this vault, not another one. */
+  async previousSalts() {
+    this._assertUnlocked();
+    return (await this._previousKeys()).map((k) => k.salt);
+  }
+
+  /**
+   * Take in cloud records that are still sealed under a key from before a rekey.
+   * Each rekey raised every local version by one. Without those raises, a cloud record with
+   * the higher version is a real change from another device, and wins over our copy.
+   * @param {Array} records
+   */
+  async mergePreviousKeyRecords(records) {
+    this._assertUnlocked();
+    const previous = await this._previousKeys();
+    if (!previous.length) return;
+    const keys = await Promise.all(previous.map((k) => importAesKey(base64ToBytes(k.dek), false)));
+    const by = await this._deviceId();
+    let changed = false;
+    for (const rec of records || []) {
+      if (!rec?.id || !rec.payload) continue;
+      const local = this._entries.find((e) => e.id === rec.id);
+      if (local ? rec.version <= local.version - previous.length : rec.isDeleted) continue;
+      let entry = null;
+      for (const key of keys) entry ||= await this._recordToEntry(rec, {}, key);
+      if (!entry) continue;
+      Object.assign(entry, { version: Math.max(rec.version, local?.version || 0) + 1, updatedAt: nowIso(), updatedBy: by });
+      if (local) Object.assign(local, entry);
+      else this._entries.push(entry);
+      this._payloadCache.delete(rec.id);
+      changed = true;
+    }
+    if (changed) await this._persist();
   }
 
   // ---- CRUD ----
@@ -493,23 +594,25 @@ export class Vault {
     return e ? deepClone(e) : null;
   }
 
-  _checkDuplicateName(siteName, excludeId = null) {
+  /** @param {string} siteName @param {Array<string|null>} [exclude] entry ids that may have this name */
+  _checkDuplicateName(siteName, exclude = []) {
     const trimmed = (siteName || '').trim().toLowerCase();
     if (!trimmed) return;
     const exists = this._entries.some(
-      (e) => !e.isDeleted && e.id !== excludeId && (e.siteName || '').trim().toLowerCase() === trimmed
+      (e) => !e.isDeleted && !exclude.includes(e.id) && (e.siteName || '').trim().toLowerCase() === trimmed
     );
     if (exists) {
       throw new ValidationError('Name already exists');
     }
   }
 
-  _checkDuplicateCredential(domain, username, excludeId = null) {
+  /** @param {string} domain @param {string} username @param {Array<string|null>} [exclude] */
+  _checkDuplicateCredential(domain, username, exclude = []) {
     const normDomain = (domain || '').trim().toLowerCase();
     const normUser = (username || '').trim().toLowerCase();
     if (!normDomain || !normUser) return;
     const exists = this._entries.some(
-      (e) => !e.isDeleted && e.id !== excludeId && 
+      (e) => !e.isDeleted && !exclude.includes(e.id) && 
              (e.domain || '').trim().toLowerCase() === normDomain && 
              (e.username || '').trim().toLowerCase() === normUser
     );
@@ -524,6 +627,7 @@ export class Vault {
     if (this._entries.filter((e) => !e.isDeleted).length >= APP.MAX_ENTRIES) {
       throw new ValidationError(`Maximum of ${APP.MAX_ENTRIES} entries reached`);
     }
+    assertNothingCut(data);
     const entry = createEntry(
       { ...data, displayOrder: data.displayOrder ?? this._entries.length, updatedBy: await this._deviceId() },
       generateUuid,
@@ -534,7 +638,7 @@ export class Vault {
     this._checkDuplicateName(entry.siteName);
     this._checkDuplicateCredential(entry.domain, entry.username);
     this._entries.push(entry);
-    await this._persist();
+    await this._persistOrUndo(new Map([[entry.id, null]]));
     return deepClone(entry);
   }
 
@@ -547,29 +651,41 @@ export class Vault {
     this._assertUnlocked();
     const failed = [];
     const by = await this._deviceId();
+    const before = new Map();
     let added = 0;
     for (let index = 0; index < list.length; index++) {
       try {
         if (this._entries.filter((e) => !e.isDeleted).length >= APP.MAX_ENTRIES) throw new ValidationError(`Maximum of ${APP.MAX_ENTRIES} entries reached`);
+        assertNothingCut(list[index]);
         const entry = createEntry({ ...list[index], displayOrder: list[index].displayOrder ?? this._entries.length, updatedBy: by }, generateUuid, nowIso);
         validateEntry(entry);
         assertFitsInCloud(entry);
-        this._checkDuplicateName(entry.siteName);
         this._checkDuplicateCredential(entry.domain, entry.username);
+        // Browsers name every login after its site, so a second account there has the same name.
+        const nameTaken = this._entries.some((e) => !e.isDeleted && e.siteName.trim().toLowerCase() === entry.siteName.trim().toLowerCase());
+        if (nameTaken && entry.siteName && entry.username) entry.siteName = `${entry.siteName} (${entry.username})`.slice(0, 200);
+        this._checkDuplicateName(entry.siteName);
         this._entries.push(entry);
+        before.set(entry.id, null);
         added++;
       } catch (e) {
         failed.push({ index, message: e?.message || 'unknown error' });
       }
     }
-    if (added) await this._persist();
+    if (added) await this._persistOrUndo(before);
     return { added, failed };
   }
 
-  async updateEntry(id, updates) {
+  /**
+   * @param {string} id
+   * @param {object} updates
+   * @param {{ replaces?: string[] }} [opts] replaces: logins merged into this one. They are deleted in the same save.
+   */
+  async updateEntry(id, updates, { replaces = [] } = {}) {
     this._assertUnlocked();
     const e = this._entries.find((x) => x.id === id && !x.isDeleted);
     if (!e) throw new ValidationError('Entry not found');
+    assertNothingCut(updates);
     const merged = createEntry({ ...e, ...updates, id: e.id, createdAt: e.createdAt, passwordHistory: updates.passwordHistory ?? e.passwordHistory }, generateUuid, nowIso);
     if (e.password && merged.entryType === ENTRY_TYPES.PASSWORD && e.entryType === ENTRY_TYPES.PASSWORD && updates.password !== undefined && updates.password !== e.password) {
       merged.passwordHistory = [{ password: e.password, changedAt: nowIso() }, ...(e.passwordHistory || [])].slice(0, APP.MAX_PASSWORD_HISTORY);
@@ -579,10 +695,16 @@ export class Vault {
     merged.version = e.version + 1;
     validateEntry(merged);
     assertFitsInCloud(merged);
-    this._checkDuplicateName(merged.siteName, id);
-    this._checkDuplicateCredential(merged.domain, merged.username, id);
+    this._checkDuplicateName(merged.siteName, [id, ...replaces]);
+    this._checkDuplicateCredential(merged.domain, merged.username, [id, ...replaces]);
+    const before = new Map([[id, { ...e }]]);
     Object.assign(e, merged);
-    await this._persist();
+    for (const other of this._entries) {
+      if (!replaces.includes(other.id) || other.isDeleted) continue;
+      before.set(other.id, { ...other });
+      tombstone(other, merged.updatedBy);
+    }
+    await this._persistOrUndo(before);
     return deepClone(e);
   }
 
@@ -591,22 +713,24 @@ export class Vault {
     this._assertUnlocked();
     const e = this._entries.find((x) => x.id === id);
     if (!e) throw new ValidationError('Entry not found');
-    tombstone(e, await this._deviceId());
-    await this._persist();
+    const by = await this._deviceId();
+    const before = new Map([[id, { ...e }]]);
+    tombstone(e, by);
+    await this._persistOrUndo(before);
   }
 
   async deleteEntries(ids) {
     this._assertUnlocked();
     const set = new Set(ids);
     const by = await this._deviceId();
-    let changed = false;
+    const before = new Map();
     for (const e of this._entries) {
       if (set.has(e.id) && !e.isDeleted) {
+        before.set(e.id, { ...e });
         tombstone(e, by);
-        changed = true;
       }
     }
-    if (changed) await this._persist();
+    if (before.size) await this._persistOrUndo(before);
   }
 
   /** Mark an entry used (updates lastUsedAt without bumping sync version). */
@@ -620,49 +744,6 @@ export class Vault {
       this._payloadCache.delete(id);
       await this._persist();
     }
-  }
-
-  async reorderEntries(orderUpdates) {
-    this._assertUnlocked();
-    const by = await this._deviceId();
-    for (const { id, displayOrder } of orderUpdates) {
-      const e = this._entries.find((x) => x.id === id);
-      if (e) {
-        e.displayOrder = displayOrder;
-        e.updatedAt = nowIso();
-        e.updatedBy = by;
-        e.version += 1;
-      }
-    }
-    await this._persist();
-  }
-
-  /**
-   * Search across cleartext + decrypted metadata fields.
-   * @param {string} query
-   */
-  search(query) {
-    if (!this._unlocked) return [];
-    const q = String(query || '').trim().toLowerCase();
-    if (!q) return this.getEntries();
-    return this._entries
-      .filter((e) => !e.isDeleted)
-      .filter((e) =>
-        [e.domain, e.siteName, e.nickname, e.username, ...(e.tags || [])]
-          .filter(Boolean)
-          .join(' ')
-          .toLowerCase()
-          .includes(q),
-      )
-      .slice()
-      .sort(entrySort)
-      .map(deepClone);
-  }
-
-  /** All non-deleted passwords (for reuse detection in the generator). */
-  allPasswords() {
-    if (!this._unlocked) return [];
-    return this._entries.filter((e) => !e.isDeleted && e.password).map((e) => e.password);
   }
 
   // ---- Sync surface ----
@@ -786,9 +867,9 @@ export class Vault {
   }
 
   /** @private */
-  async _recordToEntry(rec, info = {}) {
+  async _recordToEntry(rec, info = {}, key = this._dekKey) {
     try {
-      const payload = rec.payload ? await decryptJson(rec.payload, this._dekKey) : {};
+      const payload = rec.payload ? await decryptJson(rec.payload, key) : {};
       // id and domain are sealed inside the payload. A cloud writer can change the clear
       // copies, so the sealed ones win. A swapped payload carries another id and is refused.
       if (payload.id !== undefined && payload.id !== rec.id) return null;
@@ -821,16 +902,43 @@ export class Vault {
    * The service worker opens a new Vault object for every job, all on one storage.
    * Saves go through one line per storage, and each save keeps records that another
    * Vault object wrote after this one loaded, so a sync cannot erase a fresh login.
+   * @param {Record<string, any>} [extra] other keys to store in the same write
    */
-  _persist() {
+  _persist(extra = {}) {
     const prev = persistLines.get(this.storage) || Promise.resolve();
-    const run = prev.then(() => this._persistNow());
+    const run = prev.then(() => this._persistNow(extra));
     persistLines.set(this.storage, run.catch(() => {}));
     return run;
   }
 
+  /**
+   * @private Save, and take the change back when the write fails (disk full, for example). Otherwise
+   * the list shows something that is not saved. Only the changed logins go back: another save may
+   * have worked meanwhile.
+   * @param {Map<string, object|null>} before each changed login as it was, null for a new one
+   */
+  async _persistOrUndo(before) {
+    try {
+      await this._persist();
+    } catch (err) {
+      this._entries = this._entries.filter((e) => before.get(e.id) !== null);
+      for (const e of this._entries) if (before.has(e.id)) Object.assign(e, before.get(e.id));
+      for (const id of before.keys()) this._payloadCache.delete(id);
+      throw err;
+    }
+  }
+
+  /**
+   * @private The line in _persist holds back saves of this window only. A web lock holds back all windows
+   * and the service worker, so none of them can write between our reading and our writing.
+   */
+  async _persistNow(extra) {
+    const locks = globalThis.navigator?.locks;
+    return locks?.request ? locks.request('okey-vault-save', () => this._writeRecords(extra)) : this._writeRecords(extra);
+  }
+
   /** @private */
-  async _persistNow() {
+  async _writeRecords(extra) {
     if (!this._dekKey) throw new VaultLockedError('Cannot persist a locked vault');
     const records = [];
     const liveIds = new Set();
@@ -855,7 +963,13 @@ export class Vault {
     // Entries are never removed from the list (a delete leaves a tombstone), so a record on disk that
     // this object does not know was added by another Vault object. Keep it. If the disk copy is newer
     // than ours, keep that one.
-    const { [STORAGE_KEYS.VAULT_DATA]: onDisk = [] } = await this.storage.get(STORAGE_KEYS.VAULT_DATA);
+    const stored = await this.storage.get([STORAGE_KEYS.VAULT_DATA, STORAGE_KEYS.VAULT_SALT]);
+    // The salt changes only when the vault gets another key or is erased. Saving under our key
+    // would then leave logins that nothing can open.
+    if (!(STORAGE_KEYS.VAULT_SALT in extra) && this._salt && stored[STORAGE_KEYS.VAULT_SALT] !== bytesToBase64(this._salt)) {
+      throw new ValidationError('This vault was changed in another window. Lock OKey, unlock it and try again.');
+    }
+    const onDisk = stored[STORAGE_KEYS.VAULT_DATA] || [];
     const at = new Map(records.map((r, i) => [r.id, i]));
     for (const d of onDisk) {
       if (!d?.id || this._prunedIds.has(d.id)) continue;
@@ -863,7 +977,7 @@ export class Vault {
       const ours = records[at.get(d.id)];
       if ((d.version || 0) > (ours.version || 0)) records[at.get(d.id)] = d;
     }
-    await this.storage.set({ [STORAGE_KEYS.VAULT_DATA]: records });
+    await this.storage.set({ ...extra, [STORAGE_KEYS.VAULT_DATA]: records });
     this._prunedIds.clear();
   }
 
@@ -898,6 +1012,12 @@ function payloadFields(entry) {
 // The cloud rules refuse a sealed payload over 102,400 characters. Base64 makes the
 // payload about 4/3 of the JSON size plus a small header, so stay under with room.
 const MAX_JSON_BYTES = 74_000;
+
+/** createEntry cuts long text without a word, so refuse it first. */
+function assertNothingCut(data) {
+  const problem = tooLong(data);
+  if (problem) throw new ValidationError(problem);
+}
 
 /** Say which field is too long, now, instead of letting every later sync fail. */
 function assertFitsInCloud(entry) {

@@ -3,7 +3,6 @@
  */
 export const MSG = Object.freeze({
   // Vault lifecycle (status is derived from session presence)
-  LOCK_VAULT: 'LOCK_VAULT',
   UNLOCK_VAULT: 'UNLOCK_VAULT',
   GOOGLE_SIGN_IN: 'GOOGLE_SIGN_IN',
 
@@ -19,7 +18,6 @@ export const MSG = Object.freeze({
 
   // Sync
   TRIGGER_SYNC: 'TRIGGER_SYNC',
-  RESCHEDULE_SYNC: 'RESCHEDULE_SYNC',
 
   // Site detection / autofill
   GET_CURRENT_SITE: 'GET_CURRENT_SITE',

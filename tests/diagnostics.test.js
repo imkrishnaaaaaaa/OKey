@@ -29,7 +29,6 @@ test('diagnostics sanitizes codes, tracks sizes, and clears cleanly', async () =
     entryCount: 12,
     settings: { diagnosticsEnabled: true, breachCheckEnabled: false },
   });
-  assert.equal(snap.failedUnlocks, 2);
   assert.equal(snap.entryCount, 12);
   assert.equal(snap.lastSyncErrorCode, 'CONFLICTsecretpassword');
   assert.ok(snap.vaultBytes > 0);

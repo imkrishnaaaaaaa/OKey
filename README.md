@@ -1,6 +1,6 @@
 # OKey
 
-OKey is a zero-knowledge password and 2FA manager built as a Chrome extension (Manifest V3) and a progressive web app (PWA). Both targets share the same encryption core, sync layer, and UI modules.
+OKey is a zero-knowledge password and 2FA manager. It comes as a Chrome extension (Manifest V3), a progressive web app (PWA) and an Android app made with Capacitor. All three share the same encryption core, sync layer, and UI modules.
 
 Version: `2.3.0` (single source across `package.json`, `src/core/constants.js`, and `src/extension/manifest.json`).
 
@@ -11,12 +11,13 @@ Version: `2.3.0` (single source across `package.json`, `src/core/constants.js`, 
 - **Recovery key:** A 24-word BIP-39 recovery key wraps the same DEK for cloud restore and encrypted backups.
 - **Untrusted cloud:** Firestore holds ciphertext plus minimal metadata (`domain`, `folder`, `entryType`, `version`, `isDeleted`, `updatedAt`, `updatedBy`, `displayOrder`, `isPinned`). Each entry also seals `id` and `domain` inside its ciphertext, so tampered metadata cannot swap records.
 - **Extension isolation:** Autofill badges live in a closed shadow root with visibility checks. PIN entry and the login picker run inside cross-origin extension iframes. TOTP codes are computed in the service worker.
+- **Android app:** Fingerprint unlock uses a key in the Android Keystore. When OKey fills in another app, the vault opens on OKey's own lock screen, and the other app gets only the login you pick.
 
 Read [SECURITY.md](SECURITY.md) for the full threat model and disclosure process. Read [docs/architecture.md](docs/architecture.md) for module boundaries and sync details.
 
 ## Run locally
 
-Requirements: Node.js 22 or newer, plus Java 11 or newer only if you want to run the Firestore rules emulator.
+Requirements: Node.js 22 or newer. The Firestore emulator needs Java 11 or newer, and the Android app needs JDK 21 and the Android SDK.
 
 ```bash
 git clone https://github.com/imkrishnaaaaaaa/OKey.git
@@ -55,7 +56,10 @@ Open `http://localhost:8770`. After a rebuild, clear site data in DevTools (`App
 | `npm run build:extension` | Bundles only `dist/extension` |
 | `npm run build:pwa` | Bundles only `dist/pwa` including `sw.js` and `_headers` |
 | `npm run check:contrast` | Checks 10 WCAG 2.2 AA color token pairs |
-| `npm run typecheck` | Runs `tsc --noEmit` across core, content, and PWA/session modules |
+| `npm run typecheck` | Runs `tsc --noEmit` over every file in `src/`. `npm ci` installs TypeScript |
+| `npm run test:local`, `npm run test:android` | Tests in a real browser and on an Android emulator, see `tests/local/README.md` |
+| `npm run android:debug` | Builds the web app and an APK for your own phone, see `docs/android-setup.md` |
+| `npm run progress` | Counts the checkboxes in `BACKLOG.md` and updates the table at its top |
 | `npm run package:extension` | Creates `dist/okey-extension-v2.3.0.zip` |
 | `npm run checksums` | Writes `dist/SHA256SUMS.txt` with SHA-256 hashes for built files |
 | `npm test` | Runs Node unit and UI tests in `tests/*.test.js` |
@@ -69,10 +73,13 @@ src/lib/             Firebase init, auth helpers, cloud sync factory
 src/ui/              Shared shell, routing, component kit, icons
 src/extension/       MV3 service worker, content scripts, picker, popup views
 src/pwa/             PWA entry, service worker, manifest, Cloudflare _headers
-android/             Capacitor Android project (icons, splashes, okey:// deep links)
+android/             Capacitor Android project, with OKey's own Java code
 styles/nebula/       Shared light-only design system CSS
 scripts/             Release, icon, contrast, packaging, and Android setup scripts
-tests/               Unit, UI, and Firestore rules tests
+types/               Browser features the type checker does not know
+tests/               Unit, UI, fake web page, and Firestore rules tests
+tests/local/         Tests in a real browser and on an Android emulator
+docs/store/          Pictures for the Chrome Web Store and Google Play
 ```
 
 ## Pending work

@@ -13,6 +13,7 @@ function tree(root) {
     label: (b) => b.label || '',
     type: (b) => b.type || '',
     visible: (b) => !b.hidden,
+    sameForm: (anchor, b) => b.formOf === anchor,
   };
 }
 const btn = (label, over = {}) => ({ button: true, label, type: 'button', ...over });
@@ -50,7 +51,7 @@ test('2FA code step: "Next" wins over "Try another way"', () => {
 
 test('a plain form: the submit button is found even with an odd label', () => {
   const pw = { kind: 'input' };
-  const go = btn('→', { type: 'submit' });
+  const go = btn('→', { type: 'submit', formOf: pw });
   assert.equal(findSubmitButton(pw, tree({ kids: [pw, go] })), go);
 });
 
@@ -73,4 +74,32 @@ test('buttons OKey must never press for the user are skipped', () => {
 test('no login button anywhere: null, so the caller falls back to one Enter key press', () => {
   const pw = { kind: 'input' };
   assert.equal(findSubmitButton(pw, tree({ kids: [pw, btn('Help')] })), null);
+});
+
+test('an icon button beside the box is never pressed, the real login button further up is', () => {
+  // A <button> with no type attribute reports type "submit", so the type alone proves nothing.
+  for (const label of ['Toggle password visibility', 'Clear', 'Reveal', 'Open menu', 'Close', '', '\u00d7', '\u{1F441}']) {
+    const pw = { kind: 'input' };
+    const icon = btn(label, { type: 'submit' });
+    const go = btn('Sign in');
+    assert.equal(findSubmitButton(pw, tree({ kids: [{ kids: [pw, icon] }, go] })), go, JSON.stringify(label));
+  }
+});
+
+test('a page with no login button presses nothing, however many other buttons it has', () => {
+  const pw = { kind: 'input' };
+  const root = { kids: [{ kids: [pw] }, btn('Open menu', { type: 'submit' }), btn('', { type: 'submit' }), btn('Delete', { type: 'submit' })] };
+  assert.equal(findSubmitButton(pw, tree(root)), null);
+});
+
+test('a submit button with other wording is pressed only when it belongs to the box\'s own form', () => {
+  const pw = { kind: 'input' };
+  const enter = btn('Enter the site', { type: 'submit', formOf: pw });
+  assert.equal(findSubmitButton(pw, tree({ kids: [{ kids: [pw, btn('Toggle password', { type: 'submit', formOf: pw })] }, enter] })), enter);
+});
+
+test('two unknown submit buttons in one form: OKey does not guess', () => {
+  const pw = { kind: 'input' };
+  const root = { kids: [pw, btn('Weiter', { type: 'submit', formOf: pw }), btn('Abbrechen', { type: 'submit', formOf: pw })] };
+  assert.equal(findSubmitButton(pw, tree(root)), null);
 });

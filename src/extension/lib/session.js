@@ -38,6 +38,7 @@ export async function hardenSession() {
  * @param {number} autoLockSeconds
  */
 export async function cacheDek(dekBytes, autoLockSeconds) {
+  /** @type {Record<string, any>} */
   const sStore = await chrome.storage.local.get('okey_settings');
   const settings = sStore['okey_settings'] || {};
 
@@ -54,9 +55,11 @@ export async function cacheDek(dekBytes, autoLockSeconds) {
 
 /** Extend the session lock timer for any activity. */
 export async function touchSession() {
+  /** @type {Record<string, any>} */
   const sStore = await chrome.storage.local.get('okey_settings');
   const settings = sStore['okey_settings'] || {};
 
+  /** @type {Record<string, any>} */
   const s = await chrome.storage.session.get([K.DEK, K.EXPIRY]);
   if (!s[K.DEK]) return false;
 
@@ -85,14 +88,15 @@ export const touchPageSession = () => touchSession();
 /**
  * Return the cached DEK bytes if still valid, else null.
  * By default touches (extends) the expiry — pass `{ touch:false }` from
- * background paths (periodic sync) so housekeeping never keeps the vault alive
- * (revamp H7).
+ * background paths (periodic sync) so housekeeping never keeps the vault alive.
  * @returns {Promise<Uint8Array|null>}
  */
 export async function getCachedDek({ touch = true } = {}) {
+  /** @type {Record<string, any>} */
   const sStore = await chrome.storage.local.get('okey_settings');
   const settings = sStore['okey_settings'] || {};
 
+  /** @type {Record<string, any>} */
   const s = await chrome.storage.session.get([K.DEK, K.EXPIRY]);
   if (!s[K.DEK]) return null;
 
@@ -118,6 +122,7 @@ export async function getCachedDek({ touch = true } = {}) {
 }
 
 export async function checkAndClearSessionIfExpired() {
+  /** @type {Record<string, any>} */
   const s = await chrome.storage.session.get([K.DEK, K.EXPIRY]);
   if (!s[K.DEK]) return true;
 
@@ -150,7 +155,7 @@ export async function setPopupOpen(open) {
   else await chrome.storage.session.remove(K.POPUP_OPEN);
 }
 export async function isPopupOpen() {
-  const v = (await chrome.storage.session.get(K.POPUP_OPEN))[K.POPUP_OPEN];
+  const v = Number((await chrome.storage.session.get(K.POPUP_OPEN))[K.POPUP_OPEN]);
   // Treat a stale flag (>30s without heartbeat) as closed.
   return !!v && Date.now() - v < 30_000;
 }

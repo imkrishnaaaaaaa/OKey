@@ -1,28 +1,104 @@
 # OKey Backlog
 
-This is the single list of all pending work items for OKey. It combines open items from `HANDOFF.md`, `todo.md`, `revamp.md`, and `checklist.md`.
+This is the single list of all pending work items for OKey. The findings of the last code review are in [review.md](review.md), with their own progress.
 
-Status date: `2026-12-21`. Active branch: `krishna/new-release` (created from commit `6e23761`, which already contains the 2026-12-19 autofill fixes).
+Status date: `2026-12-24`. Active branch: `krishna/new-release`.
 
 ---
 
 ## Progress
 
-Last counted on `2026-12-21`. Counts exclude section 6 (out of scope).
+<!-- progress:start (npm run progress writes this part) -->
+| Section | Progress | | Done | Open |
+|---|---|---:|---:|---:|
+| Work list for 2026-12-24, part 1 (offline code work) | `####################` | 100% | 12 | 0 |
+| Work list for 2026-12-24, part 2 (web app and Android app) | `####################` | 100% | 17 | 0 |
+| Work list for 2026-12-24, part 3 (real tests, two features, new look) | `##################..` | 90% | 9 | 1 |
+| 1. Needs owner involvement (manual tests, console, decisions) | `####................` | 21% | 5 | 18 |
+| 2. Milestone 1 remaining (security and trust) | `##########..........` | 50% | 1 | 1 |
+| 3. Milestone 2 (PWA and Android / Capacitor release) | `######..............` | 33% | 3 | 6 |
+| 5. Engineering and cleanup | `####################` | 100% | 2 | 0 |
+| Done on 2026-12-21 | `####################` | 100% | 30 | 0 |
+| **Total** | `###############.....` | 75% | 79 | 26 |
+<!-- progress:end -->
 
-| Section | Done | Pending | Total |
-|---|---:|---:|---:|
-| Done on 2026-12-21 (all batches) | 30 | 0 | 30 |
-| 1. Needs owner involvement | 0 | 22 (+8 sub-checks) | 22 (30 boxes) |
-| 2. Milestone 1 remaining | 0 | 2 | 2 |
-| 3. Milestone 2 (PWA and Android) | 1 | 8 | 9 |
-| 4. Milestone 3 (premium extras) | 0 | 0 | 0 |
-| 5. Engineering and cleanup | 1 | 1 | 2 |
-| **Total (top-level items)** | **32 (49%)** | **33 (51%)** | **65** |
-| **Total (all checkboxes)** | **32 (44%)** | **41 (56%)** | **73** |
+The open items need a real phone, one of your accounts, or a decision by you.
 
-All offline code-level items that need no browser, localhost socket, Android SDK, or owner accounts/keys are done.
-Why not 75% yet: 75% is 48 of 64 items. The remaining 35 items need a real browser, localhost rules-emulator run, Android/Cloudflare/store accounts, or your decisions (I will not mark unfinished items done).
+---
+
+## Work list for 2026-12-24, part 1 (offline code work)
+
+All of this runs on the work laptop with the network blocked: no browser, no account, no download. An item is ticked only when its tests have run and passed.
+
+**A. Fix bugs**
+
+- [x] 1. Rekey never loses a login that another device saved, and survives a crash half way.
+- [x] 2. Auto-submit never presses an eye, clear, menu or unnamed icon button.
+- [x] 3. Split code boxes: stop asking for the secret again and again when the code length does not match.
+
+**B. Autofill and types**
+
+- [x] 4. Find login boxes inside open shadow DOM, and boxes that become login boxes after the page has loaded.
+- [x] 5. Run the real `content.js` against fake login pages in tests.
+- [x] 6. Type-check every file in `src/` (133 errors at the start).
+
+**C. Tests and review**
+
+- [x] 7. Tests for the Vault health and Diagnostics screens, with slow and failed states.
+- [x] 8. Broken and odd files for every importer and for backup restore.
+- [x] 9. Second review of the vault, sync and biometric code, with proven problems fixed.
+
+**D. Finish**
+
+- [x] 10. Contrast and Firestore rules checks in GitHub Actions.
+- [x] 11. Correct old facts in `HANDOFF.md` and `BACKLOG.md`, and keep one test list for the personal laptop.
+- [x] 12. Run every check again.
+
+---
+
+## Work list for 2026-12-24, part 2 (web app and Android app)
+
+Checked with unit tests at first. Part 3 then ran it in a test browser and on an Android 16 emulator. The checks on a real phone and a real website are in [HANDOFF.md](HANDOFF.md), sections B and D of the manual test plan.
+
+**A. Web app (PWA)**
+
+- [x] 1. Auto-lock follows the clock, so a phone or laptop that slept for hours is locked when it wakes (`src/ui/idle.js`).
+- [x] 2. The first visit no longer reloads by itself while the user types, an update in one tab leaves the others alone, and an app that stays open looks for updates every hour (`src/pwa/lib/pwa-ux.js`).
+- [x] 3. A copied password is also cleared when the user was in another tab at that moment (`src/ui/kit.js`).
+- [x] 4. The offline, install and update bars push the page down. Before, they covered the Add and Settings buttons (`src/pwa/app.css`).
+- [x] 5. OKey asks the browser to keep the vault when the disk is full.
+- [x] 6. iPhone and iPad users see how to install, because Safari has no install button.
+- [x] 7. A vault that was made offline can be connected with email and password in Settings. Before, only Google was offered there.
+- [x] 8. Tablets can turn the installed app, themed home screens get a one colour icon, and a file that is missing offline no longer turns into the app page.
+
+**B. Android app**
+
+- [x] 9. Backups, exports, recovery words and attachments are saved through the phone's "Save as" screen. A web download does nothing in an Android app, and OKey said "saved" anyway.
+- [x] 10. Copied secrets are hidden from the clipboard preview and cleared by the phone, also after the app was in the background.
+- [x] 11. No screenshots, an empty preview in recent apps, no copy of the vault to a new phone, no vault key in web storage, and no plugin calls in the phone's log.
+- [x] 12. Google sign-in through the phone's account chooser, because Google refuses its web page inside an app.
+- [x] 13. Back minimizes the app instead of closing it, and goes to the list from a screen that a link opened.
+- [x] 14. No service worker inside the app. It would keep showing the old version after an update.
+- [x] 15. Dark status bar icons on the light screens, room for the camera notch on older phones, and a themed icon.
+- [x] 16. The version comes from `package.json`, and the release build signs itself when the signing file exists outside the repo.
+- [x] 17. GitHub Actions builds the debug APK on every push.
+
+---
+
+## Work list for 2026-12-24, part 3 (real tests, two features, new look)
+
+- [x] 1. Fill in other Android apps: "Fill with OKey" under login boxes, OKey's own lock screen, and a remembered choice per app (`OKeyAutofillService.java`, `LoginForm.java`, `src/pwa/views-autofill.js`).
+- [x] 2. Read 2FA QR codes with the phone's camera, and from a picture on every device (`src/pwa/lib/qr-reader.js`).
+- [x] 3. The Android project moved to Capacitor 9 and Gradle 9.8, with the first full build and a signed release build.
+- [x] 4. Tests in a real browser against a local fake Firebase, no account needed (`tests/local/`).
+- [x] 5. Tests on an Android 16 emulator: sync, saving files, fingerprint, Back, links, clipboard and filling another app.
+- [x] 6. Bugs these tests found: "Delete account" did nothing when pressed, the sync icon turned forever, and a user name box known only by `autocomplete="username"` stayed empty.
+- [x] 7. A new icon set with one line weight, icons in Settings, and calm letter tiles.
+- [x] 8. New motion: the orb is a dial that opens, screens move in the direction you go, nothing loops while idle. 60 pictures a second with the processor slowed 4 times.
+- [x] 9. A new app icon for the extension, the web app and Android, drawn by `scripts/render-icons.mjs`.
+- [ ] 10. Findings of [review.md](review.md): 41 of 45 are fixed and wait for the reviewer. N15, N16, S2 (language functions) and S13 need a decision or an upload, see "Decisions that are open" in [HANDOFF.md](HANDOFF.md).
+
+Known limit: OKey does not offer to save a new login that you type in another Android app.
 
 ---
 
@@ -46,15 +122,8 @@ Why not 75% yet: 75% is 48 of 64 items. The remaining 35 items need a real brows
 ## 1. Needs owner involvement (manual tests, console, decisions)
 
 ### Autofill & Brave/Chrome check (full plan in [HANDOFF.md](HANDOFF.md) > Complete Manual Test Plan)
-- [ ] Build (`npm run build`), reload `dist/extension` on `chrome://extensions` / `brave://extensions`, and test with a login saved as `google.com` that has a TOTP secret:
-  - [ ] Open `accounts.google.com` while locked: lock icon shows, clicking asks for PIN.
-  - [ ] Unlocked, single click fills email and presses Next (not Forgot email).
-  - [ ] Password page fills password and presses Next (not Forgot password).
-  - [ ] 2-Step Verification code page fills code and presses Next (not Try another way).
-  - [ ] All three steps finish within 60 seconds.
-  - [ ] A site with six one-digit code boxes shows no lock icon and fills one digit per box during a fill session.
-  - [ ] A login form whose Sign in button starts disabled waits up to 1.5 seconds, then presses it.
-  - [ ] A cookie banner with "Accept and continue" is never pressed.
+- [x] Run the "First steps on the personal laptop" in [HANDOFF.md](HANDOFF.md) (three installs that need the network). **Done 2026-12-24:** packages installed, Chrome type definitions on (0 errors), Capacitor on version 9 everywhere.
+- [ ] Build, reload `dist/extension` on `chrome://extensions` or `brave://extensions`, and go through the "Autofill Check List" in [HANDOFF.md](HANDOFF.md).
 - [ ] Run the extra checks added in [HANDOFF.md](HANDOFF.md) (LeetCode badge/unlock/auto-submit, reload guard, auto-detect & wildcard domains, 30-char cap, 32 KB attachment download, HIBP CORS #17, Rekey offline -> online retry, 1Password CSV without `OTPAuth`, Android APK sideload & `okey://` deep links, `Tab`/`Esc` focus trap).
 
 ### Real account and device verification
@@ -64,13 +133,13 @@ Why not 75% yet: 75% is 48 of 64 items. The remaining 35 items need a real brows
 - [ ] **Rekey flow live:** Test with a throwaway account and confirm a second device restores with the new 24 words.
 - [ ] **Google sign-in inside extension:** Test after adding the OAuth Client ID below.
 - [ ] **Autofill on ServiceNow and multi-match pages:** Check real sites with two saved logins on one host.
-- [ ] **Clipboard clear after popup closes:** Verify the worker offscreen document clears the clipboard.
+- [x] **Clipboard clear after popup closes:** Verify the worker offscreen document clears the clipboard. **Done 2026-12-24:** passes in a real browser (`tests/local/extension.test.mjs`). A packed extension is still B8 in review.md.
 - [ ] **Phones and touch:** Verify long press, coarse pointer targets, and PWA install on real hardware.
-- [ ] **F60 screenshots:** Capture popup and phone screenshots if further design polish is needed.
+- [x] **F60 screenshots:** Capture popup and phone screenshots if further design polish is needed. **Done 2026-12-24:** `tests/local/screens.mjs` takes them.
 
 ### Firebase and Google Cloud console (owner only)
 - [ ] Create Firestore database (production mode, region `asia-south1`) if not created yet.
-- [ ] Run `npm run test:rules` (needs Java 11+) and publish the updated `firestore.rules` (now allows owner `delete` on `/users/{uid}`).
+- [ ] Publish the updated `firestore.rules`. The emulator tests passed 10 of 10 on 2026-12-24.
 - [ ] Enable Google and Email/Password under Authentication and add the PWA domain to Authorized domains.
 - [ ] Restrict the browser web API key to `localhost:*`, the PWA domain, and `chrome-extension://fmegecgpmghgnlbjfanplfnmeoodkcpk/*` with Identity Toolkit, Token Service, and Cloud Firestore APIs only.
 - [ ] Optional later: enable Firebase App Check.
@@ -78,30 +147,29 @@ Why not 75% yet: 75% is 48 of 64 items. The remaining 35 items need a real brows
 - [ ] Delete throwaway test accounts from Authentication > Users after testing.
 
 ### Repo and branch decisions
-- [ ] Review, commit, and push the 2026-12-21 changes on `krishna/new-release` (only when you decide to).
-- [ ] Decide on `krishna/backup/pwa-july-local` (commit `cbca596` mobile bottom nav from July): port the idea into `src/pwa/app.js` or delete the branch.
-- [ ] Replace `[REPLACE_WITH_SECURITY_EMAIL]` in `SECURITY.md` with your real private contact email.
-- [ ] Check whether `background` clipboard clear permission (`clipboardRead` declined) stays as-is.
-- [ ] Decide whether to keep `dist/extension` bundle size checked in CI (900 KB cap is already added in `.github/workflows/ci.yml`).
+- [ ] Review, commit, and push the 2026-12-24 changes on `krishna/new-release` (only when you decide to).
+- [x] Decide on `krishna/backup/pwa-july-local` (commit `cbca596` mobile bottom nav from July): port the idea into `src/pwa/app.js` or delete the branch. **Done 2026-12-24:** dropped. It was a menu for the old Google Sheets version, and every button in it exists today except the removed dashboard. The branch label is deleted, the commit stays in `before-final`.
+- [ ] Replace `[REPLACE_WITH_SECURITY_EMAIL]` in `SECURITY.md` with your real private contact email. (On hold, decided 2026-12-24.)
+- [x] Check whether `background` clipboard clear permission (`clipboardRead` declined) stays as-is. **Done 2026-12-24:** it stays declined.
 
 ---
 
 ## 2. Milestone 1 remaining (security and trust)
 
-- [ ] **Sticky header badge trade-off:** Revisit only if real sites trigger false covered-badge refusals under sticky headers.
-- [ ] **Playwright / real-browser UI test for new flows:** Verify Vault health, breach check, password history, Rekey modal, Device list modal, Delete account modal, biometric unlock, diagnostics, item types, and PWA install/update banners in a real browser (keyboard Tab/Esc trap, focus return, double clicks).
+- [ ] **Sticky header badge trade-off:** Revisit only if real sites trigger false covered-badge refusals under sticky headers. (On hold, decided 2026-12-24.)
+- [x] **Playwright / real-browser UI test for new flows:** Verify Vault health, breach check, password history, Rekey modal, Device list modal, Delete account modal, biometric unlock, diagnostics, item types, and PWA install/update banners in a real browser (keyboard Tab/Esc trap, focus return, double clicks). **Done 2026-12-24:** 14 web app and 8 extension tests, `npm run test:local`.
 
 ---
 
 ## 3. Milestone 2 (PWA and Android / Capacitor release)
 
 - [ ] **Cloudflare Pages deploy:** Guide ready (`docs/cloudflare-pages.md`). Still open: deploy `dist/pwa` (`okey.pages.dev`) and verify `_headers` in live response headers.
-- [ ] **Store-grade manifest screenshots:** Add real desktop/mobile `screenshots` and optional monochrome icon to `src/pwa/manifest.webmanifest` (the `id`, `lang`, `dir`, `display_override`, `launch_handler`, and `shortcuts` fields are done).
+- [x] **Store-grade manifest screenshots:** Add real desktop/mobile `screenshots` to `src/pwa/manifest.webmanifest`. Everything else in it is done. **Done 2026-12-24:** three pictures in `src/pwa/icons/`.
 - [x] **Capacitor Android scaffold:** Installed `@capacitor/core`, `@capacitor/app`, `@capacitor/cli`, and `@capacitor/android`; ran `node scripts/setup-android.mjs --init`; added `okey://` deep-link intent filter and `android:allowBackup="false"` in `android/app/src/main/AndroidManifest.xml`; set `versionName "2.3.0"`; switched wrapper to cached `gradle-8.14.3-bin.zip`; built debug APK (`android/app/build/outputs/apk/debug/app-debug.apk`, 5.4 MB).
-- [ ] **Signed APK and AAB:** Debug APK is built with 26 custom OKey launcher icons & splashes (`#F5F5F7`, `android/app/build/outputs/apk/debug/app-debug.apk`). Still open: sideload test on a real phone (see [HANDOFF.md](HANDOFF.md) section B), and signed release APK/AAB with keystore outside git.
-- [ ] **Native secure storage and biometrics:** Adapter hook (`selectSecureStorage`) ready in `src/pwa/lib/native-bridge.js`. Still open: install/wire Android Keystore and `BiometricPrompt` plugins in the Capacitor project.
-- [ ] **Store documents and assets:** Drafts written (`LICENSE`, `docs/privacy.md`, `docs/terms.md`). Still open: replace placeholders, add store screenshots and feature graphic.
-- [ ] **Chrome Web Store pack:** Zip script (`scripts/package-extension.mjs`) and draft (`docs/chrome-web-store.md`) done. Still open: screenshots and Web Store upload.
+- [ ] **Signed APK and AAB:** Both build, tested with a throwaway key, and the app passes 10 tests on an Android 16 emulator. Still open: your own signing key ([docs/android-setup.md](docs/android-setup.md)) and a test on a real phone ([HANDOFF.md](HANDOFF.md) section B).
+- [x] **Native secure storage and biometrics:** `OKeyNativePlugin.java` seals the vault key with an Android Keystore key that works only after a strong fingerprint or face check (Android 11 and newer, older phones keep the PIN). The check on a real phone is part of the sideload test below.
+- [ ] **Store documents and assets:** Drafts written (`LICENSE`, `docs/privacy.md`, `docs/terms.md`). The pictures are in `docs/store/`. Still open: replace the placeholders.
+- [ ] **Chrome Web Store pack:** Zip script (`scripts/package-extension.mjs`) and draft (`docs/chrome-web-store.md`) done. Pictures: `docs/store/chrome-*.png`. Still open: the upload.
 - [ ] **Google Play pack:** Draft (`docs/google-play.md`) done. Still open: AAB, data safety form, content rating, privacy policy URL, and store listing upload.
 - [ ] **Ship order:** Sideload APK first for testing, then publish to Google Play.
 
@@ -116,7 +184,7 @@ All code-level Milestone 3 items are completed in the third batch below. Live de
 ## 5. Engineering and cleanup
 
 - [x] **Re-run `npm run test:rules` in CI or locally:** Verified `10 / 10` pass on Firestore emulator (`demo-okey`), including owner `delete` on `/users/{uid}` and `/users/{uid}/devices/{deviceId}` (after fixing bogus `POST` in `tests/rules/firestore-rules.test.mjs`).
-- [ ] **Clean up old planning docs:** Once confirmed you no longer need separate `todo.md`, `revamp.md`, `checklist.md`, or `HANDOFF.md` history, archive or trim them.
+- [x] **Clean up old planning docs:** Once confirmed you no longer need separate `todo.md`, `revamp.md`, `checklist.md`, or `HANDOFF.md` history, archive or trim them. **Done 2026-12-24:** `todo.md`, `revamp.md` and `checklist.md` are removed. Their open points were already here.
 
 ---
 
@@ -170,6 +238,6 @@ All code-level Milestone 3 items are completed in the third batch below. Live de
 - [x] Enabled TypeScript `checkJs` on `src/core/**/*.js`, `src/ui/route.js`, and `src/pwa/lib/native-bridge.js` (`tsconfig.json`, `npm run typecheck`, 0 errors). Also added entry attachment upload/download UI (`views-vault.js`, 32 KB max) and drafted `LICENSE`, `docs/privacy.md`, `docs/terms.md`, `docs/chrome-web-store.md`, and `docs/google-play.md`.
 - [x] Added offline PWA + Android prep: `src/pwa/lib/native-bridge.js` (deep links, hardware Back button, secure storage hook, `tests/native-bridge.test.js`), `sw.js` maskable icon caching, standalone mobile meta tags in `src/pwa/index.html`, `capacitor.config.json`, `scripts/setup-android.mjs`, `docs/android-setup.md`, and `docs/cloudflare-pages.md`.
 
-### Review fixes on 2026-12-21 (`review.md`)
+### Review fixes on 2026-12-21 ([old review](docs/archive/review-2026-12-21.md))
 
-Fixed 26 of 28 findings from `review.md` (all 6 must-do, 13/14 worth-noticing, 7/8 worth-mentioning; 18/28 verified directly by tests). Added `tests/review-fixes.test.js` (`505/505` unit tests pass, `10/10` rules emulator tests pass, expanded `tsc --noEmit` 0 errors, Playwright Chromium `16/16` pass, 26 custom OKey Android icons/splashes rendered, Android debug APK rebuilt). Remaining: #17 (`host_permissions` after live Chrome CORS check) and #28 (remaining UI files in `tsconfig.json`).
+Fixed 26 of 28 findings (all 6 must-do, 13/14 worth-noticing, 7/8 worth-mentioning; 18/28 verified directly by tests). Added `tests/review-fixes.test.js` (`505/505` unit tests pass, `10/10` rules emulator tests pass, expanded `tsc --noEmit` 0 errors, Playwright Chromium `16/16` pass, 26 custom OKey Android icons/splashes rendered, Android debug APK rebuilt). Remaining: #17 (`host_permissions` after live Chrome CORS check). #28 was finished on 2026-12-24.

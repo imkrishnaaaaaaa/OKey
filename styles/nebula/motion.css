@@ -1,31 +1,25 @@
 /* ============================================================================
- * OKEY 2.2 — MOTION SYSTEM
- * Springs for entrances, glide for transitions, expressive micro-interactions.
+ * OKEY MOTION
+ * Motion says what happened: where you went, what changed, what worked.
+ * Only transform and opacity move, so a cheap phone keeps up. Nothing loops while idle.
  * ==========================================================================*/
 
-/* ---- View transitions: soft rise + de-blur ---- */
-@keyframes nb-view-in {
-  from { opacity: 0; transform: translateY(16px) scale(.975); filter: blur(7px); }
-  60% { filter: blur(0); }
-}
+/* ---- Screens: deeper comes from the right, back from the left. Header and footer stay put. ---- */
+@keyframes nb-view-in { from { opacity: 0; transform: translateX(var(--from-x, 0)) translateY(var(--from-y, 6px)); } }
 .nb-view { animation: nb-view-in var(--dur-view) var(--glide) both; }
+.nb-view.nb-deeper { --from-x: 22px; --from-y: 0; }
+.nb-view.nb-back { --from-x: -22px; --from-y: 0; }
+.nb-appear { animation: nb-fade var(--dur-med) ease-out both; }
 
-/* ---- Staggered list rows (cap the cascade at 12) ---- */
-@keyframes nb-row-in {
-  from { opacity: 0; transform: translateY(8px); }
-}
-.nb-stagger > * {
-  animation: nb-row-in var(--dur-med) var(--spring) both;
-}
-.nb-stagger > *:nth-child(1) { animation-delay: 0ms; }
-.nb-stagger > *:nth-child(2) { animation-delay: 40ms; }
-.nb-stagger > *:nth-child(3) { animation-delay: 80ms; }
-.nb-stagger > *:nth-child(4) { animation-delay: 120ms; }
-.nb-stagger > *:nth-child(5) { animation-delay: 160ms; }
-.nb-stagger > *:nth-child(6) { animation-delay: 200ms; }
-.nb-stagger > *:nth-child(7) { animation-delay: 240ms; }
-.nb-stagger > *:nth-child(8) { animation-delay: 280ms; }
-.nb-stagger > *:nth-child(n+9):nth-child(-n+12) { animation-delay: 320ms; }
+/* ---- Rows of a list, the first time it is shown. Searching does not play it again. ---- */
+@keyframes nb-row-in { from { opacity: 0; transform: translateY(8px); } }
+.nb-stagger > * { animation: nb-row-in var(--dur-view) var(--glide) both; }
+.nb-stagger > *:nth-child(2) { animation-delay: 22ms; }
+.nb-stagger > *:nth-child(3) { animation-delay: 44ms; }
+.nb-stagger > *:nth-child(4) { animation-delay: 66ms; }
+.nb-stagger > *:nth-child(5) { animation-delay: 88ms; }
+.nb-stagger > *:nth-child(6) { animation-delay: 110ms; }
+.nb-stagger > *:nth-child(n+7) { animation-delay: 132ms; }
 
 /* ---- Segmented PIN cells ---- */
 .nb-pin-group { display: flex; justify-content: center; gap: 10px; }
@@ -61,7 +55,7 @@
 /* sequential pulse on successful unlock */
 .nb-pin-cell.pulse { animation: nb-pulse-cell .32s var(--spring); }
 @keyframes nb-pulse-cell {
-  40% { transform: scale(1.14); box-shadow: 0 0 0 6px rgba(123, 104, 238, 0.18); border-color: var(--accent); }
+  40% { transform: scale(1.06); }
 }
 
 /* wrong-PIN shake */
@@ -73,28 +67,18 @@
   75% { transform: translateX(5px); }
 }
 
-/* ---- Rolling digits for TOTP codes & counters ---- */
-.nb-roll {
-  display: inline-block;
-  animation: nb-roll .38s var(--spring);
-  font-variant-numeric: tabular-nums;
-}
-@keyframes nb-roll {
-  from { opacity: .25; transform: translateY(42%) rotateX(35deg); }
-}
+/* ---- A 2FA code that changed. Never on the same code. ---- */
+.nb-roll { display: inline-block; font-variant-numeric: tabular-nums; animation: nb-roll var(--dur-view) var(--glide); }
+@keyframes nb-roll { from { opacity: 0; transform: translateY(38%); } }
 
-/* ---- Unlock success flare ---- */
-@keyframes nb-flare {
-  30% { box-shadow: 0 0 0 8px rgba(123, 104, 238, 0.12), 0 0 60px rgba(123, 104, 238, 0.25); }
-}
-.nb-flare { animation: nb-flare .7s var(--glide); }
+/* ---- Copy turns into a check mark, then back ---- */
+@keyframes nb-swap { from { opacity: 0; transform: scale(.6); } }
+.nb-icon-btn.nb-done { color: var(--nb-success); }
+.nb-icon-btn.nb-done svg, .nb-icon-btn.nb-swap svg { animation: nb-swap var(--dur-med) var(--glide); }
 
-/* ---- Logo bloom (auth/welcome hero) ---- */
-@keyframes nb-bloom {
-  from { opacity: 0; transform: scale(.6) rotate(-8deg); filter: blur(6px); }
-  60% { filter: blur(0); }
-}
-.nb-bloom { animation: nb-bloom .7s var(--spring) both; }
+/* ---- Welcome: the orb arrives once ---- */
+@keyframes nb-bloom { from { opacity: 0; transform: translateY(10px) scale(.9); } }
+.nb-bloom { animation: nb-bloom 600ms var(--glide) both; }
 
 /* ---- Breathing glow for the sync dot only ---- */
 @keyframes nb-breathe {
@@ -108,10 +92,10 @@
 
 /* ---- Tour slide transitions ---- */
 @keyframes nb-slide-next {
-  from { opacity: 0; transform: translateX(36px); }
+  from { opacity: 0; transform: translateX(28px); }
 }
 @keyframes nb-slide-prev {
-  from { opacity: 0; transform: translateX(-36px); }
+  from { opacity: 0; transform: translateX(-28px); }
 }
 .nb-slide-next { animation: nb-slide-next var(--dur-view) var(--glide) both; }
 .nb-slide-prev { animation: nb-slide-prev var(--dur-view) var(--glide) both; }

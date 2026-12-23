@@ -211,7 +211,7 @@ test('import says how many rows were skipped and why, and cannot be started twic
   app.find((n) => n.tag === 'button' && n.textContent === 'From file…').click();
   await flush();
   const file = dom.body.find((n) => n.tag === 'input' && n.attrs.type === 'file');
-  const csv = 'name,url,username,password\nok1,https://a.com,u,p\nok1,https://b.com,u,p\nok2,https://c.com,u,p\n';
+  const csv = 'name,url,username,password\nok1,https://a.com,u,p\nok1 again,https://a.com,u,p\nok2,https://c.com,u,p\n';
   file.files = [{ text: async () => csv }];
   const go = dom.body.find((n) => n.tag === 'button' && n.children.some((c) => c.text === 'Import'));
   go.click(); go.click();
@@ -219,7 +219,7 @@ test('import says how many rows were skipped and why, and cannot be started twic
   assert.equal(adds, 1, 'the file was imported once');
   const textOf = (n) => (n.text ?? n.textContent ?? '') + (n.children || []).map(textOf).join('');
   const toasts = dom.body.findAll((n) => n.className?.startsWith?.('nb-toast ')).map(textOf);
-  assert.ok(toasts.some((t) => /Imported 2 of 3/.test(t) && /1 skipped/.test(t) && /Name already exists/.test(t)), toasts.join(' | '));
+  assert.ok(toasts.some((t) => /Imported 2 of 3/.test(t) && /1 skipped/.test(t) && /domain and username already exists/.test(t)), toasts.join(' | '));
 });
 
 test('a login row is a plain div: one real button opens the login, copy buttons are siblings, and the keyboard opens it', async () => {

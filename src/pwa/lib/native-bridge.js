@@ -8,14 +8,6 @@ import { viewFromHash } from '../../ui/route.js';
 
 const ALLOWED_DEEP_LINK_SCHEMES = new Set(['okey:', 'https:', 'http:']);
 
-export function isNativeApp(win = globalThis) {
-  try {
-    return !!win?.Capacitor?.isNativePlatform?.();
-  } catch {
-    return false;
-  }
-}
-
 /**
  * Convert a deep-link URL (for example `okey://health` or
  * `https://okey.pages.dev/#/item/abc`) into a safe internal route, or null.
@@ -45,8 +37,9 @@ export function parseDeepLink(rawUrl) {
 
 /**
  * Hook the Android hardware Back button when Capacitor App plugin exists.
- * Priority: close open modal -> exit when locked -> navigate back -> exit on home screen.
- * @param {{ Capacitor?: any, isModalOpen?: () => boolean, closeModal?: () => void, isUnlocked?: () => boolean, getHash?: () => string, onBack?: () => void, onExit?: () => void }} opts
+ * Priority: close open modal -> minimize when locked -> navigate back -> minimize on home screen.
+ * Minimize, not exit: leaving while the 24 words are on screen must not lose them. Auto-lock keeps running.
+ * @param {{ Capacitor?: any, isModalOpen?: () => boolean, closeModal?: () => void, isUnlocked?: () => boolean, getHash?: () => string, onBack?: () => void, onHome?: () => void, onLeave?: () => void }} opts
  */
 export function bindNativeBackButton({
   Capacitor = globalThis.Capacitor,
@@ -55,7 +48,8 @@ export function bindNativeBackButton({
   isUnlocked = () => true,
   getHash = () => globalThis.location?.hash || '#/',
   onBack = () => globalThis.history?.back?.(),
-  onExit = () => Capacitor?.Plugins?.App?.exitApp?.(),
+  onHome = () => {},
+  onLeave = () => Capacitor?.Plugins?.App?.minimizeApp?.(),
 } = {}) {
   const appPlugin = Capacitor?.Plugins?.App;
   if (!Capacitor?.isNativePlatform?.() || !appPlugin?.addListener) return false;
@@ -66,16 +60,14 @@ export function bindNativeBackButton({
       return;
     }
     if (!isUnlocked()) {
-      onExit();
+      onLeave();
       return;
     }
     const hash = getHash();
     const atHome = !hash || hash === '#' || hash === '#/';
-    if (!atHome && canGoBack !== false) {
-      onBack();
-      return;
-    }
-    onExit();
+    if (atHome) onLeave();
+    else if (canGoBack === false) onHome(); // opened by a link: there is no earlier page
+    else onBack();
   });
   return true;
 }
@@ -95,17 +87,4 @@ export function bindNativeDeepLinks({
     if (route) onRoute(route);
   });
   return true;
-}
-
-/**
- * Return a secure storage adapter for the session key: uses a registered
- * Capacitor native Keystore plugin when present, otherwise falls back cleanly.
- * @param {{ Capacitor?: any, fallback: import('../../core/adapters.js').StorageAdapter }} opts
- */
-export function selectSecureStorage({ Capacitor = globalThis.Capacitor, fallback }) {
-  const native = Capacitor?.isNativePlatform?.() ? Capacitor?.Plugins?.OKeyKeystore : null;
-  if (native && typeof native.get === 'function' && typeof native.set === 'function' && typeof native.remove === 'function') {
-    return native;
-  }
-  return fallback;
 }

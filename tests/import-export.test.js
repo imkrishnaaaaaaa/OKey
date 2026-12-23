@@ -4,12 +4,12 @@ import { exportOkeyBackup, importOkeyBackup, importLastPass, importChrome } from
 
 test('backup file never carries the PIN wrap', () => {
   const text = exportOkeyBackup({
-    salt: 'S', kdfParams: { type: 'argon2id' }, wrappedMaster: 'PIN-WRAP', wrappedRecovery: 'R', records: [],
+    salt: 'U0FMVA==', kdfParams: { type: 'argon2id' }, wrappedMaster: 'PIN-WRAP', wrappedRecovery: 'V1JBUA==', records: [],
   });
   assert.equal('wrappedMaster' in JSON.parse(text), false);
   const back = importOkeyBackup(text);
-  assert.equal(back.wrappedRecovery, 'R');
-  assert.equal(back.salt, 'S');
+  assert.equal(back.wrappedRecovery, 'V1JBUA==');
+  assert.equal(back.salt, 'U0FMVA==');
 });
 
 // ---- CSV parsing (F11) ----
@@ -69,7 +69,7 @@ test('CSV export still defuses formulas in site, username and notes', async () =
 
 test('a backup carries recoveryVersion and reads it back (missing means 1)', async () => {
   const { exportOkeyBackup, importOkeyBackup } = await import('../src/core/import-export.js');
-  const file = exportOkeyBackup({ salt: 's', kdfParams: null, wrappedRecovery: 'w', recoveryVersion: 3, records: [] });
+  const file = exportOkeyBackup({ salt: 'U0FMVA==', kdfParams: null, wrappedRecovery: 'V1JBUA==', recoveryVersion: 3, records: [] });
   assert.equal(importOkeyBackup(file).recoveryVersion, 3);
   const old = JSON.parse(file); delete old.recoveryVersion;
   assert.equal(importOkeyBackup(JSON.stringify(old)).recoveryVersion, 1);

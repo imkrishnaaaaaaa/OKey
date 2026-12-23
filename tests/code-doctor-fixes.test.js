@@ -107,6 +107,8 @@ test('CloudSync.rekeyCloud resets cursor and clears ledger before pushEntries so
   let cursor = '2026-12-20T00:00:00.000Z';
   await store.set({ 'okey_pushed_u1': { stale: '1:old' } });
   const fakeCloud = {
+    pullMeta: async () => null,
+    pullEntriesDelta: async () => ({ records: [], cursor: null }),
     deleteMeta: async () => {},
     pushMeta: async () => {},
     pushEntries: async () => { throw new Error('network drop'); },

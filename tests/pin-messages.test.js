@@ -15,7 +15,8 @@ test('after 25 failures it warns about the wipe, and a lock wait is added', () =
 test('the lock screen uses it, marks the message as an alert, and the danger colour exists', async () => {
   const { readFileSync } = await import('node:fs');
   const auth = readFileSync(new URL('../src/extension/ui/views-auth.js', import.meta.url), 'utf8');
-  assert.match(auth, /wrongPinMessage\(/);
+  assert.match(auth, /tryPin\(/);
+  assert.match(readFileSync(new URL('../src/ui/pin-gate.js', import.meta.url), 'utf8'), /wrongPinMessage\(/);
   assert.match(auth, /role: 'alert'/);
   const tokens = readFileSync(new URL('../styles/nebula/tokens.css', import.meta.url), 'utf8');
   for (const t of ['--nb-danger', '--nb-success', '--nb-warning']) assert.match(tokens, new RegExp(t + ':'));

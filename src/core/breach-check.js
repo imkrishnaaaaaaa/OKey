@@ -43,12 +43,12 @@ function summarize(entry, count) {
  * Check non-deleted password entries against HIBP Pwned Passwords.
  * Deduplicates passwords and caches lookup results locally by hash.
  * @param {Array<object>} entries
- * @param {{ store?: any, fetchFn?: typeof globalThis.fetch, now?: number }} [opts]
+ * @param {{ store?: any, fetchFn?: typeof globalThis.fetch, now?: number, again?: boolean }} [opts] again: do not use saved answers
  */
-export async function checkPasswordsForBreaches(entries, { store, fetchFn = globalThis.fetch, now = Date.now() } = {}) {
+export async function checkPasswordsForBreaches(entries, { store, fetchFn = globalThis.fetch, now = Date.now(), again = false } = {}) {
   const live = (entries || []).filter((e) => e && !e.isDeleted && typeof e.password === 'string' && e.password.length > 0);
   const rawCache = store ? (await store.get(STORAGE_KEYS.BREACH_CACHE))[STORAGE_KEYS.BREACH_CACHE] : null;
-  const cache = rawCache && typeof rawCache === 'object' && !Array.isArray(rawCache) ? { ...rawCache } : {};
+  const cache = !again && rawCache && typeof rawCache === 'object' && !Array.isArray(rawCache) ? { ...rawCache } : {};
 
   // Compute hashes locally and group entries sharing the same password hash.
   const entriesByHash = new Map();
@@ -73,25 +73,26 @@ export async function checkPasswordsForBreaches(entries, { store, fetchFn = glob
     }
   }
 
-  for (const hash of entriesByHash.keys()) {
-    checkedCount++;
-    const hit = cache[hash];
-    if (hit && Number.isFinite(hit.checkedAt) && now - hit.checkedAt < CACHE_TTL_MS) continue;
+  try {
+    for (const hash of entriesByHash.keys()) {
+      checkedCount++;
+      const hit = cache[hash];
+      if (hit && Number.isFinite(hit.checkedAt) && now - hit.checkedAt < CACHE_TTL_MS) continue;
 
-    const prefix = hash.slice(0, 5);
-    const suffix = hash.slice(5);
-    if (!prefixBodies.has(prefix)) {
-      const res = await fetchFn(`${HIBP_RANGE}${prefix}`, { headers: { 'Add-Padding': 'true' } });
-      if (!res?.ok) throw new Error(`Breach check failed (HTTP ${res?.status || 'network'})`);
-      prefixBodies.set(prefix, await res.text());
+      const prefix = hash.slice(0, 5);
+      const suffix = hash.slice(5);
+      if (!prefixBodies.has(prefix)) {
+        const res = await fetchFn(`${HIBP_RANGE}${prefix}`, { headers: { 'Add-Padding': 'true' }, signal: AbortSignal.timeout(30_000) });
+        if (!res?.ok) throw new Error(`Breach check failed (HTTP ${res?.status || 'network'})`);
+        prefixBodies.set(prefix, await res.text());
+      }
+      const count = parseRangeResponse(prefixBodies.get(prefix), suffix);
+      cache[hash] = { count, checkedAt: now };
+      cacheChanged = true;
     }
-    const count = parseRangeResponse(prefixBodies.get(prefix), suffix);
-    cache[hash] = { count, checkedAt: now };
-    cacheChanged = true;
-  }
-
-  if (store && cacheChanged) {
-    await store.set({ [STORAGE_KEYS.BREACH_CACHE]: cache });
+  } finally {
+    // Written even when a request fails half way, so Retry asks only for what is still missing.
+    if (store && cacheChanged) await store.set({ [STORAGE_KEYS.BREACH_CACHE]: cache });
   }
 
   const breached = [];

@@ -1,3 +1,5 @@
+import { parentElementAcross } from './deep-dom.js';
+
 /**
  * Can the user really see and click this box? OKey fills a box only when they can.
  * A page can hide a password box on purpose, so every ancestor is checked, not only the box:
@@ -58,12 +60,17 @@ export function badgeLooksIntact(el, api) {
 export const pageApi = () => ({
   style: (n) => getComputedStyle(n),
   rect: (n) => n.getBoundingClientRect(),
-  parent: (n) => n.parentElement,
+  parent: parentElementAcross,
   // An input inside a shadow root is reported as its host by elementFromPoint, so the host counts too.
   // A floating label drawn over the box counts as the box, because a click on a label goes to its input.
   contains: (a, b) => a.contains(b) || ((h) => !!h && (h === b || h.contains(b)))(a.getRootNode?.().host)
     || (!!b.closest && b.closest('label')?.control === a),
-  at: (x, y) => document.elementFromPoint(x, y),
+  at: (x, y) => {
+    let top = document.elementFromPoint(x, y);
+    // From outside, everything in a shadow root is reported as its host. Ask the root what is really on top.
+    for (let inner; (inner = top?.shadowRoot?.elementFromPoint(x, y)) && inner !== top;) top = inner;
+    return top;
+  },
   view: { w: innerWidth, h: innerHeight, scrollX: scrollX, scrollY: scrollY },
 });
 

@@ -20,6 +20,8 @@ const stamp = (r) => `${r.version}:${r.updatedAt}`;
 // A new recovery key is made by hand, so the version never jumps by much between two syncs.
 const MAX_RECOVERY_JUMP = 10;
 
+const OTHER_VAULT = 'This account already holds a different vault. Reset this device and restore it with your 24 recovery words, or sign in with another account.';
+
 /** Is this the shape of a recovery wrap like ours: base64 text of the same length? */
 function looksLikeWrap(wrap, ours) {
   return typeof wrap === 'string' && /^[A-Za-z0-9+/]+={0,2}$/.test(wrap) && (!ours || wrap.length === ours.length);
@@ -64,8 +66,8 @@ export class CloudSync {
   async sync(vault) {
     const uid = await this.getUid();
     if (!uid) throw new Error('Not signed in');
-    const pendingRekey = (await this.store.get(STORAGE_KEYS.REKEY_CLOUD_PENDING))[STORAGE_KEYS.REKEY_CLOUD_PENDING];
-    if (pendingRekey) {
+    const marks = await this.store.get([STORAGE_KEYS.REKEY_CLOUD_PENDING, STORAGE_KEYS.REKEY_PREVIOUS_KEYS]);
+    if (marks[STORAGE_KEYS.REKEY_CLOUD_PENDING] || marks[STORAGE_KEYS.REKEY_PREVIOUS_KEYS]) {
       const rekeyed = await this.rekeyCloud(vault);
       if (this.getDeviceInfo && typeof this.cloud.pushDevice === 'function') {
         try { await this.cloud.pushDevice(uid, await this.getDeviceInfo()); } catch { /* non-critical */ }
@@ -132,22 +134,32 @@ export class CloudSync {
     if (!uid) throw new Error('Not signed in');
     await this.cloud.deleteVault(uid);
     if (typeof this.cloud.deleteDevices === 'function') await this.cloud.deleteDevices(uid);
-    this._metaKey = null;
   }
 
   /**
    * Replace the cloud vault meta and all entry ciphertexts after a local rekey.
    * Firestore rules refuse changing salt in place, so the old meta is deleted first.
+   * Before that, logins that other devices saved under the old key are taken in, because
+   * nothing can open them once the old key is gone. Safe to run again after a failure.
    */
   async rekeyCloud(vault) {
     const uid = await this.getUid();
     if (!uid) throw new Error('Not signed in');
     const local = await this._localMeta();
+    const remote = await this.cloud.pullMeta(uid);
+    const oldSalts = await vault.previousSalts();
+    if (remote?.salt && remote.salt !== local.salt && oldSalts.length && !oldSalts.includes(remote.salt)) {
+      throw new CloudError(OTHER_VAULT, 'VAULT_EXISTS');
+    }
+    const { records: remoteRecords } = await this.cloud.pullEntriesDelta(uid, (await this.getLastSyncAt()) || SYNC_EPOCH);
+    await vault.mergeRemoteRecords(remoteRecords);
+    await vault.mergePreviousKeyRecords(remoteRecords);
     const records = await vault.exportRecords();
-    await this.cloud.deleteMeta(uid);
-    await this.cloud.pushMeta(uid, local, { mustNotExist: true });
+    if (remote?.salt !== local.salt) {
+      if (remote) await this.cloud.deleteMeta(uid);
+      await this.cloud.pushMeta(uid, local, { mustNotExist: true });
+    }
     // Clear sync state before uploading entries so a partial upload retries cleanly next sync.
-    this._metaKey = null;
     await this._saveLedger(uid, {});
     await this.setLastSyncAt(SYNC_EPOCH);
     const skipped = [];
@@ -155,16 +167,8 @@ export class CloudSync {
     const ledger = {};
     for (const r of records) if (!skipped.includes(r.id)) ledger[r.id] = stamp(r);
     await this._saveLedger(uid, ledger);
-    await this.store.remove(STORAGE_KEYS.REKEY_CLOUD_PENDING);
-    this._metaKey = this._metaKeyFor(uid, local);
+    await this.store.remove([STORAGE_KEYS.REKEY_CLOUD_PENDING, STORAGE_KEYS.REKEY_PREVIOUS_KEYS]);
     return { pushed: records.length - skipped.length, skipped };
-  }
-
-  /** Register or refresh one device in the read-only cloud device list. */
-  async registerDevice(device) {
-    const uid = await this.getUid();
-    if (!uid) throw new Error('Not signed in');
-    await this.cloud.pushDevice(uid, { ...device, lastSeenAt: device.lastSeenAt || new Date().toISOString() });
   }
 
   /** List devices that have synced with this account, newest first. */
@@ -181,7 +185,6 @@ export class CloudSync {
     await this.cloud.deleteVault(uid);
     if (typeof this.cloud.deleteDevices === 'function') await this.cloud.deleteDevices(uid);
     await this.cloud.deleteUserDoc(uid);
-    this._metaKey = null;
   }
 
   /** True when the signed-in account already has a vault in the cloud. */
@@ -232,22 +235,22 @@ export class CloudSync {
   }
 
   /**
-   * Keeps the cloud meta in step with this device, once per account and key set.
+   * Keeps the cloud meta in step with this device. It reads the meta on every sync, because
+   * another device can rekey while this app stays open, and uploads under the old key would
+   * be unreadable for everyone.
    *  - Another salt means another vault (another DEK): throw VAULT_EXISTS.
    *    Writing there would make the cloud vault unreadable.
    *  - A newer recovery key in the cloud (higher recoveryVersion) wins: copy it
    *    here and never push over it. Otherwise a device that missed the change
    *    would bring back the old words.
    *  - No meta, a legacy wrappedMaster, or a newer recovery key here: upload ours.
-   * Old meta with no recoveryVersion counts as 1. The pass is cached per uid +
-   * salt + version, so a local reset or a new recovery key checks again.
+   * Old meta with no recoveryVersion counts as 1.
    */
   async _syncMeta(uid, retried = false) {
     let local = await this._localMeta();
-    if (this._metaKey === this._metaKeyFor(uid, local)) return;
     const remote = await this.cloud.pullMeta(uid);
     if (remote?.salt && remote.salt !== local.salt) {
-      throw new CloudError('This account already holds a different vault. Reset this device and restore it with your 24 recovery words, or sign in with another account.', 'VAULT_EXISTS');
+      throw new CloudError(OTHER_VAULT, 'VAULT_EXISTS');
     }
     const remoteVersion = Number(remote?.recoveryVersion) || 1;
     const believable = looksLikeWrap(remote?.wrappedRecovery, local.wrappedRecovery) && remoteVersion <= local.recoveryVersion + MAX_RECOVERY_JUMP;
@@ -279,10 +282,7 @@ export class CloudSync {
         return this._syncMeta(uid, true);
       }
     }
-    this._metaKey = this._metaKeyFor(uid, local);
   }
-
-  _metaKeyFor(uid, local) { return `${uid}:${local.salt}:${local.recoveryVersion}`; }
 
   /** The key material that may leave this device. Never the PIN wrap. */
   async _localMeta() {

@@ -2,6 +2,13 @@
  * Shared test helpers: in-memory StorageAdapter + fixtures.
  */
 
+/** New 24 words, active at once. The app makes the user type three of them back first. */
+export async function newRecoveryWords(vault) {
+  const { recoveryMnemonic, commit } = await vault.prepareRecoveryKey();
+  await commit();
+  return { recoveryMnemonic };
+}
+
 export class MemoryStorage {
   constructor() {
     this.map = new Map();
@@ -139,6 +146,7 @@ export function installFakeDom() {
         if (stopped) break;
         h.f(event);
       }
+      event.currentTarget = null; // as in a browser: gone when the click is over
     }
     click() { this.dispatch('click'); }
     focus() { globalThis.document.activeElement = this; }
@@ -152,8 +160,14 @@ export function installFakeDom() {
       return out;
     }
     querySelector() { return new El('stub'); }
-    // Only the focusable-controls query is real. The orb SVG parts are never looked at.
-    querySelectorAll(sel = '') { return /button/.test(sel) ? this.findAll((n) => ['button', 'input', 'textarea', 'select'].includes(n.tag) && !n.disabled) : []; }
+    // Only plain tag names are looked up. The orb SVG parts are never looked at.
+    querySelectorAll(sel = '') {
+      const tags = sel.split(',').map((s) => s.trim()).filter((s) => ['button', 'input', 'textarea', 'select'].includes(s));
+      return tags.length ? this.findAll((n) => tags.includes(n.tag) && !n.disabled) : [];
+    }
+    /** As in a browser: a box starts with its value attribute, or empty. */
+    get value() { return this._value ?? this.attrs.value ?? (['input', 'textarea'].includes(this.tag) ? '' : undefined); }
+    set value(v) { this._value = v; }
     get offsetWidth() { return 0; }
     find(pred) {
       if (pred(this)) return this;

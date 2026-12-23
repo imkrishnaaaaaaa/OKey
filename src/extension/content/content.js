@@ -9,13 +9,14 @@
  * Bundled to a classic IIFE — no runtime ES imports in the page context.
  */
 
-import { findFillTargets } from './fill-targets.js';
-import { isOtpFieldLike, isNewPasswordField, looksLikeLoginBox, guessUsername, isDigitBox } from './field-kinds.js';
+import { confirmBoxFor, findFillTargets } from './fill-targets.js';
+import { isOtpFieldLike, isNewPasswordField, pageAutocomplete, looksLikeLoginBox, guessUsername, isDigitBox } from './field-kinds.js';
 import { findSplitOtpBoxes, fillSplitOtpBoxes } from './split-otp.js';
 import { findSubmitButton, pageButtonApi } from './submit-button.js';
 import { createFillGuard, mayAutoSubmit, sessionWindowOpen, badgeAction } from './fill-guard.js';
 import { isReallyVisible, pageApi, badgeLooksIntact, visibleLongEnough } from './visibility.js';
 import { createBadgeHost, setHostStyle } from './badge-host.js';
+import { deepQueryAll, openShadowRoots, parentAcross } from './deep-dom.js';
 import { latestOnly } from '../../ui/latest.js';
 import { generatePassword } from '../../core/password-generator.js';
 import { MSG } from '../lib/messages.js';
@@ -38,6 +39,10 @@ function sendMsg(message) {
     return Promise.resolve(null);
   }
 }
+
+const allInputs = () => deepQueryAll(document, 'input');
+/** document.activeElement stops at a shadow host, so ask the box's own root. */
+const hasFocus = (el) => el.getRootNode().activeElement === el;
 
 const tracked = new WeakMap(); // el → reposition fn
 const repositionRegistry = new Set(); // all active reposition fns for global reposition
@@ -72,8 +77,7 @@ function isVisiblyFillable(el) {
 async function triggerSingleMatchAutofill() {
   if (singleMatchAttempted || activeSessionCred) return;
 
-  const inputs = [...document.querySelectorAll('input')];
-  const anchorEl = inputs.find(el => (isUsernameField(el) || isPasswordField(el)) && isVisiblyFillable(el) && !el.value);
+  const anchorEl = allInputs().find(el => (isUsernameField(el) || isPasswordField(el)) && isVisiblyFillable(el) && !el.value);
   if (!anchorEl) return;
 
   singleMatchAttempted = true;
@@ -81,7 +85,7 @@ async function triggerSingleMatchAutofill() {
   const res = await sendMsg({ type: MSG.GET_SITE_CREDENTIALS });
   // Only an exact host fills by itself. A sibling subdomain still shows in the list but needs a click.
   if (res && !res.locked && res.matches && res.matches.length === 1 && res.matches[0].exact === true) {
-    // Never silently fill an invisible field (revamp H8).
+    // Never silently fill an invisible field.
     if (isVisiblyFillable(anchorEl)) {
       fillAndRememberCredential(anchorEl, res.matches[0].id, false, false);
     }
@@ -105,8 +109,9 @@ function isUsernameField(el) {
   if (!['text', 'email', 'tel', ''].includes(el.type)) return false;
   const aria = el.getAttribute('aria-label') || '';
   const jsname = el.getAttribute('jsname') || '';
-  const hay = `${el.name} ${el.id} ${el.autocomplete} ${el.placeholder} ${aria} ${jsname}`.toLowerCase();
-  return /user|email|login|account|phone|mobile|identifier/.test(hay) || el.autocomplete === 'username';
+  const said = pageAutocomplete(el); // what the page wrote, not what attach() put there
+  const hay = `${el.name} ${el.id} ${said} ${el.placeholder} ${aria} ${jsname}`.toLowerCase();
+  return /user|email|login|account|phone|mobile|identifier/.test(hay);
 }
 function isTotpField(el) { return isOtpFieldLike(el); }
 
@@ -149,6 +154,8 @@ function submitForm(anchorEl, triesLeft = 10) {
  * Auto-submit once per step of a login. 'username' is the email-first step (no
  * password box yet). 'final' is the password step, remembered for later pages of
  * the session. 'code' is the 2FA code step.
+ * @param {HTMLInputElement} el
+ * @param {'username'|'final'|'code'} [step]
  */
 function submitOnce(el, step = 'final') {
   if (!mayAutoSubmit({ enabled: settings.autoSubmitEnabled, userClicked: activeSessionUserClicked, filled: true, allowed: guard.canSubmit(step) })) return;
@@ -200,9 +207,9 @@ function attach(el, vouched = false) {
   // Prevent browser's native password/autofill manager popup from overlapping.
   // Keep what the page said (field-kinds reads it back), and never touch a box
   // that asks for passkeys: overwriting "username webauthn" hides passkey suggestions.
-  const pageAutocomplete = el.getAttribute('autocomplete') || '';
-  el.dataset.okeyAutocomplete = pageAutocomplete;
-  if (!/webauthn/i.test(pageAutocomplete)) {
+  const pageValue = el.getAttribute('autocomplete') || '';
+  el.dataset.okeyAutocomplete = pageValue;
+  if (!/webauthn/i.test(pageValue)) {
     el.setAttribute('autocomplete', isPasswordField(el) ? 'new-password' : 'off');
   }
 
@@ -222,7 +229,8 @@ function attach(el, vouched = false) {
     const r = el.getBoundingClientRect();
     const offscreen = r.bottom <= 0 || r.top >= window.innerHeight || r.right <= 0 || r.left >= window.innerWidth;
     // Narrower than 80 px: the icon would cover what is typed, so leave the box alone.
-    if (offscreen || r.width < 80 || r.height < 12 || (!el.offsetParent && getComputedStyle(el).position !== 'fixed')) {
+    // Some pages reuse one box for the email and then the code, so the kind is checked each time.
+    if (offscreen || isTotpField(el) || isDigitBox(el) || r.width < 80 || r.height < 12 || (!el.offsetParent && getComputedStyle(el).position !== 'fixed')) {
       setHostStyle(badge, [['display', 'none']]);
       return;
     }
@@ -235,11 +243,11 @@ function attach(el, vouched = false) {
     // Generate-on-empty only for password fields (feedback #19)
     badge.dataset.mode = isPasswordField(el) && !el.value ? 'generate' : 'fill';
     
-    const shouldShow = document.activeElement === el || el.value === '' || isUsernameField(el) || isTotpField(el);
+    const focused = hasFocus(el);
+    const shouldShow = focused || el.value === '' || isUsernameField(el);
     setHostStyle(badge, [['display', shouldShow ? 'block' : 'none']]);
 
     // Visibility discipline: quiet until the field earns attention.
-    const focused = document.activeElement === el || el.contains(document.activeElement);
     const hovered = el.matches(':hover') || badge.matches(':hover');
     const peekGenerate = isPasswordField(el) && !el.value && formInteracted(el);
     badge.classList.toggle('okey-badge-live', focused || hovered || peekGenerate);
@@ -270,7 +278,7 @@ function attach(el, vouched = false) {
   // When the input leaves the page (single-page apps do this constantly), drop
   // everything we attached for it, or listeners and observers pile up.
   const removalObserver = new MutationObserver(() => {
-    if (!document.contains(el)) {
+    if (!el.isConnected) {
       repositionRegistry.delete(reposition);
       el.removeEventListener('focus', show);
       el.removeEventListener('blur', hideSoon);
@@ -284,7 +292,8 @@ function attach(el, vouched = false) {
       tracked.delete(el); // so the same input can be attached again if the page re-inserts it
     }
   });
-  removalObserver.observe(document, { childList: true, subtree: true });
+  // One observer per root: a change inside a shadow root is not reported to the page around it.
+  for (let root = el.getRootNode(); root; root = root.host?.getRootNode()) removalObserver.observe(root, { childList: true, subtree: true });
 
   badge.addEventListener('mousedown', (e) => e.preventDefault());
   badge.setAttribute('role', 'button');
@@ -306,7 +315,7 @@ function attach(el, vouched = false) {
   });
 
   reposition();
-  setHostStyle(badge, [['display', 'none']]);
+  if (!hasFocus(el)) setHostStyle(badge, [['display', 'none']]);
 
   // Auto-fill dynamic multi-step fields if active session exists
   if (activeSessionCred && sessionWindowOpen(Date.now(), activeSessionTime) && isVisiblyFillable(el)) {
@@ -321,8 +330,8 @@ function attach(el, vouched = false) {
 function fillGenerated(passwordEl) {
   const pw = generatePassword({ length: 20 });
   setValue(passwordEl, pw);
-  // mirror into a confirm-password field if present
-  const confirm = [...passwordEl.form?.querySelectorAll('input[type=password]') || []].find((x) => x !== passwordEl);
+  const scope = passwordEl.form || closestContainer(passwordEl, 4);
+  const confirm = scope && confirmBoxFor(passwordEl, deepQueryAll(scope, 'input'), { password: isPasswordField, fillable: isVisiblyFillable });
   if (confirm) setValue(confirm, pw);
   toast('Strong password filled & copied');
   rememberGenerated(passwordEl, pw);
@@ -486,7 +495,7 @@ const openPanel = latestOnly(async (isCurrent, anchorEl, badge) => {
     panelEl.appendChild(header('OKey is locked'));
 
     // Master PIN entry happens in an extension-owned cross-origin iframe:
-    // page scripts cannot read or overlay it (revamp H4).
+    // page scripts cannot read or overlay it.
     const container = document.createElement('div');
     container.className = 'okey-panel-lock-container';
     const frame = document.createElement('iframe');
@@ -712,15 +721,15 @@ async function fillAndRememberCredential(anchorEl, id, picked, userClicked = fal
   startAutofillPolling();
   // Press Next or Sign in only when a box was really filled.
   if (!(user && cred.username) && !(password && cred.password)) return;
-  // A visible password box outside this form: the polling fills it and presses Sign in.
-  // Pressing now would send the form with an empty password.
+  // A visible password box is still empty. Outside this form: the polling fills it and presses Sign in.
+  // Marked as a new password: OKey never fills it. Pressing now would send the form without a password.
   if (!password && passwordBoxWaiting()) return;
   // No password box on the page yet means this is the email-first step.
   submitOnce(anchorEl, password ? 'final' : 'username');
 }
 
 function passwordBoxWaiting() {
-  return [...document.querySelectorAll('input')].some((e) => isPasswordField(e) && pollFillable(e) && !e.value && !isNewPasswordField(e));
+  return allInputs().some((e) => isPasswordField(e) && pollFillable(e) && !e.value);
 }
 
 /** Fill the username, password and code boxes that belong to the clicked box. */
@@ -734,14 +743,14 @@ function fillCredential(anchorEl, cred) {
   if (password && cred.password && !isNewPasswordField(password)) { guard.markFilled(password); setValue(password, cred.password); any = true; }
   if (totp && cred.totpCode) { guard.markFilled(totp); setValue(totp, cred.totpCode); any = true; }
   else if (cred.totpCode) {
-    const splitBoxes = findSplitOtpBoxes(scope ? scope.querySelectorAll('input') : [], isVisiblyFillable);
+    const splitBoxes = findSplitOtpBoxes(scope ? deepQueryAll(scope, 'input') : [], isVisiblyFillable);
     if (fillSplitOtpBoxes(splitBoxes, cred.totpCode, setValue)) {
       splitBoxes.forEach((b) => guard.markFilled(b));
       any = true;
     }
   }
   toast(any ? 'Filled by OKey' : 'OKey found no box it could fill here');
-  return { user, password, totp };
+  return { user, password: password && !isNewPasswordField(password) ? password : null, totp };
 }
 
 function setValue(el, value) {
@@ -792,7 +801,6 @@ function startAutofillPolling() {
   if (autofillPollInterval) clearInterval(autofillPollInterval);
   autofillPollStart = activeSessionTime; // from the pick, not from this page load
   let ticks = 0;
-  let otpFetching = false;
 
   autofillPollInterval = setInterval(async () => {
     if (!activeSessionCred || !sessionWindowOpen(Date.now(), autofillPollStart)) {
@@ -805,7 +813,7 @@ function startAutofillPolling() {
       if (res && res.success && !res.session) { endFillSession(); return; }
     }
 
-    const inputs = [...document.querySelectorAll('input')];
+    const inputs = allInputs();
     for (const el of inputs) {
       if (!activeSessionCred) return;
       if (isButtonLike(el)) continue;
@@ -829,21 +837,16 @@ function startAutofillPolling() {
         return;
       }
     }
-    if (activeSessionCred?.hasTotp && !otpFetching) {
+    if (activeSessionCred?.hasTotp) {
       const splitBoxes = findSplitOtpBoxes(inputs, (el) => pollFillable(el) && guard.canFill(el));
       if (splitBoxes.length) {
-        otpFetching = true;
-        try {
-          const fresh = await fetchSecret(activeSessionCred.id, activeSessionPicked);
-          if (fresh?.totpCode && fillSplitOtpBoxes(splitBoxes, fresh.totpCode, setValue)) {
-            splitBoxes.forEach((b) => guard.markFilled(b));
-            toast('Autofilled by OKey');
-            submitOnce(splitBoxes[splitBoxes.length - 1], 'code');
-            endFillSession();
-            return;
-          }
-        } finally {
-          otpFetching = false;
+        // One try per set of boxes. Four PIN boxes never take a six digit code, however often we ask.
+        splitBoxes.forEach((b) => guard.markFilled(b));
+        const fresh = await fetchSecret(activeSessionCred.id, activeSessionPicked);
+        if (fresh?.totpCode && fillSplitOtpBoxes(splitBoxes, fresh.totpCode, setValue)) {
+          toast('Autofilled by OKey');
+          submitOnce(/** @type {HTMLInputElement} */ (splitBoxes[splitBoxes.length - 1]), 'code');
+          endFillSession();
         }
       }
     }
@@ -872,10 +875,10 @@ function hasPasswordSibling(el) {
   return !!scope?.querySelector('input[type="password"]');
 }
 function closestContainer(el, levels) {
-  let n = el.parentElement;
+  let n = parentAcross(el);
   for (let i = 0; i < levels && n; i++) {
     if (n.querySelector?.('input[type="password"]')) return n;
-    n = n.parentElement;
+    n = parentAcross(n);
   }
   return null;
 }
@@ -885,7 +888,13 @@ function markFormInteracted(el) {
   interactedForms.add(f);
 }
 window.addEventListener('focusin', (e) => {
-  if (e.target?.tagName === 'INPUT') markFormInteracted(e.target);
+  // Outside a shadow root the event names the host, so take the real box from the path.
+  const box = /** @type {any} */ (e.composedPath()[0]);
+  if (box?.tagName !== 'INPUT') return;
+  markFormInteracted(box);
+  // Judge the box again now: a password box, a new name or a shadow root may have arrived after the scan.
+  watchRoot(box.getRootNode());
+  attach(box);
 }, true);
 function formInteracted(el) {
   return interactedForms.has(el.form || closestContainer(el, 4) || null);
@@ -895,11 +904,21 @@ function formInteracted(el) {
 function pollFillable(el) { return isVisiblyFillable(el) && !el.disabled && !el.readOnly; }
 
 // ---- scan & observe ----
+/** @param {any} root the document, a shadow root or a new element */
 function scan(root = document) {
   if (root.tagName === 'INPUT') {
     attach(root);
   }
-  root.querySelectorAll?.('input').forEach(attach);
+  root.querySelectorAll?.('input').forEach((el) => attach(el));
+  openShadowRoots(root).forEach(watchRoot);
+}
+const watchedRoots = new WeakSet();
+/** Scan a shadow root once, then follow its changes. */
+function watchRoot(root) {
+  if (root.nodeType !== 11 || watchedRoots.has(root)) return;
+  watchedRoots.add(root);
+  mo.observe(root, { childList: true, subtree: true });
+  scan(root);
 }
 const mo = new MutationObserver((muts) => {
   for (const m of muts) for (const n of m.addedNodes) if (n.nodeType === 1) scan(n);
@@ -989,12 +1008,6 @@ if (runtimeReady()) {
   chrome.runtime.onMessage.addListener((m) => {
     if (m.type === MSG.UPDATE_SETTINGS && m.settings) {
       settings = { ...settings, ...m.settings };
-      
-      // Update theme dynamically
-      const resolvedTheme = settings.theme === 'system'
-        ? (window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light')
-        : settings.theme;
-      if (panelEl) panelEl.setAttribute('data-theme', resolvedTheme);
     }
   });
 }

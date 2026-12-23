@@ -7,7 +7,7 @@ globalThis.requestAnimationFrame ??= (f) => f();
 
 const { Vault } = await import('../src/core/vault.js');
 const { DEFAULT_SETTINGS, STORAGE_KEYS } = await import('../src/core/constants.js');
-const { ctx, attachCore, setView, resetIdle } = await import('../src/ui/app-core.js');
+const { ctx, attachCore, setView, resetIdle, trySync } = await import('../src/ui/app-core.js');
 const { openDeleteAccountModal } = await import('../src/extension/ui/views-vault.js');
 const { closeModal } = await import('../src/ui/kit.js');
 
@@ -104,4 +104,52 @@ test('successful account deletion sets deletingAccount during auth delete and wi
   assert.equal(ctx.deletingAccount, false);
   assert.equal((await storage.get(STORAGE_KEYS.SETUP_COMPLETE))[STORAGE_KEYS.SETUP_COMPLETE], undefined);
   assert.equal(vault.isUnlocked(), false);
+});
+
+/** Open the dialog, fill it in and return its delete button. */
+async function readyToDelete(auth) {
+  await openDeleteAccountModal({ isExtension: false, getAuthProviders: () => ['password'], reauthenticateUser: async () => {}, ...auth });
+  await flush();
+  const dialog = dom.body.find((n) => n.attrs?.role === 'dialog');
+  const pw = dialog.find((n) => n.tag === 'input' && n.attrs?.type === 'password');
+  const confirm = dialog.find((n) => n.tag === 'input' && n.attrs?.placeholder === 'DELETE');
+  confirm.value = ''; // the fake DOM gives an input no value of its own
+  pw.value = 'secret'; pw.dispatch('input');
+  confirm.value = 'DELETE'; confirm.dispatch('input');
+  return dialog.find((n) => n.tag === 'button' && n.textContent === 'Delete account forever');
+}
+
+test('Retry deletes the cloud data again, because a sync in between may have uploaded it', async () => {
+  await setupVault();
+  let inCloud = true;
+  let tries = 0;
+  ctx.cloudSync = { deleteAccount: async () => { inCloud = false; }, sync: async () => { inCloud = true; return {}; }, pullSettings: async () => {} };
+  const del = await readyToDelete({ deleteAuthUser: async () => { if (++tries === 1) throw new Error('network'); } });
+  del.dispatch('click');
+  await flush();
+  await trySync('change');
+  assert.equal(inCloud, true, 'the sync brought it back');
+  del.dispatch('click');
+  await flush();
+  assert.equal(inCloud, false, 'nothing may stay behind once the account is gone');
+});
+
+test('no sync starts while the account is being deleted, and one that is running ends first', async () => {
+  await setupVault();
+  const order = [];
+  let finishSync;
+  ctx.cloudSync = {
+    deleteAccount: async () => { order.push('delete'); },
+    sync: () => { order.push('sync starts'); return new Promise((r) => { finishSync = () => { order.push('sync ends'); r({}); }; }); },
+    pullSettings: async () => {},
+  };
+  const running = trySync('change');
+  const del = await readyToDelete({ deleteAuthUser: async () => { await trySync('change'); order.push('auth'); } });
+  del.dispatch('click');
+  await flush();
+  assert.deepEqual(order, ['sync starts'], 'the delete waits');
+  finishSync();
+  await running;
+  await flush();
+  assert.deepEqual(order, ['sync starts', 'sync ends', 'delete', 'auth']);
 });

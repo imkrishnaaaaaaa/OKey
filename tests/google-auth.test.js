@@ -11,10 +11,10 @@ const CLIENT = '123-abc.apps.googleusercontent.com';
 const jwt = (nonce) => `h.${Buffer.from(JSON.stringify({ nonce, email: 'me@example.com' })).toString('base64url')}.s`;
 
 test('the extension hides Google sign-in until a client id is set; the web app always has it', () => {
-  assert.equal(googleSignInAvailable({ isExtension: false, clientId: 'YOUR_EXTENSION_CLIENT_ID' }), true);
-  assert.equal(googleSignInAvailable({ isExtension: true, clientId: 'YOUR_EXTENSION_CLIENT_ID' }), false);
-  assert.equal(googleSignInAvailable({ isExtension: true, clientId: '' }), false);
-  assert.equal(googleSignInAvailable({ isExtension: true, clientId: CLIENT }), true);
+  assert.equal(googleSignInAvailable({ needsClientId: false, clientId: 'YOUR_EXTENSION_CLIENT_ID' }), true);
+  assert.equal(googleSignInAvailable({ needsClientId: true, clientId: 'YOUR_EXTENSION_CLIENT_ID' }), false);
+  assert.equal(googleSignInAvailable({ needsClientId: true, clientId: '' }), false);
+  assert.equal(googleSignInAvailable({ needsClientId: true, clientId: CLIENT }), true);
 });
 
 test('an extension context is one with chrome.runtime.id and chrome.identity', () => {

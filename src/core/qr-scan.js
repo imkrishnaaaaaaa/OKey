@@ -1,13 +1,21 @@
 /**
  * OKey Core: Client-side QR scanning helper for 2FA otpauth:// codes.
- * Uses the native browser BarcodeDetector API when available (zero extra
- * dependencies). Falls back cleanly with a plain-English error otherwise.
+ * Uses the browser's own BarcodeDetector when there is one. iPhones, Firefox and the
+ * Android app have none, so the web app brings its own reader (src/pwa/lib/qr-reader.js).
+ * The extension does not, to keep its popup small.
  */
 import { parseOtpAuthUri } from './totp.js';
 
+/** @type {((blob: Blob) => Promise<string|null>) | null} */
+let reader = null;
+/** @param {((blob: Blob) => Promise<string|null>) | null} fn returns the text of the QR code in a picture, or null */
+export function setQrReader(fn) { reader = fn; }
+
 export function isQrScanSupported(win = globalThis) {
-  return typeof win?.BarcodeDetector === 'function';
+  return !!reader || typeof win?.BarcodeDetector === 'function';
 }
+
+const isOtp = (text) => /^otpauth:\/\/totp\//i.test(text || '');
 
 /**
  * Scan an ImageBitmap/HTMLImageElement/Blob source for an otpauth:// QR code.
@@ -18,15 +26,22 @@ export async function scanOtpQr(source, {
   BarcodeDetectorCtor = globalThis.BarcodeDetector,
   decodeBlob = (blob) => globalThis.createImageBitmap(blob),
 } = {}) {
-  if (typeof BarcodeDetectorCtor !== 'function') {
+  const isBlob = typeof Blob !== 'undefined' && source instanceof Blob;
+  if (typeof BarcodeDetectorCtor !== 'function' && !(reader && isBlob)) {
     throw new Error('Your browser cannot scan QR images directly. Paste the otpauth:// link instead.');
   }
-  const detector = new BarcodeDetectorCtor({ formats: ['qr_code'] });
-  const target = (typeof Blob !== 'undefined' && source instanceof Blob)
-    ? await decodeBlob(source)
-    : source;
-  const codes = await detector.detect(target);
-  const raw = (codes || []).map((c) => c?.rawValue || '').find((v) => /^otpauth:\/\/totp\//i.test(v));
-  if (!raw) throw new Error('No otpauth:// QR code found in that image.');
+  let raw = '';
+  if (typeof BarcodeDetectorCtor === 'function') {
+    const detector = new BarcodeDetectorCtor({ formats: ['qr_code'] });
+    const codes = await detector.detect(isBlob ? await decodeBlob(source) : source);
+    raw = (codes || []).map((c) => c?.rawValue || '').find(isOtp) || '';
+  }
+  if (!raw && reader && isBlob) raw = await reader(source) || '';
+  return otpFromQrText(raw);
+}
+
+/** @param {string} raw the text of a QR code. Throws when it is not a 2FA code. */
+export function otpFromQrText(raw) {
+  if (!isOtp(raw)) throw new Error('No otpauth:// QR code found in that image.');
   return { rawUri: raw, ...parseOtpAuthUri(raw) };
 }

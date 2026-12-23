@@ -3,7 +3,9 @@ import assert from 'node:assert/strict';
 
 // app-core only touches document to fire the sync-status event.
 globalThis.document ??= new EventTarget();
-const { ctx, trySync } = await import('../src/ui/app-core.js');
+const { ctx, trySync, attachCore } = await import('../src/ui/app-core.js');
+const { MemoryStorage } = await import('./helpers.js');
+attachCore({ storage: new MemoryStorage(), vault: /** @type {any} */ ({}) });
 
 test('trySync hands the unlocked vault to CloudSync.sync', async () => {
   let seen = null;
@@ -52,7 +54,7 @@ test('a failed sync keeps the real reason, and a different vault in the cloud is
   await trySync();
   assert.equal(ctx.syncStatus, 'ok');
   assert.equal(ctx.syncError, null);
-  assert.equal(ctx.syncNote, '1 login is too big to sync');
+  assert.equal(ctx.syncNote, '1 login could not be synced');
 });
 
 test('a trySync call made while one runs causes exactly one more sync afterwards (F108)', async () => {

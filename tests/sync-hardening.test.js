@@ -160,11 +160,14 @@ test('CloudSync.rekeyCloud deletes old meta, writes new meta, clears cursor, and
   const vault = new Vault(store);
   await vault.setup('1234');
   await vault.addEntry({ siteName: 'GitHub', domain: 'github.com', username: 'u', password: 'pw' });
+  const oldSalt = (await store.get(STORAGE_KEYS.VAULT_SALT))[STORAGE_KEYS.VAULT_SALT];
   await vault.rekey('1234');
 
   const events = [];
   let cursor = '2026-12-01T00:00:00.000Z';
   const fakeCloud = {
+    pullMeta: async () => ({ salt: oldSalt }),
+    pullEntriesDelta: async () => ({ records: [], cursor: null }),
     deleteMeta: async (uid) => { events.push(['deleteMeta', uid]); },
     pushMeta: async (uid, meta, opts) => { events.push(['pushMeta', uid, opts?.mustNotExist === true, !!meta.salt]); },
     pushEntries: async (uid, recs) => { events.push(['pushEntries', uid, recs.length]); return recs.length; },

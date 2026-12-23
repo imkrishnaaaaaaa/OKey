@@ -21,3 +21,19 @@ test('scanOtpQr rejects when BarcodeDetector is missing or no QR found', async (
   }
   await assert.rejects(() => scanOtpQr({}, { BarcodeDetectorCtor: EmptyDetector }), /No otpauth/);
 });
+
+const OTP = 'otpauth://totp/GitHub:alice?secret=JBSWY3DPEHPK3PXP&issuer=GitHub';
+
+test('without a built-in detector (iPhone, Android app, Firefox) the reader that the web app brings is used', async () => {
+  const { setQrReader, isQrScanSupported } = await import('../src/core/qr-scan.js');
+  assert.equal(isQrScanSupported({}), false);
+  setQrReader(async () => OTP);
+  try {
+    assert.equal(isQrScanSupported({}), true);
+    assert.equal((await scanOtpQr(new Blob(['x']), { BarcodeDetectorCtor: undefined })).secret, 'JBSWY3DPEHPK3PXP');
+    class Blind { async detect() { return []; } }
+    assert.equal((await scanOtpQr(new Blob(['x']), { BarcodeDetectorCtor: Blind, decodeBlob: async () => ({}) })).issuer, 'GitHub', 'second try when the detector sees nothing');
+    setQrReader(async () => 'https://example.com');
+    await assert.rejects(scanOtpQr(new Blob(['x']), { BarcodeDetectorCtor: undefined }), /No otpauth/);
+  } finally { setQrReader(null); }
+});

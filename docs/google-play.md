@@ -1,7 +1,7 @@
 # Google Play Submission Pack (Draft)
 
 App version: `2.3.0`
-Status: Draft docs ready. Android Capacitor project, signed AAB, and screenshots still pending.
+Status: The texts below, the app and the pictures (`docs/store/play-*.png`) are ready. The signed AAB and the phone test are still open.
 
 ## Store listing copy
 
@@ -22,7 +22,7 @@ Status: Draft docs ready. Android Capacitor project, signed AAB, and screenshots
 
 ## Owner items still needed before submission
 
-- [ ] Set up Capacitor Android project and build signed release AAB.
-- [ ] Capture phone/tablet screenshots and 1024x500 feature graphic.
+- [ ] Test the app on a phone, make the signing key and build the AAB ([android-setup.md](android-setup.md)).
+- [x] Phone pictures and the 1024x500 banner are in `docs/store/`.
 - [ ] Publish `docs/privacy.md` at a public HTTPS URL.
 - [ ] Upload AAB and complete Data safety / Content rating forms in Google Play Console.

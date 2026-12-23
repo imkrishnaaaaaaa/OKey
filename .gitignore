@@ -31,3 +31,6 @@ src/lib/firebase-config.local.js
 
 # Review log between the worker and the reviewer. Local only: it holds test accounts and local paths.
 conversation.md
+
+# Copy of OKey that tests/local builds
+.test-build/

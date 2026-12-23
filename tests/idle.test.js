@@ -75,3 +75,62 @@ test('cancel stops a pending lock, and a new timeout setting applies on the next
   assert.equal(calls.lock, 1);
   mock.timers.reset();
 });
+
+/** A phone that sleeps: the clock moves on, but timers do not run. */
+test('a phone that slept past the lock time locks when the app is looked at again', () => {
+  mock.timers.enable({ apis: ['setTimeout'] });
+  let clock = 10_000;
+  let locks = 0;
+  const idle = createIdleTimer({ isUnlocked: () => true, timeoutMs: () => 60_000, onTouch: () => {}, onLock: () => { locks++; idle.cancel(); }, now: () => clock });
+  idle();
+  clock += 30_000;
+  idle.check();
+  assert.equal(locks, 0, 'not yet');
+  clock += 8 * 3600_000; // asleep for 8 hours, no timer ran
+  idle.check();
+  assert.equal(locks, 1);
+  idle.check();
+  assert.equal(locks, 1, 'once');
+  mock.timers.reset();
+});
+
+test('after a sleep the first touch locks the vault instead of extending it', () => {
+  mock.timers.enable({ apis: ['setTimeout'] });
+  let clock = 10_000;
+  const calls = { touch: 0, lock: 0 };
+  const idle = createIdleTimer({ isUnlocked: () => true, timeoutMs: () => 60_000, onTouch: () => { calls.touch++; }, onLock: () => { calls.lock++; idle.cancel(); }, now: () => clock });
+  idle();
+  clock += 8 * 3600_000;
+  idle();
+  assert.deepEqual(calls, { touch: 1, lock: 1 });
+  mock.timers.reset();
+});
+
+test('a computer that wakes with OKey on screen locks within 10 seconds, with no click at all', () => {
+  mock.timers.enable({ apis: ['setTimeout'] });
+  let clock = 10_000;
+  let locks = 0;
+  const idle = createIdleTimer({ isUnlocked: () => true, timeoutMs: () => 900_000, onTouch: () => {}, onLock: () => { locks++; idle.cancel(); }, now: () => clock });
+  idle();
+  clock += 8 * 3600_000;
+  mock.timers.tick(10_000);
+  assert.equal(locks, 1);
+  mock.timers.reset();
+});
+
+test('an old deadline does not lock a vault that was opened again', () => {
+  mock.timers.enable({ apis: ['setTimeout'] });
+  let clock = 10_000;
+  let unlocked = true;
+  let locks = 0;
+  const idle = createIdleTimer({ isUnlocked: () => unlocked, timeoutMs: () => 60_000, onTouch: () => {}, onLock: () => { locks++; }, now: () => clock });
+  idle();
+  unlocked = false; // locked by something else
+  clock += 3600_000;
+  idle(); // typing the PIN on the lock screen
+  unlocked = true;
+  idle(); // unlocked
+  idle.check();
+  assert.equal(locks, 0);
+  mock.timers.reset();
+});

@@ -65,3 +65,21 @@ test('the hidden box is removed even if copying throws', () => {
   assert.equal(clearViaCopy(doc), false);
   assert.deepEqual(calls, ['remove']);
 });
+
+test('two clears at the same moment (the timer and the backup alarm) do not close each other\'s page', async () => {
+  let open = false;
+  let loaded = false; // the page can only listen once its script has run
+  let cleared = 0;
+  const tick = () => new Promise((r) => setTimeout(r, 5));
+  const clear = createClipboardCleaner({
+    offscreen: {
+      async createDocument() { if (open) throw new Error('Only a single offscreen document may be created.'); open = true; await tick(); loaded = open; },
+      async closeDocument() { open = false; loaded = false; },
+    },
+    runtime: { async sendMessage() { if (!loaded) throw new Error('Receiving end does not exist.'); cleared++; } },
+  });
+  await Promise.all([clear(), clear()]);
+  assert.equal(cleared, 1);
+  await clear();
+  assert.equal(cleared, 2, 'a later one still works');
+});

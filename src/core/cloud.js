@@ -18,6 +18,8 @@ const COMMIT_BATCH = 50;
 // Entries written by one commit share a syncedAt, so a pull page must be bigger
 // than one commit or those entries could straddle two pages. Keep this above COMMIT_BATCH.
 const PULL_PAGE = 500;
+// Without a limit, one call that never answers would block every later sync.
+const TIMEOUT_MS = 30_000;
 
 export class CloudError extends Error {
   constructor(message, code = 'CLOUD_ERROR') {
@@ -66,25 +68,31 @@ export function fromFsFields(fields) {
  * @param {object} opts
  * @param {string} opts.projectId   Firebase project id
  * @param {() => Promise<string|null>} opts.getToken  bearer ID token provider
+ * @param {number} [opts.timeoutMs]  how long one call may take
+ * @param {string} [opts.emulatorHost]  tests only: the local Firestore emulator instead of Google
  */
 export class CloudStore {
-  constructor({ projectId, getToken }) {
+  constructor({ projectId, getToken, emulatorHost = '', timeoutMs = TIMEOUT_MS }) {
     this.docsRoot = `projects/${projectId}/databases/${DB_ID}/documents`;
-    this.base = `${FS_BASE}/${projectId}/databases/${DB_ID}/documents`;
+    this.base = `${emulatorHost ? `http://${emulatorHost}:8080/v1/projects` : FS_BASE}/${projectId}/databases/${DB_ID}/documents`;
     this.pageSize = PULL_PAGE;
     this.listPageSize = 300;
     this.getToken = getToken;
+    this.timeoutMs = timeoutMs;
   }
 
   async _request(path, init = {}) {
     const token = await this.getToken();
     if (!token) throw new CloudError('Not signed in', 'NOT_SIGNED_IN');
     let res;
+    let text = '';
     try {
       res = await fetch(`${this.base}${path}`, {
         ...init,
+        signal: AbortSignal.timeout(this.timeoutMs),
         headers: { 'Authorization': `Bearer ${token}`, 'Content-Type': 'application/json', ...(init.headers || {}) },
       });
+      if (res.ok) text = await res.text(); // the answer itself can also stop half way
     } catch (e) {
       throw new CloudError(`Network error: ${e.message}`, 'NETWORK');
     }
@@ -95,9 +103,8 @@ export class CloudStore {
       try { ({ message: msg = msg, status = '' } = (await res.json())?.error || {}); } catch {}
       // A "must not exist" write that found the doc. The caller reads it again.
       const conflict = res.status === 409 || status === 'FAILED_PRECONDITION' || status === 'ALREADY_EXISTS';
-      throw new CloudError(msg, conflict ? 'CONFLICT' : res.status === 403 ? 'FORBIDDEN' : 'REMOTE');
+      throw new CloudError(msg, conflict ? 'CONFLICT' : res.status === 403 ? 'FORBIDDEN' : res.status === 400 ? 'REFUSED' : 'REMOTE');
     }
-    const text = await res.text();
     return text ? JSON.parse(text) : null;
   }
 
@@ -216,14 +223,13 @@ export class CloudStore {
   /**
    * Push at-rest records (shape from Vault.exportRecords()) with batched
    * commits. Each write replaces its whole doc, same as PATCH without a mask.
-   * Throws on the first failed commit. Earlier commits stay, and re-sending is
-   * safe because every write is a full replace of the same doc.
+   * Earlier commits stay when a later one fails, and re-sending is safe because
+   * every write is a full replace of the same doc.
+   * @param {string} uid
    * @param {Array} records
+   * @param {{skipped?: string[]}} [out] ids the server refused are added here, so one bad record
+   *   does not stop every later one. If all of them are refused, this throws.
    * @returns {Promise<number>} how many records were sent
-   */
-  /**
-   * @param {{skipped?: string[]}} [out] ids the server refused (too big, for example) are added here
-   *   so one bad record does not stop every later one. If all of them fail, it is a real outage and this throws.
    */
   async pushEntries(uid, records, out = {}) {
     const skipped = out.skipped || [];
@@ -256,12 +262,13 @@ export class CloudStore {
       try {
         await commit(batch);
       } catch (e) {
-        // Only a refusal of the data itself can be narrowed down. Network and sign-in errors stop the sync.
-        if (!['FORBIDDEN', 'REMOTE'].includes(e?.code)) throw e;
+        // Only a refusal of the data itself can be narrowed down. Asking a busy or broken server 50 more
+        // times makes it worse, so everything else stops the sync.
+        if (!['FORBIDDEN', 'REFUSED'].includes(e?.code)) throw e;
         lastErr = e;
         for (const rec of batch) {
           try { await commit([rec]); } catch (e2) {
-            if (!['FORBIDDEN', 'REMOTE'].includes(e2?.code)) throw e2;
+            if (!['FORBIDDEN', 'REFUSED'].includes(e2?.code)) throw e2;
             skipped.push(rec.id);
           }
         }

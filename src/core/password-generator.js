@@ -134,8 +134,34 @@ export function strengthFromEntropy(bits) {
   return { level, label: ['', 'Weak', 'Fair', 'Strong', 'Very strong'][level] };
 }
 
+// Not a full dictionary. These are the starts that guessing programs try first.
+const COMMON = ['password', 'passwort', 'welcome', 'iloveyou', 'letmein', 'admin', 'login', 'monkey', 'dragon', 'football', 'cricket',
+  'sunshine', 'princess', 'superman', 'batman', 'master', 'secret', 'hello', 'google', 'facebook', 'samsung', 'changeme'];
+const KEY_ROWS = ['abcdefghijklmnopqrstuvwxyz', '01234567890', 'qwertyuiop', 'asdfghjkl', 'zxcvbnm', 'azertyuiop', 'qwertzuiop']
+  .flatMap((row) => [row, [...row].reverse().join('')]);
+const LEET = { 0: 'o', 1: 'l', 3: 'e', 4: 'a', 5: 's', 7: 't', '@': 'a', $: 's', '!': 'i' };
+
+/**
+ * How many characters are left when everything easy to guess counts as one: a common word (also with
+ * digits for letters), a repeat such as aaaa or abcabcabc, and a row such as 1234 or qwerty, also backwards.
+ */
+function hardCharacters(password) {
+  let rest = password.toLowerCase();
+  const plain = rest.replace(/[013457@$!]/g, (c) => LEET[c]);
+  const word = COMMON.find((w) => plain.includes(w));
+  if (word) rest = `${rest.slice(0, plain.indexOf(word))}*${rest.slice(plain.indexOf(word) + word.length)}`;
+  rest = rest.replace(/(.+?)\1{2,}/g, '$1');
+  let count = 0;
+  for (let i = 0; i < rest.length; count++) {
+    let run = 1;
+    while (i + run < rest.length && KEY_ROWS.some((row) => row.includes(rest.slice(i, i + run + 1)))) run++;
+    i += run >= 4 ? run : 1;
+  }
+  return count;
+}
+
 /** Analyze an arbitrary password string. */
 export function analyzePassword(password) {
-  const entropy = passwordEntropyBits(password);
+  const entropy = password ? Math.round((passwordEntropyBits(password) * hardCharacters(password)) / password.length) : 0;
   return { entropy, ...strengthFromEntropy(entropy) };
 }

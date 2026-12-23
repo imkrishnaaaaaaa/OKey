@@ -11,7 +11,6 @@
 import { matchDomain } from '../../core/domain-matcher.js';
 import { generateTOTP, isValidTotpSecret, totpOptions } from '../../core/totp.js';
 
-const OTHERS_SHOWN = 8;
 const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]']);
 
 /**
@@ -29,8 +28,13 @@ export function isSecurePage(url) {
 
 const summary = (e) => ({ id: e.id, siteName: e.siteName || e.domain, domain: e.domain, username: e.username });
 
-/** @param {import('../../core/vault.js').Vault} vault an unlocked vault */
-export function listSiteCredentials(vault, url) {
+/**
+ * @param {import('../../core/vault.js').Vault} vault an unlocked vault
+ * @param {string} url the page asking
+ * @param {{ others?: boolean }} [opts] others: also the names of all other logins. Only for OKey's own picker frame,
+ *   whose search needs them. A script on a web page has no use for them.
+ */
+export function listSiteCredentials(vault, url, { others = false } = {}) {
   if (!isSecurePage(url)) return { matches: [], others: [], insecure: true };
   const all = vault.getEntries({ type: 'password' });
   const ranked = matchDomain(url, all);
@@ -43,7 +47,7 @@ export function listSiteCredentials(vault, url) {
       const e = all.find((x) => x.id === m.id);
       return e && { ...summary(e), exact: m.confidence >= 95, oneClick: m.confidence >= 80 };
     }).filter(Boolean),
-    others: all.filter((e) => !rankedIds.has(e.id)).slice(0, OTHERS_SHOWN).map(summary),
+    others: others ? all.filter((e) => !rankedIds.has(e.id)).map(summary) : [],
   };
 }
 
@@ -62,7 +66,7 @@ export async function getCredentialSecret(vault, url, id, { picked = false } = {
   }
   // Made now, not when the list was drawn, so the code is current when it is filled.
   const totpCode = e.totpSecret && isValidTotpSecret(e.totpSecret)
-    ? (await generateTOTP(e.totpSecret, totpOptions(e)).catch(() => ({}))).code || null
+    ? (await generateTOTP(e.totpSecret, totpOptions(e)).catch(() => null))?.code || null
     : null;
   return { id: e.id, username: e.username, password: e.password, hasTotp: !!e.totpSecret, totpCode };
 }

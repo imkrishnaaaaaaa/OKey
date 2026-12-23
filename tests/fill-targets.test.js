@@ -52,3 +52,16 @@ test('with no form or container around it, only the clicked box can be filled', 
   const t = findFillTargets(email, null, is);
   assert.deepEqual([t.user, t.password, t.totp], [email, null, null]);
 });
+
+test('M6: Generate also fills the confirm box after the new one, never the current password before it', async () => {
+  const { confirmBoxFor } = await import('../src/extension/content/fill-targets.js');
+  const box = (name, value = '') => ({ name, value, password: true, shown: true });
+  const is = { password: (e) => e.password, fillable: (e) => e.shown };
+  const [current, fresh, confirm] = [box('current'), box('new'), box('confirm')];
+  assert.equal(confirmBoxFor(fresh, [current, fresh, confirm], is), confirm);
+  assert.equal(confirmBoxFor(fresh, [fresh, confirm], is), confirm, 'a sign-up page');
+  assert.equal(confirmBoxFor(confirm, [current, fresh, confirm], is), null, 'nothing before the clicked box');
+  assert.equal(confirmBoxFor(fresh, [fresh, box('confirm', 'typed')], is), null, 'a box with text is left alone');
+  assert.equal(confirmBoxFor(fresh, [fresh, { ...confirm, shown: false }], is), null, 'a hidden box gets nothing');
+  assert.equal(confirmBoxFor(fresh, [fresh, { name: 'email', value: '', shown: true, password: false }, confirm], is), confirm);
+});

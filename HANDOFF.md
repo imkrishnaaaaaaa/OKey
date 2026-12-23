@@ -2,66 +2,82 @@
 
 "Your keys. Your galaxy. Sealed on this device before anything ever leaves it."
 
-OKey is a zero-knowledge password and 2FA manager: a Chrome extension (MV3) and a PWA that share one core. Local-first, cloud sync optional, end-to-end encrypted (Argon2id PIN wrap, AES-256-GCM, 24-word recovery key). The cloud only ever sees ciphertext.
+OKey is a zero-knowledge password and 2FA manager: a Chrome extension (MV3), a PWA and an Android app that share one core. Local-first, cloud sync optional, end-to-end encrypted (Argon2id PIN wrap, AES-256-GCM, 24-word recovery key). The cloud only ever sees ciphertext.
 
-- Status date: `2026-12-21`
+- Status date: `2026-12-24`
 - Version: `2.3.0` (unified across `package.json`, `APP.VERSION` in `src/core/constants.js`, and `src/extension/manifest.json`)
-- Active branch: `krishna/new-release` (created from commit `6e23761`, which already contains the 2026-12-19 autofill fixes)
-- Single task backlog: [BACKLOG.md](BACKLOG.md) (**32 / 65 top-level = 49%**, **32 / 73 all checkboxes = 44%**)
-- Work laptop rule: No enterprise Google account, browser profile, or personal cloud account was opened or linked during the 2026-12-21 session. Keep all testing on a personal or throwaway account on a separate Chrome profile or personal PC.
+- Active branch: `krishna/new-release`. The last commit is `a8b6594` (2026-12-23). The work of 2026-12-24 described below is in the working tree and not committed.
+- Single task backlog, with the progress counts: [BACKLOG.md](BACKLOG.md)
+- Work laptop rule: nothing on this laptop may use an account, a key or a login over the network, and Krishna's own browser is not opened. On 2026-12-24 the tests used a separate test browser, a separate Android emulator and a fake Firebase on this laptop, with made-up accounts. Only packages and build tools were downloaded. `dist/` is built with the real Firebase settings, so load it only on the personal laptop.
 
 ---
 
-## Verified Baseline (2026-12-21)
+## Verified Baseline (2026-12-24)
 
-Every check below passed locally in the sandbox with zero network access:
+All of this ran on 2026-12-24 on the final code.
 
 | Check | Result |
 |---|---|
-| `npm test` | **505 / 505 pass**, 0 fail (`tests/review-fixes.test.js` covers 17 review findings) |
-| `npm run typecheck` (`tsc --noEmit`, TS 6.0.3 via `npx`) | **0 errors** across `src/core/**/*.js`, `src/ui/{route,latest,idle,session-neutral}.js`, `src/extension/content/{split-otp,fill-guard,field-kinds,fill-targets,submit-button,visibility}.js`, and `src/pwa/lib/{idb-adapter,session,pwa-ux,native-bridge}.js` |
+| `npm test` | **669 / 669 pass** |
+| `npm run typecheck` (TypeScript 6.0.3) | **0 errors** over every file in `src/`, with the real Chrome type definitions |
 | `npm run check:contrast` | **10 / 10** WCAG 2.2 AA token pairs pass (min 4.5:1) |
 | `npm run build` | Exit 0 (`dist/extension` and `dist/pwa`, **`src/lib/firebase-config.local.js`** picked up, gitignored) |
-| `node scripts/render-icons.mjs --check` | `ok: 7 icons present` |
+| `node scripts/render-icons.mjs --check` | `ok: 33 icons present` |
 | `npm run package:extension` | Created `dist/okey-extension-v2.3.0.zip` |
-| `npm run checksums` | Wrote 53 SHA-256 lines to `dist/SHA256SUMS.txt` |
-| Popup bundle budget (`dist/extension/popup/popup.js`) | `846,108` bytes (limit `921,600` bytes / 900 KB in `.github/workflows/ci.yml`) |
-| `node scripts/setup-android.mjs` | All checks ok (`@capacitor/*` installed, `android/` scaffolded & synced, 26 custom OKey launcher icons & splashes from `assets/okey-orb.svg`); debug APK built at `android/app/build/outputs/apk/debug/app-debug.apk` (6.3 MB) |
-| Playwright Chromium (isolated temp profile) | **16 / 16 pass** (extension ID `fmegecgpmghgnlbjfanplfnmeoodkcpk`, PWA manifest/SW/0 errors, onboarding -> 24 words -> Note/Card/Identity + type chips, Vault health, Diagnostics `2.3.0`, Rekey `Escape`, badge `position: fixed` centered `dy=0px` on both inputs) |
+| `npm run checksums` | Wrote 57 SHA-256 lines to `dist/SHA256SUMS.txt` |
+| Popup bundle budget (`dist/extension/popup/popup.js`) | about `873,000` bytes (limit `921,600` bytes / 900 KB in `.github/workflows/ci.yml`) |
+| Android builds | Debug APK, release APK and AAB build with Capacitor 9.2 and Gradle 9.8.2. The release was signed with a throwaway key |
+| `npm run test:android` (Android 16 emulator, fake Firebase) | **10 / 10 pass** |
+| `npm run test:local` (real browser, fake Firebase) | **22 / 22 pass**: 14 for the web app, 8 for the extension |
 | `npm run test:rules` (Firestore emulator) | **10 / 10 pass**, 0 fail (owner `delete` on `/users/{uid}` and `/users/{uid}/devices/{deviceId}` verified). Fixed bogus `POST` in `tests/rules/firestore-rules.test.mjs`. |
 
 ---
 
 ## Remaining Work Checklist (personal PC + next agent)
 
-All offline code-level items are done. The items below need a real browser, localhost socket, internet access, owner accounts, signing keys, or owner decisions.
+Everything that a test browser, an emulator and made-up accounts can prove is done. The items below need a real phone, a real website, one of Krishna's accounts, a signing key, or a decision.
+
+### Decisions that are open
+
+1. **Favicons line in `docs/privacy.md` (N15 in [review.md](review.md)).** OKey no longer loads site icons, but the policy still says it can. The proposal is to remove that line. It is text for customers, so it waits for a yes.
+2. **Cloud settings in the GitHub release (N16).** GitHub does not have `src/lib/firebase-config.local.js`, so the zip it builds cannot sync. The proposal is to build the store zip on the personal laptop. The other way is to keep the values in a GitHub secret. In both cases the release should stop when it finds the placeholder values.
+3. **Functions for a second language (S2).** Three screens read their English text through `t()` in `src/core/i18n.js`, so that function and `src/core/locales/en.js` must stay. Only `registerLocale()`, `setLocale()`, `getLocale()` and `listLocales()` are not used by the app. The proposal is to delete those four until a second language is planned.
+
+The `key` line in the manifest (S13) can only be checked at the first store upload. The security email and the sticky header are on hold.
+
+### 0. First steps on the personal laptop
+
+1. Run `npm ci`, then `npm test`. Nothing else has to be installed or upgraded first.
+2. To repeat the browser and Android tests, follow [tests/local/README.md](tests/local/README.md).
 
 ### 1. Must run first before shipping or publishing rules
 - [x] **Run Firestore rules emulator test:** `npm run test:rules` passed **10 / 10** (verified owner `delete` on `/users/{uid}` and `/users/{uid}/devices/{deviceId}` after fixing bogus `POST` in `tests/rules/firestore-rules.test.mjs`).
 - [x] **Create/confirm local Firebase config:** `src/lib/firebase-config.local.js` exists, is gitignored (`.gitignore:30`, never committed), has 0 placeholders left, Google Client ID is set, and `npm run build` logs `firebase config: src/lib/firebase-config.local.js`.
-- [ ] **Verify real Chrome autofill and UI flows:** Load `dist/extension` on `chrome://extensions` and run the full Autofill check list below plus Vault health, breach check, password history, Rekey modal, Device list modal, Delete account modal, Diagnostics (`#/diagnostics`), item types (`note`/`card`/`identity`), attachment upload/download, and keyboard Tab/Esc/focus return.
+- [ ] **Verify autofill on real sites:** The flows pass on test pages in a real browser. Real sites (Google, LeetCode, ServiceNow) are still open, see the Autofill check list below.
 - [ ] **Verify real hardware and browser APIs:** WebAuthn PRF biometric quick unlock, camera/image QR scan (`BarcodeDetector`), screen reader pass, touch long-press targets, and PWA install/offline/update banners on phone and desktop.
 
 ### 2. Cloud, deploy, and store release (owner accounts needed)
 - [ ] **Firebase and Google Cloud console:** Create/verify Firestore (`asia-south1`), publish updated `firestore.rules`, enable Email/Password and Google Auth, restrict the web API key, set `GOOGLE_EXTENSION_CLIENT_ID`, and live-test sync, restore, rekey, "Forgot your 24 words?", and in-app account deletion using a throwaway account (delete throwaway accounts afterward).
 - [ ] **Deploy PWA to Cloudflare Pages:** Follow [docs/cloudflare-pages.md](docs/cloudflare-pages.md) (`npx wrangler pages deploy dist/pwa --project-name=okey`). Add the live domain to Firebase Authorized domains and API key referrers. Confirm `_headers` is active with `curl -I`.
-- [ ] **Build Capacitor Android project and APK/AAB:** Capacitor packages are installed, `android/` is scaffolded (`okey://` intent filter + `android:allowBackup="false"` + `versionName "2.3.0"`), 26 custom OKey launcher icons & splash screens are rendered from `assets/okey-orb.svg` (`ic_launcher_background` = `#F5F5F7`), and debug APK is built (`android/app/build/outputs/apk/debug/app-debug.apk`, built with Temurin JDK 21 in `/tmp/jdk21`). Still open: sideload test on a real Android phone, optional `OKeyKeystore` / `BiometricPrompt` native plugins, and signed release AAB (`./gradlew bundleRelease`) using a keystore outside git.
-- [ ] **Fill placeholders and capture store assets:** Replace `[REPLACE_WITH_SECURITY_EMAIL]`, `[REPLACE_WITH_OWNER_NAME]`, `[REPLACE_WITH_EFFECTIVE_DATE]`, and `[REPLACE_WITH_PRIVACY_URL]` in `SECURITY.md`, `LICENSE`, `docs/privacy.md`, `docs/terms.md`, `docs/chrome-web-store.md`, and `docs/google-play.md`. Capture desktop/mobile screenshots and a 1024x500 feature graphic. Optionally add `screenshots` to `src/pwa/manifest.webmanifest`.
+- [ ] **Test the Android app on a real phone:** It passes on an emulator. Follow [docs/android-setup.md](docs/android-setup.md): build the APK, do section B below, set up Google sign-in with the SHA-1 of your key, then make your signing key and the AAB.
+- [ ] **Fill placeholders and capture store assets:** Replace `[REPLACE_WITH_SECURITY_EMAIL]`, `[REPLACE_WITH_OWNER_NAME]`, `[REPLACE_WITH_EFFECTIVE_DATE]`, and `[REPLACE_WITH_PRIVACY_URL]` in `SECURITY.md`, `LICENSE`, `docs/privacy.md`, `docs/terms.md`, `docs/chrome-web-store.md`, and `docs/google-play.md`. The pictures are ready in `docs/store/`.
 - [ ] **Trigger first signed release workflow:** Push a `v*` tag to run `.github/workflows/release.yml` (keyless Sigstore `cosign sign-blob` signs `dist/SHA256SUMS.txt` and attaches `dist/okey-extension-v2.3.0.zip`).
 - [ ] **Upload store packs:** Submit Chrome Web Store zip ([docs/chrome-web-store.md](docs/chrome-web-store.md)) and Google Play AAB ([docs/google-play.md](docs/google-play.md)).
 
 ### 3. Optional follow-ups and repo cleanup
-- [ ] **Expand TypeScript `checkJs`:** `tsconfig.json` currently checks `src/core/**/*.js`, `src/ui/route.js`, and `src/pwa/lib/native-bridge.js`. Add `src/ui/**/*.js`, `src/pwa/**/*.js`, and `src/extension/**/*.js` one folder at a time.
 - [ ] **Sticky header badge trade-off:** Revisit only if real sites cause false covered-badge refusals under sticky headers.
-- [ ] **Old branch and planning docs:** Decide whether to port the mobile bottom nav from `krishna/backup/pwa-july-local` (`cbca596`) or delete the branch. Confirm whether to archive/delete `todo.md`, `revamp.md`, and `checklist.md`.
+- [x] **Old branch and planning docs:** Dropped and removed on 2026-12-24, see [BACKLOG.md](BACKLOG.md).
 
 ---
 
 ## Important Decisions and Guardrails (Do Not Break)
 
 - **PIN wrap stays local:** `wrappedMaster` must never be written to Firestore or backups. Only the 24-word recovery wrap leaves the device.
-- **Rekey cloud strategy:** `firestore.rules` refuses changing `salt` on an in-place update. `CloudSync.rekeyCloud()` deletes `vault/meta`, recreates it with `mustNotExist: true`, clears `_metaKey`/ledger/cursor before `pushEntries`, and pushes every re-encrypted entry with bumped `version`/`updatedAt`/`updatedBy`.
-- **Account deletion safety order:** `reauthenticateUser()` -> `CloudSync.deleteAccount()` (vault, devices, user doc) -> `deleteAuthUser()` -> local wipe. Google re-authentication inside the MV3 extension popup is blocked by CSP, so `openDeleteAccountModal()` directs Google users to the PWA immediately.
+- **Rekey never drops the old key early:** `Vault.prepareRekey().commit()` writes the new keys and the re-encrypted logins in one storage write, together with the old key sealed under the new one (`REKEY_PREVIOUS_KEYS`). `CloudSync.rekeyCloud()` first pulls, opens logins that other devices saved under the old key, and only then replaces the cloud copy and removes the old key. It refuses (`VAULT_EXISTS`) when the account holds a vault with an unknown salt.
+- **Rekey cloud strategy:** `firestore.rules` refuses changing `salt` on an in-place update, so `rekeyCloud()` deletes `vault/meta` and recreates it with `mustNotExist: true`.
+- **Meta is read on every sync:** an app that stays open during a rekey elsewhere must stop with `VAULT_EXISTS` before it uploads logins under the old key. Do not cache that check again.
+- **A save checks the stored salt:** `Vault._persistNow()` refuses with "changed in another window" when the salt on disk is not its own. Without this, a second window writes logins that nothing can open.
+- **Account deletion safety order:** `reauthenticateUser()` -> `CloudSync.deleteAccount()` (vault, devices, user doc) -> `deleteAuthUser()` -> local wipe. The dialog waits for a running sync, no new sync starts meanwhile, and Retry deletes the cloud data again because a sync in between may have uploaded it. Google re-authentication inside the MV3 extension popup is blocked by CSP, so `openDeleteAccountModal()` directs Google users to the PWA immediately.
 - **Device-only settings:** `autoSubmitEnabled`, `autoFillSingleMatch`, `breachCheckEnabled`, and `diagnosticsEnabled` are stripped on remote merge (`DEVICE_ONLY` in `src/core/settings.js`). Cloud sync cannot turn them on silently.
 - **HIBP breach check:** Default off. Sends only the first 5 characters of each password's SHA-1 hash with `Add-Padding: true`. Caches locally for 7 days. Clears cache and ignores late responses if turned off mid-flight.
 - **Biometric / WebAuthn quick unlock:** Requires real WebAuthn PRF output to AES-GCM wrap the DEK (`src/core/biometric.js`). Copies the PRF buffer via `.slice()` before wiping. Refuses devices without PRF (no fake unlock gates). PIN remains the fallback.
@@ -69,7 +85,58 @@ All offline code-level items are done. The items below need a real browser, loca
 - **Encrypted fields in entry payload:** `passwordHistory` (max 10), `card`, `identity`, and `attachments` (max 3 files, 32 KB total) live inside the encrypted payload and are wiped in `tombstone()`. Non-login types (`note`, `card`, `identity`) are skipped in password-health scoring.
 - **Single version:** `tests/version-sync.test.js` enforces that `package.json`, `APP.VERSION`, and `src/extension/manifest.json` stay equal (`2.3.0`).
 - **Fake DOM test quirks (`tests/helpers.js`):** Setting `disabled` via attributes does not mirror `.disabled` property; `el.querySelector()` returns a truthy stub `El`. Set `el.disabled = true` directly and use `WeakMap` or `find()` where tests run under fake DOM.
+- **Auto-lock follows the clock:** `src/ui/idle.js` compares the time, because timers stop while a device sleeps. Do not go back to one long `setTimeout`.
+- **No vault key in web storage inside the Android app:** `src/pwa/app.js` skips the reload session there. `loggingBehavior` stays `none` in `capacitor.config.json`, because Capacitor would print the vault key and passwords to the phone's log.
+- **Files go through `saveFile()`** (`src/ui/save-file.js`). A plain download link does nothing in the Android app.
+- **The page and the Java code share names:** a test compares the methods the page calls with those in `OKeyNativePlugin.java`.
 - **Android package ID:** `app.okey.vault` in `capacitor.config.json`. Confirm/change before the first Play Store upload.
+
+---
+
+## Work of 2026-12-24 (offline, not committed)
+
+Each fix below has a test that failed before the fix. The rekey, merge and import problems could lose data.
+
+| Area | What was wrong | Now |
+|---|---|---|
+| Rekey | A login or password that another device saved just before the rekey became unreadable. Closing the app between the two writes locked the whole vault. An open app on another device kept uploading under the old key. | See the rekey guardrails above. Tests: `tests/rekey-safety.test.js`. |
+| Auto-submit | A `<button>` with no type counts as a submit button, so OKey pressed the eye icon beside the password box instead of "Sign in". | The words on the button decide. A button with unknown words counts only if it is the one submit button of the same form. |
+| Split code boxes | With four PIN boxes and a six digit code, the page asked for the login's secret every half second (40 times in 20 seconds). | One try per set of boxes. |
+| Autofill reach | Boxes in shadow DOM were not found, and a box was judged only once, when it appeared. | `src/extension/content/deep-dom.js` searches open shadow roots, and a box is judged again when the user clicks into it. |
+| Vault health | A password counted as new after any edit, for example a changed note. | The age comes from the password history, or the creation date. |
+| Merge duplicates | Merge failed for two exact copies, and dropped the second login's files, older passwords, address patterns and 2FA settings. | Both logins are saved in one step, and Merge refuses when the files or notes do not fit. |
+| Import | A 1Password or KeePass CSV with `otpauth://` links was read as an authenticator file, so its passwords were skipped. A second account on the same site was refused. Bitwarden notes, cards and identities were skipped. | All come in. The second account gets its user name in the title. |
+| Export | Cards and identities left the vault without their details, with no warning. | Bitwarden JSON holds them. The CSV export says what is not in it. |
+| Account deletion | Retry skipped the cloud delete, although a sync in between could have uploaded the vault again. | Retry deletes it again. |
+| Old session key | A saved session or fingerprint key from before a rekey opened a vault that looked empty. | It is refused and OKey asks for the PIN. |
+
+`tests/fake-page.js` is a small fake web page that runs the real `content.js` in Node. Use it for every autofill change. It has no layout or CSS, so it does not replace the check in real Chrome.
+
+---
+
+### Second part: web app and Android app
+
+The list of all 17 items is in [BACKLOG.md](BACKLOG.md). The ones that matter most for safety:
+
+| Area | What was wrong | Now |
+|---|---|---|
+| Auto-lock | It used one timer. Timers stop while a phone or laptop sleeps, so the vault could still be open hours later. | The clock decides. Tests: `tests/idle.test.js`. |
+| First visit | The page reloaded by itself when the service worker started, and emptied a half typed PIN or form. An update in one tab reloaded all tabs. | Only the tab where the user presses Reload does. Tests: `tests/pwa-ux.test.js`. |
+| Files in the app | Backup, export and recovery word files were never saved in the Android app, but OKey said "saved". | "Save as" opens, and "saved" shows only after the file is written. Tests: `tests/native-app.test.js`. |
+| Clipboard | A page in the background may not clear the clipboard, so a copied password stayed there. | It is cleared when the user comes back. In the app, the phone clears it. |
+| Offline bar | It covered the Add and Settings buttons. | It pushes the page down. |
+
+### Third part: real tests, two features, new look
+
+The list is part 3 in [BACKLOG.md](BACKLOG.md), and the 45 findings of the code review are in [review.md](review.md). 41 of them are marked as complete, and none is verified yet, because the review session ended before it checked them. Its progress table still shows 0 for that reason. What to know before you change this code:
+
+- **Filling in other Android apps.** `OKeyAutofillService` never sees a password. It offers one row, which opens `AutofillActivity`, OKey's own page with the normal lock screen. Only the browsers named in `LoginForm.java`, installed by the system or a store, may say which website is open. Any other app could lie about it, so there the user picks a login, and OKey remembers it for that package name and signing key.
+- **Android adds its own guess.** A box with the type "visible password" gets the hint `passwordAuto` from Android, also when it is a user name box. `LoginForm.java` ignores that hint.
+- **Two clears at once.** The extension clears the clipboard with a timer and a backup alarm. `clipboard-clear.js` runs one at a time, because the first to end closes the helper page of the other.
+- **One PIN gate.** Every dialog that asks for the PIN uses `src/ui/pin-gate.js`, so all of them wait and warn before the vault is erased.
+- **Unsaved forms.** A screen that can lose typed text calls `guardLeaving()`. All changes of screen go through `setView()`, which asks first.
+- **Motion.** Only `transform` and `opacity` move, nothing loops while idle, and there is no blur behind cards. Lists play their entrance once. Keep it that way, because the old version redrew an invisible background 60 times a second.
+- **Buttons get no click event.** `actionBtn()` calls its function without arguments. "Delete account" was dead because the event arrived in place of an optional argument.
 
 ---
 
@@ -121,9 +188,9 @@ All offline code-level items are done. The items below need a real browser, loca
 
 | Branch | What it holds |
 |---|---|
-| `krishna/new-release` | Current active work (uncommitted 2026-12-21 batches on top of `6e23761`). |
-| `krishna/backup/pwa-july-local` | Old commit from 2026-07-05 (`cbca596`, PWA bottom nav before redesign). Decision pending. |
-| `before-final` (local) | Points to the July commit. `origin/before-final` is the November work. |
+| `krishna/new-release` | Current active work. |
+| `krishna/okey/release` | The autofill fixes of 2026-12-19 (`6e23761`), all contained in `krishna/new-release`. |
+| `before-final` (local) | Points to `cbca596` from 2026-07-05, the old menu for the Google Sheets version. `origin/before-final` is the November work. |
 | `main`, `master` | Old commits. |
 
 ---
@@ -139,17 +206,28 @@ Run these tests in order before tagging `v2.3.0`. Use a **throwaway account** fo
 - [ ] **Auto-detect & wildcards:** Open any HTTPS site -> Add item -> confirm Site name & Domain auto-fill, Site name caps at 30 chars, and saving `www.example.com/*` matches sub-pages.
 - [ ] **Keyboard & PIN navigation:** Check gap click focuses first empty PIN cell, `ArrowLeft`/`ArrowRight` moves between cells, `Enter` submits, `Escape` closes dropdown without closing parent modal, `Escape` closes in-page picker/unlock iframe, and `Escape` goes back on right-pane views.
 - [ ] **Item types & attachments:** Add a Note, an empty Card, an empty Identity, and a Login with a 32,000-byte attachment. Confirm all render in list, filter chips (`Notes`, `Cards`, `Identities`) work, card secret reveal/copy works, and attachment downloads cleanly.
-- [ ] **Breach check CORS (`review.md` #17):** Turn on Breach check in Vault health and verify `https://api.pwnedpasswords.com/range/` succeeds without CORS errors. Add `host_permissions` entry only if blocked.
+- [ ] **Breach check in the popup (B9 in [review.md](review.md)):** On 2026-12-24 the service allowed requests from any site (`access-control-allow-origin: *`), so no permission should be needed. Turn on Breach check in Vault health and verify `https://api.pwnedpasswords.com/range/` succeeds without CORS errors. Add `host_permissions` entry only if blocked.
 - [ ] **Vault health & duplicates:** Confirm `Duplicate logins` merge keeps unique tags/notes/custom fields and prepends duplicate password to history. Double-clicking `Turn on and check` sends only one run.
 - [ ] **1Password / KeePass CSV import:** Import a 1Password CSV without an `OTPAuth` column and confirm titles are preserved.
+- [ ] **Eye icon and shadow DOM (2026-12-24):** On a login page with an eye icon in the password box, confirm "Sign in" is pressed and the password stays hidden. On a site built with web components (Reddit's login is one to try), confirm the lock icon shows and both boxes fill.
+- [ ] **Merge duplicates and import (2026-12-24):** Import a real 1Password CSV that has 2FA links and compare the number of logins. Import a Bitwarden JSON with a card and a note. Merge two copies of one login and check the files and old passwords are there.
 - [ ] **Rekey flow (offline -> online):** Disconnect network, run Rekey, press `Esc` before confirming words (old PIN/words must still work). Rekey again and confirm words; confirm offline warning shows; reconnect and click **Sync now** (must finish rekey instead of failing with `VAULT_EXISTS`).
-- [ ] **Biometric in extension popup (`review.md` #7):** Confirm biometric toggle is hidden in the extension popup (shown only in the PWA).
+- [ ] **Biometric in extension popup (item 7 in [docs/archive/review-2026-12-21.md](docs/archive/review-2026-12-21.md)):** Confirm biometric toggle is hidden in the extension popup (shown only in the PWA).
 - [ ] **Screen reader & keyboard focus trap:** Tab through open modals (must stay trapped inside), press `Escape` (focus must return to the opening button).
 
 ### B. Android APK Sideload Test (`android/app/build/outputs/apk/debug/app-debug.apk`)
 - [ ] **Install & icon/splash:** Copy APK to phone, install, verify OKey orb launcher icon (round & adaptive) and `#F5F5F7` splash screen display cleanly.
 - [ ] **First launch & offline unlock:** Create vault, confirm 24 words, lock app, reopen, unlock with PIN.
-- [ ] **Hardware Back button:** Open modal -> Back closes modal; open Settings/Detail -> Back returns to list; on Home -> Back minimizes app.
+- [ ] **Hardware Back button:** Open modal -> Back closes modal; open Settings/Detail -> Back returns to list; on Home -> Back minimizes app. While the 24 words are shown, Back minimizes and the words are still there after reopening.
+- [ ] **Auto-lock after sleep (2026-12-24):** Set auto-lock to 30 seconds, unlock, switch the screen off for 2 minutes. The app must show the lock screen, with no glimpse of the list.
+- [ ] **Fingerprint (2026-12-24, Android 11 or newer):** Turn on Biometric unlock in Settings, lock, unlock with a finger. Cancel once and use the PIN. Then add a new fingerprint in the phone settings: OKey must say the fingerprints changed and ask for the PIN.
+- [ ] **Saving files (2026-12-24):** Save an encrypted backup. The name must be `okey-backup.json`, not `okey-backup.json.txt`. Restore it on another device. Close "Save as" once without saving: no "saved" message may show.
+- [ ] **Clipboard (2026-12-24):** Copy a password. The preview must show dots. Paste it in another app, wait for the time in Settings, and paste again: nothing may come out.
+- [ ] **Screenshots (2026-12-24):** A screenshot is refused, and the list of recent apps shows an empty card for OKey.
+- [ ] **Sign-in (2026-12-24):** Connect with email in Settings, then with Google after the setup in [docs/android-setup.md](docs/android-setup.md). Delete a throwaway Google account from inside the app.
+- [ ] **Fill in another app (2026-12-24):** Settings > Fill in other apps > on. Open an app with a login, tap the box, tap "Fill with OKey", unlock, pick the login. The second time only that login is offered. In Chrome, first turn on Settings > Autofill services > Autofill using another service, and check that a look-alike website gets no offer.
+- [ ] **Camera (2026-12-24):** Add a login > Scan with camera, and scan a 2FA code from a screen. The first time Google Play downloads the scanner. This was not tested on the emulator.
+- [ ] **Themed icon and dark mode (2026-12-24):** Switch on themed icons and dark mode. The icon must be the keyhole, and the status bar icons must stay readable.
 - [ ] **Deep links (`okey://`):** Test `adb shell am start -a android.intent.action.VIEW -d "okey://health" app.okey.vault` while unlocked AND while locked (should open Health after unlock).
 - [ ] **Touch targets & safe areas:** Verify long-press row selection, bottom/top notch padding, and offline/install banners.
 - [ ] **Backup disabled check:** Confirm Android settings/Auto Backup does not back up OKey app data (`android:allowBackup="false"`).
@@ -157,12 +235,22 @@ Run these tests in order before tagging `v2.3.0`. Use a **throwaway account** fo
 ### C. Live Cloud & Throwaway Account Tests (after publishing `firestore.rules`)
 - [ ] **Publish rules first:** `firebase deploy --only firestore:rules` (local emulator already passed `10/10`).
 - [ ] **Two-device sync:** Sign in on PWA + extension with same throwaway account; add/edit/delete on one and confirm sync on the other.
+- [ ] **Rekey with two devices (2026-12-24):** Add a login on device B and sync it. On device A, without syncing first, run Rekey. Confirm the login from B is on A and opens. Then use B: it must say "This account has a different vault" and upload nothing.
 - [ ] **Device inventory:** Open Settings -> Devices -> confirm both devices appear with `This device` badge.
 - [ ] **Google sign-in in extension:** Verify OAuth popup works with `GOOGLE_EXTENSION_CLIENT_ID` in `src/lib/firebase-config.local.js`.
 - [ ] **Forgot 24 words / Start fresh:** Test offline reset AND signed-in full reset + `Reset this device only & sign out` on throwaway account.
 - [ ] **In-app account deletion:** Test Email/Password deletion (check `Esc` blocked while busy, verify cloud vault + devices + user doc + Auth user deleted). Confirm Google user in extension popup sees the PWA notice.
 - [ ] **PWA WebAuthn biometric quick unlock:** On a real HTTPS phone/laptop supporting PRF, enable biometric unlock, lock, unlock with fingerprint/face, run Rekey, and verify biometric resets to OFF cleanly.
 - [ ] **Cleanup:** Delete throwaway test accounts from Firebase Authentication > Users.
+
+### D. Web app (`dist/pwa` over https, 2026-12-24)
+- [ ] **First visit:** Open the app in a private window and type a PIN at once. The page must not reload by itself.
+- [ ] **Offline bar:** Switch the network off. The bar pushes the page down, and Add and Settings still work. Check a phone width and a wide window.
+- [ ] **Update with two tabs:** Deploy a new build with two tabs open and a half filled login in one. Press Reload in the other. The half filled login stays.
+- [ ] **Sleep:** Unlock, close the laptop for longer than the auto-lock time, open it. OKey is locked within 10 seconds.
+- [ ] **Clipboard:** Copy a password, stay in another tab until the time in Settings is over, come back. The clipboard is empty.
+- [ ] **iPhone:** Safari shows how to add OKey to the home screen, and "Not now" is remembered.
+- [ ] **Connect later:** Make a vault with "Use OKey offline for now", then connect it with email in Settings.
 
 ## Autofill Check List (run in real Chrome)
 
@@ -194,6 +282,7 @@ npm run typecheck
 npm run check:contrast
 npm test
 npm run test:rules        # run before publishing firestore.rules (needs Java 11+)
+npm run test:local        # real browser, see tests/local/README.md
 npm run build
 npm run package:extension
 npm run checksums
@@ -219,16 +308,28 @@ npm run checksums
 | `src/core/breach-check.js` | Opt-in HIBP k-anonymity range check with 7-day cache |
 | `src/core/biometric.js` | WebAuthn PRF key-wrapping quick unlock |
 | `src/core/diagnostics.js` | Opt-in local-only safe counters |
+| `types/browser.d.ts` | Browser features the type checker does not know |
+| `tests/local/` | Tests in a real browser and on an Android emulator, with a local fake Firebase. `screens.mjs` takes the store pictures |
+| `docs/store/` | Pictures for the Chrome Web Store and Google Play |
+| `assets/okey-orb.svg`, `assets/okey-app.svg` | Logo and app icon. `scripts/render-icons.mjs` draws all icon files from them |
+| `src/ui/pin-gate.js` | The one place that tries a PIN, counts, waits and warns |
+| `OKeyAutofillService.java`, `LoginForm.java`, `src/pwa/views-autofill.js` | Filling in other Android apps |
+| `src/pwa/lib/qr-reader.js` | Reads a QR code from a picture where the browser cannot |
+| `tests/fake-page.js`, `tests/content-page.test.js` | Fake web page, and the real autofill script running on it |
 | `src/core/i18n.js`, `src/core/locales/en.js` | Lightweight i18n helper and English catalog |
 | `src/core/qr-scan.js` | Native `BarcodeDetector` `otpauth://` QR reader |
 | `src/core/import-export.js` | Importers (OKey, Chrome, Bitwarden, LastPass, Zoho, 1Password, KeePass, otpauth) + duplicate finder/merge |
-| `src/extension/content/content.js`, `split-otp.js` | Autofill badge, fill session, split OTP boxes, auto-submit |
+| `src/extension/content/content.js`, `split-otp.js`, `submit-button.js`, `deep-dom.js` | Autofill badge, fill session, split OTP boxes, which button to press, search in shadow DOM |
 | `src/extension/ui/views-vault.js` | List, detail, edit (item types, QR, attachments), generator, settings, modals |
 | `src/extension/ui/views-health.js`, `views-diagnostics.js` | Vault health + duplicates + breach check, diagnostics screen |
-| `src/pwa/lib/pwa-ux.js`, `src/pwa/lib/native-bridge.js` | Offline/install/SW-update banners, Capacitor Back button/deep-links/Keystore hook |
+| `src/pwa/lib/pwa-ux.js`, `src/pwa/lib/native-bridge.js` | Offline/install/SW-update banners, Android Back button and `okey://` links |
+| `src/core/native.js`, `android/app/src/main/java/app/okey/vault/OKeyNativePlugin.java` | Is this the Android app, and the Java code for fingerprint, "Save as", clipboard and Google sign-in |
+| `src/ui/save-file.js` | Gives the user a file, in the browser and in the app |
+| `src/ui/idle.js` | Auto-lock by the clock |
+| `scripts/progress.mjs` | Writes the progress table in `BACKLOG.md` (`npm run progress`) |
 | `firestore.rules`, `tests/rules/firestore-rules.test.mjs` | Cloud security rules and emulator tests |
 | `capacitor.config.json`, `scripts/setup-android.mjs` | Ready-to-sync Android Capacitor config and setup checker |
 | `scripts/package-extension.mjs`, `scripts/checksums.mjs`, `scripts/check-contrast.mjs`, `scripts/render-icons.mjs` | Release zip, SHA-256 checksums, WCAG AA contrast check, icon verifier/renderer |
-| `.github/workflows/ci.yml`, `.github/workflows/release.yml` | CI checks (incl. 900 KB popup limit) and Sigstore-signed release workflow |
+| `.github/workflows/ci.yml`, `.github/workflows/release.yml` | CI checks (tests, types, contrast, Firestore rules, 900 KB popup limit) and Sigstore-signed release workflow |
 | `docs/architecture.md`, `docs/sharing-design.md`, `docs/android-setup.md`, `docs/cloudflare-pages.md` | Architecture, sharing design, Android build, and Cloudflare deploy guides |
 | `LICENSE`, `SECURITY.md`, `docs/privacy.md`, `docs/terms.md`, `docs/chrome-web-store.md`, `docs/google-play.md` | Security/legal/store drafts (contain `[REPLACE_WITH_...]` placeholders) |

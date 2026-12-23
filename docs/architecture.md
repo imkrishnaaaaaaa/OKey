@@ -3,7 +3,7 @@
 Version `2.3.0`. Zero-knowledge vault, Firebase Auth, Firestore sync, light-only UI.
 The server is untrusted: it stores ciphertext plus non-sensitive metadata and
 can never read a single secret. Target platforms: Chrome extension (MV3), PWA
-(Cloudflare Pages), and future Android wrapper (Capacitor).
+(Cloudflare Pages), and the Android app (Capacitor).
 
 ---
 
@@ -76,7 +76,8 @@ States: `signedOut → authenticating → signedIn(noLocalVault? onboarding : va
 
 ```
 order:   meta check → pull → merge → push → save ledger → move cursor
-meta:    CloudSync._syncMeta(uid) runs first, once per account + salt + recoveryVersion
+meta:    CloudSync._syncMeta(uid) runs first on every sync, so an app that is open while another device
+           rekeys stops before it uploads anything under the old key
            - other salt in the cloud            → VAULT_EXISTS, nothing is written
            - cloud recoveryVersion is higher    → copy its wrappedRecovery here, never push over it
            - no meta                            → create-only write (currentDocument.exists=false)
@@ -93,9 +94,12 @@ prune:   after saving the ledger and moving the cursor, tombstones older than 30
 failure: any failed step throws before the cursor moves. The next sync repeats the same work.
            There is no offline queue and no realtime listener.
 merge:   last-writer-wins by (version, updatedAt, updatedBy device id)
-rekey:   Vault.rekey() generates a new DEK and salt, re-encrypts every entry, then
-           CloudSync.rekeyCloud() deletes vault/meta, recreates it (mustNotExist), pushes all entries,
-           and resets the cursor to SYNC_EPOCH.
+rekey:   Vault.prepareRekey().commit() makes a new DEK and salt and writes the keys, every re-encrypted entry
+           and the old key (sealed under the new one) in one storage write.
+           CloudSync.rekeyCloud() then checks that the cloud salt is an old salt of this vault, pulls,
+           takes in entries other devices saved under the old key, deletes and recreates vault/meta
+           (mustNotExist), pushes all entries, resets the cursor to SYNC_EPOCH and removes the old key.
+           If it fails, the next sync runs it again.
 ```
 
 New device: sign in → type the 24 words → choose a local PIN (`restoreFromCloud` →
@@ -117,7 +121,7 @@ users/{uid}/vault/settings      doc "settings"
 users/{uid}/entries/{id}
   // Own collection, not under vault/. Firestore doc paths need an even
   // segment count, so users/{uid}/vault/entries/{id} is not a valid doc path.
-  id: string · domain: string · folder: string · entryType: "password"|"totp"
+  id: string · domain: string · folder: string · entryType: "password"|"totp"|"note"|"card"|"identity"
   version: number · isDeleted: bool · updatedAt: ts · updatedBy: string
   displayOrder: number · isPinned: bool · payload: string  // GCM b64, ≤100KB
 ```
@@ -153,7 +157,7 @@ See [firestore.rules](../firestore.rules) for the live ruleset tested by
 ## 10 · Bundle budget
 
 popup JS ≤ 900 KB including modular Firebase SDK (auth + firestore).
-Checked by hand (725 KB at last count). CI does not check the size.
+CI fails above 900 KB. It was about 873,000 bytes on 2026-12-24.
 
 
 ## 11 · PWA session key
@@ -164,10 +168,34 @@ after the last activity (`SECURITY.PWA_RELOAD_KEY_SECONDS`), even if the auto-lo
 that a reload asks for the PIN. The in-page idle timer still locks at the user's auto-lock time, using the
 key held in memory. The extension keeps its key in `chrome.storage.session`, which pages cannot read.
 
+The Android app does not store this key at all. It has no reload button, and Android may write
+`sessionStorage` to the disk. After Android closes the app, the user unlocks again.
+
 ## 12 · Clipboard clearing
 
 A copied password is cleared after the time the user chose. In the extension an alarm in the service
 worker does this, because the popup may be closed by then. The alarm does not read the clipboard first
 (that would need the `clipboardRead` permission, which was declined). So a copy made outside OKey within
 that time can still be wiped. A copy made inside OKey that must stay, such as the recovery words, cancels
-the alarm.
+the alarm. For a time under 30 seconds the worker also runs a plain timer, because Chrome rounds alarms up.
+The timer and the alarm can fire together, so `clipboard-clear.js` runs one clear at a time. Otherwise
+the first one to finish closes the helper page while the second still needs it, and the password stays.
+
+## 13 · Auto-lock and the clock
+
+`src/ui/idle.js` saves the time at which the vault must lock and compares it with the clock every 10
+seconds, and at once when the app is shown again. One long timer is not enough, because timers stand
+still while a phone or laptop sleeps: a vault with a 5 minute lock would still be open the next morning.
+
+## 14 · Android app
+
+The app runs the same page as the PWA. `src/core/native.js` tells the code whether it is inside the
+app, and `OKeyNativePlugin.java` does what a web view cannot: fingerprint unlock, "Save as", the
+clipboard, the 2FA camera scanner and Google sign-in. `docs/android-setup.md` explains each one.
+
+For fingerprint unlock, the Android Keystore makes an AES-256-GCM key that never leaves the phone's
+secure hardware and works only right after a strong fingerprint or face check. It seals the DEK, and
+OKey stores the sealed copy where the WebAuthn copy of the PWA is stored. A rekey deletes it.
+
+Filling in other apps uses the same page. `app.js` asks the Java code whether another app is waiting, and
+if so shows only the picker of `src/pwa/views-autofill.js`. That window never syncs and shows no settings.

@@ -53,7 +53,6 @@ export const SECURITY = Object.freeze({
   MAX_AUTO_LOCK_SECONDS: 1800,
   PWA_RELOAD_KEY_SECONDS: 120, // how long the PWA keeps the unlock key in sessionStorage so a reload does not ask for the PIN
   /** Re-open popup within this window → restore unlocked session without re-typing. */
-  SESSION_REUNLOCK_COOLDOWN_MINUTES: 1,
   DEFAULT_CLIPBOARD_CLEAR_SECONDS: 30,
   MIN_CLIPBOARD_CLEAR_SECONDS: 10,
   MAX_CLIPBOARD_CLEAR_SECONDS: 120,
@@ -68,14 +67,11 @@ export const SYNC = Object.freeze({
   DEFAULT_INTERVAL_MINUTES: 1440, // 24h
   MIN_INTERVAL_MINUTES: 15,
   MAX_INTERVAL_MINUTES: 10080,    // 7 days (must be ≥ DEFAULT; previously 60 — bug)
-  DEBOUNCE_MS: 10000,
-  MAX_RETRIES: 10,
-  INITIAL_BACKOFF_MS: 1000,
-  MAX_BACKOFF_MS: 300000,
   TOMBSTONE_RETENTION_DAYS: 30,
   ALARM_NAME: 'okey-sync',
   AUTO_LOCK_ALARM: 'okey-auto-lock',
   CLIPBOARD_ALARM: 'okey-clipboard-clear',
+  SOON_ALARM: 'okey-sync-soon', // one sync shortly after a change in the popup
 });
 
 /** TOTP defaults (RFC 6238). */
@@ -100,26 +96,12 @@ export const PASSWORD_GEN = Object.freeze({
   PASSPHRASE_SEPARATOR: '-',
 });
 
-/** Favicon caching policy (privacy: OFF by default — fetching leaks the vault's
- *  domain list to the provider. Opt in per device in Settings.) */
-export const FAVICON = Object.freeze({
-  ENABLED: false,
-  SIZE: 32,
-  REFRESH_AFTER_MS: 7 * 24 * 60 * 60 * 1000, // 7 days
-  PROVIDER: 'https://www.google.com/s2/favicons',
-});
-
 /** User settings synced via the cloud (non-sensitive). */
 export const DEFAULT_SETTINGS = Object.freeze({
   autoLockTimeout: SECURITY.DEFAULT_AUTO_LOCK_SECONDS,
-  sessionReunlockCooldown: SECURITY.SESSION_REUNLOCK_COOLDOWN_MINUTES,
   clipboardClearTimeout: SECURITY.DEFAULT_CLIPBOARD_CLEAR_SECONDS,
   biometricEnabled: false,
-  autoSyncEnabled: true,
   syncIntervalMinutes: SYNC.DEFAULT_INTERVAL_MINUTES,
-  showRecents: true,
-  recentsMaxCount: 10,
-  faviconsEnabled: FAVICON.ENABLED,
   breachCheckEnabled: false,
   diagnosticsEnabled: false,
   autoSubmitEnabled: true, // a click on the lock icon is a deliberate action, so OKey presses Next or Sign in after it fills
@@ -164,6 +146,10 @@ export const STORAGE_KEYS = Object.freeze({
   DEVICE_ID: 'okey_device_id',
   DIAGNOSTICS_LOG: 'okey_diagnostics_log',
   REKEY_CLOUD_PENDING: 'okey_rekey_cloud_pending',
+  REKEY_PREVIOUS_KEYS: 'okey_rekey_previous_keys',
+  KEY_CHECK: 'okey_key_check', // lets an old key be told from the right one
+  SETTINGS_PENDING: 'okey_settings_pending', // a settings change the cloud does not have yet
+  APP_LINKS: 'okey_app_links', // Android autofill: which login the user picked for which app
 });
 
 export const ENTRY_TYPES = Object.freeze({

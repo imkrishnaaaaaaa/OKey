@@ -17,7 +17,7 @@ async function vaultWithLogins(extra = 0) {
 
 test('the list a page may see has names only, never a password or a code', async () => {
   const { v } = await vaultWithLogins();
-  const { matches, others } = listSiteCredentials(v, 'https://evil.com/login');
+  const { matches, others } = listSiteCredentials(v, 'https://evil.com/login', { others: true });
   assert.equal(matches.length, 0);
   assert.equal(others.length, 2);
   const text = JSON.stringify({ matches, others });
@@ -25,11 +25,11 @@ test('the list a page may see has names only, never a password or a code', async
   for (const row of others) assert.deepEqual(Object.keys(row).sort(), ['domain', 'id', 'siteName', 'username']);
 });
 
-test('matching logins are listed first and the other list is capped at 8', async () => {
+test('matching logins are listed first, and the other list holds all the rest', async () => {
   const { v, bank } = await vaultWithLogins(12);
-  const { matches, others } = listSiteCredentials(v, 'https://bank.com/login');
+  const { matches, others } = listSiteCredentials(v, 'https://bank.com/login', { others: true });
   assert.deepEqual(matches.map((m) => m.id), [bank.id]);
-  assert.equal(others.length, 8);
+  assert.equal(others.length, 13);
   assert.equal(others.some((o) => o.id === bank.id), false);
 });
 

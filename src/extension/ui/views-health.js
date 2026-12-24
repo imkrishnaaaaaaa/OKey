@@ -66,9 +66,8 @@ export function renderHealth(c, root) {
     body.append(h('div', { class: 'ok-empty' },
       h('div', { class: 'ok-empty-art', html: I.shield }),
       h('h3', { text: t('health.allClear') }),
-      h('p', { text: 'No weak, reused, or old passwords found. Every login has a domain and 2FA.' })));
-    body.append(buildDuplicateSection());
-    body.append(buildBreachSection());
+      h('p', { text: 'No weak, reused, or old passwords found. Every login has a domain.' })));
+    body.append(buildDuplicateSection(), buildBreachSection(), ...twoFactorTip(report.missingTotp));
     root.append(header, body, footer);
     return;
   }
@@ -80,7 +79,6 @@ export function renderHealth(c, root) {
     healthSection('Weak passwords', report.weak.length, report.weak.map((item) => healthRow(item, item.label, item.label === 'Weak' ? 'danger' : 'warn'))),
     healthSection('Reused passwords (groups)', report.reused.length, reusedRows),
     healthSection('Old passwords (180+ days)', report.old.length, report.old.map((item) => healthRow(item, `${item.ageDays}d`, 'warn'))),
-    healthSection('Missing 2FA', report.missingTotp.length, report.missingTotp.map((item) => healthRow(item, 'No 2FA', 'muted'))),
     healthSection('No domain', report.missingDomain.length, report.missingDomain.map((item) => healthRow(item, 'Missing', 'muted'))),
   ];
 
@@ -88,9 +86,16 @@ export function renderHealth(c, root) {
     if (part) body.append(...part);
   }
 
-  body.append(buildDuplicateSection());
-  body.append(buildBreachSection());
+  body.append(buildDuplicateSection(), buildBreachSection(), ...twoFactorTip(report.missingTotp));
   root.append(header, body, footer);
+}
+
+/** A tip, not an issue: OKey cannot know which sites offer 2FA. */
+function twoFactorTip(items) {
+  const section = healthSection('Could add 2FA', items.length, items.map((item) => healthRow(item, 'Optional', 'muted')));
+  if (!section) return [];
+  const [title, rows] = section;
+  return [title, h('p', { class: 'nb-muted', style: { fontSize: 'var(--nb-fs-xs)', margin: '0 6px 8px' }, text: 'Not counted in the score. Worth adding where the website offers it. Skip it if your code is in another app.' }), rows];
 }
 
 function buildDuplicateSection() {

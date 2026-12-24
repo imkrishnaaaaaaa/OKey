@@ -1,8 +1,9 @@
 /**
  * OKey Core: Vault health analyzer (runs fully on device).
  *
- * Flags weak, reused, old, missing-2FA, and missing-domain entries so each
- * issue links directly to the login that needs attention.
+ * Flags weak, reused, old, and missing-domain entries so each issue links
+ * directly to the login that needs attention. Logins without 2FA are only listed
+ * as a tip: many sites have no 2FA, and the code can be in another app.
  */
 
 import { ENTRY_TYPES } from './constants.js';
@@ -82,7 +83,7 @@ export function analyzeVaultHealth(entries, { now = Date.now(), maxAgeDays = DEF
   }
 
   const total = live.length;
-  const issueCount = weak.length + reused.length + old.length + missingTotp.length + missingDomain.length;
+  const issueCount = weak.length + reused.length + old.length + missingDomain.length;
 
   let score = 100;
   if (total > 0) {
@@ -90,7 +91,6 @@ export function analyzeVaultHealth(entries, { now = Date.now(), maxAgeDays = DEF
       weak.length * 14 +
       reusedEntries * 12 +
       old.length * 5 +
-      missingTotp.length * 4 +
       missingDomain.length * 3;
     score = Math.max(0, Math.round(100 - penalty / Math.max(1, total / 2)));
   }

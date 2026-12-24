@@ -152,6 +152,19 @@ test('breach check that breaks off half way keeps the answers it already has', a
   assert.ok(shows('Checked 2 unique passwords'));
 });
 
+test('health: only 2FA is missing, so the screen says all clear and shows the tip last', async () => {
+  await open('health', [login('One', { totpSecret: '' }), login('Two', { password: 'Another#Pass22xy' })]);
+  assert.ok(shows('Looking good') && !shows('Needs attention') && !shows('issue'));
+  assert.ok(!shows('and 2FA'), 'does not claim that every login has 2FA');
+  assert.ok(shows('Could add 2FA') && shows('Optional'));
+  assert.ok(app().find((n) => n.className === 'ok-health-row'), 'the row still opens the login');
+});
+
+test('health: every login has 2FA, so there is no tip', async () => {
+  await open('health', [login('One')]);
+  assert.ok(shows('Looking good') && !shows('Could add 2FA'));
+});
+
 // ---- diagnostics ----
 
 test('diagnostics loaded: version, number of items and no secret or domain', async () => {

@@ -34,7 +34,8 @@ test('Vault health screen shows issues and clicking a row opens that entry', asy
 
   const text = JSON.stringify(app(), (k, v) => (k === 'parent' || k === 'handlers' ? undefined : v));
   assert.ok(text.includes('Weak passwords'), 'lists weak password section');
-  assert.ok(text.includes('Missing 2FA'), 'lists missing 2FA section');
+  assert.ok(text.includes('Could add 2FA'), 'lists logins without 2FA as a tip');
+  assert.ok(text.includes('2 issues across 1 item'), 'weak and no domain count, 2FA does not');
   assert.ok(text.includes('No domain'), 'lists missing domain section');
 
   const row = app().find((n) => n.className === 'ok-health-row');
@@ -52,7 +53,8 @@ test('Settings shows Vault health count and Rekey vault action', async () => {
 
   const text = JSON.stringify(app(), (k, v) => (k === 'parent' || k === 'handlers' ? undefined : v));
   assert.ok(text.includes('Vault health'));
-  assert.ok(text.includes('issues'));
+  assert.ok(text.includes('1 issue'), 'the weak password counts, the missing 2FA does not');
+  assert.ok(!text.includes('1 issues') && !text.includes('2 issues'));
   assert.ok(text.includes('Rekey vault'));
 });
 

@@ -46,3 +46,13 @@ test('strong unique recent login with domain and 2FA scores 100', () => {
   assert.equal(res.score, 100);
   assert.equal(res.issueCount, 0);
 });
+
+// Many websites have no 2FA, and the code can be in another app, so OKey cannot call it a problem.
+test('a login without 2FA is listed, but costs no points and is no issue', () => {
+  const entries = ['V!9kQ#2xLp@7mZ$4rT&8', 'hV7#qkL2!pZ9wXe4'].map((password, i) => (
+    { id: String(i), siteName: `Site ${i}`, domain: `site${i}.com`, entryType: 'password', username: 'u', password, totpSecret: '', updatedAt: daysAgo(3) }));
+  const res = analyzeVaultHealth(entries, { now: NOW });
+  assert.equal(res.score, 100);
+  assert.equal(res.issueCount, 0);
+  assert.equal(res.missingTotp.length, 2);
+});

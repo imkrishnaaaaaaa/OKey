@@ -45,6 +45,24 @@ Everything that a test browser, an emulator and made-up accounts can prove is do
 
 The `key` line in the manifest (S13) can only be checked at the first store upload. The security email and the sticky header are on hold.
 
+### Shared fake account for live tests
+
+Agents and devices use this account to test against the real Firebase. It was made on 2026-12-24 and holds two made-up logins, "Fake GitHub" and "Fake LeetCode". The password and the words are in git on purpose, because they protect nothing real.
+
+| What | Value |
+|---|---|
+| Email | `okey-shared-test@example.com` |
+| Password | `fake-iyxaTc5ZMtW5` |
+| 24 recovery words | `mean imitate address fire diagram ten length aspect whisper system steak fence twice comic topple expose surround total attitude engage dust own birth grit` |
+| PIN | None is shared. Each device picks its own when it restores |
+
+To use it, the device needs the real settings in `src/lib/firebase-config.local.js`, which is not in git. Build, open the web app or the extension, press "Continue with email", sign in, and type the 24 words and a new PIN.
+
+- **Never save a real password, name or email in this account.** Everyone who can read this repository can open it.
+- **Do not run Delete account, Rekey, "Make new" recovery words or "Forgot your 24 words?" with it.** After any of them the values above stop working, or the other devices are locked out. For those tests make a new account like `okey-test-<random>@example.com`, and delete it from inside OKey at the end.
+- If it stops working, make a new one and replace the values here. The password cannot be reset by email, because `example.com` has no mailboxes.
+- Delete it in the Firebase console (Authentication > Users) before OKey is released.
+
 ### 0. First steps on the personal laptop
 
 1. Run `npm ci`, then `npm test`. Nothing else has to be installed or upgraded first.
@@ -57,7 +75,8 @@ The `key` line in the manifest (S13) can only be checked at the first store uplo
 - [ ] **Verify real hardware and browser APIs:** WebAuthn PRF biometric quick unlock, camera/image QR scan (`BarcodeDetector`), screen reader pass, touch long-press targets, and PWA install/offline/update banners on phone and desktop.
 
 ### 2. Cloud, deploy, and store release (owner accounts needed)
-- [ ] **Firebase and Google Cloud console:** Create/verify Firestore (`asia-south1`), publish updated `firestore.rules`, enable Email/Password and Google Auth, restrict the web API key, set `GOOGLE_EXTENSION_CLIENT_ID`, and live-test sync, restore, rekey, "Forgot your 24 words?", and in-app account deletion using a throwaway account (delete throwaway accounts afterward).
+- [x] **Firebase console, email part:** On 2026-12-24 the database (`asia-south1`), the current `firestore.rules` and Email/Password were live. A throwaway account passed 19 of 19 checks in a test browser: sign-up, sync between two devices, restore, rekey, account deletion, and seven requests that the rules must refuse. The extension also signed in and restored a vault.
+- [ ] **Firebase console, Google part:** Turn on Google sign-in, set `GOOGLE_EXTENSION_CLIENT_ID`, and test Google sign-in, "Forgot your 24 words?" and deletion of a Google account with a throwaway Google account.
 - [ ] **Deploy PWA to Cloudflare Pages:** Follow [docs/cloudflare-pages.md](docs/cloudflare-pages.md) (`npx wrangler pages deploy dist/pwa --project-name=okey`). Add the live domain to Firebase Authorized domains and API key referrers. Confirm `_headers` is active with `curl -I`.
 - [ ] **Test the Android app on a real phone:** It passes on an emulator. Follow [docs/android-setup.md](docs/android-setup.md): build the APK, do section B below, set up Google sign-in with the SHA-1 of your key, then make your signing key and the AAB.
 - [ ] **Fill placeholders and capture store assets:** Replace `[REPLACE_WITH_SECURITY_EMAIL]`, `[REPLACE_WITH_OWNER_NAME]`, `[REPLACE_WITH_EFFECTIVE_DATE]`, and `[REPLACE_WITH_PRIVACY_URL]` in `SECURITY.md`, `LICENSE`, `docs/privacy.md`, `docs/terms.md`, `docs/chrome-web-store.md`, and `docs/google-play.md`. The pictures are ready in `docs/store/`.

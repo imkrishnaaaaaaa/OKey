@@ -14,12 +14,12 @@ Status date: `2026-12-24`. Active branch: `krishna/new-release`.
 | Work list for 2026-12-24, part 1 (offline code work) | `####################` | 100% | 12 | 0 |
 | Work list for 2026-12-24, part 2 (web app and Android app) | `####################` | 100% | 17 | 0 |
 | Work list for 2026-12-24, part 3 (real tests, two features, new look) | `##################..` | 90% | 9 | 1 |
-| 1. Needs owner involvement (manual tests, console, decisions) | `####................` | 21% | 5 | 18 |
+| 1. Needs owner involvement (manual tests, console, decisions) | `#########...........` | 45% | 11 | 13 |
 | 2. Milestone 1 remaining (security and trust) | `##########..........` | 50% | 1 | 1 |
 | 3. Milestone 2 (PWA and Android / Capacitor release) | `######..............` | 33% | 3 | 6 |
 | 5. Engineering and cleanup | `####################` | 100% | 2 | 0 |
 | Done on 2026-12-21 | `####################` | 100% | 30 | 0 |
-| **Total** | `###############.....` | 75% | 79 | 26 |
+| **Total** | `################....` | 80% | 85 | 21 |
 <!-- progress:end -->
 
 The open items need a real phone, one of your accounts, or a decision by you.
@@ -127,10 +127,10 @@ Known limit: OKey does not offer to save a new login that you type in another An
 - [ ] Run the extra checks added in [HANDOFF.md](HANDOFF.md) (LeetCode badge/unlock/auto-submit, reload guard, auto-detect & wildcard domains, 30-char cap, 32 KB attachment download, HIBP CORS #17, Rekey offline -> online retry, 1Password CSV without `OTPAuth`, Android APK sideload & `okey://` deep links, `Tab`/`Esc` focus trap).
 
 ### Real account and device verification
-- [ ] **Real cloud sync:** Sign in on both PWA and extension, add a login on one, verify it arrives on the other and appears under `users/<uid>/entries/...` in Firestore Console.
+- [x] **Real cloud sync:** Sign in on both PWA and extension, add a login on one, verify it arrives on the other and appears under `users/<uid>/entries/...`. **Done 2026-12-24** with fake accounts, from web app to web app and from web app to extension.
 - [ ] **"Forgot your 24 words?" live:** Test with a throwaway Google account (it really deletes the cloud vault).
-- [ ] **In-app account deletion live:** Test with a throwaway account (both email/password and Google on PWA).
-- [ ] **Rekey flow live:** Test with a throwaway account and confirm a second device restores with the new 24 words.
+- [ ] **In-app account deletion live:** Test with a throwaway account. Email/password passed on 2026-12-24 and left nothing in the cloud. Google is still open.
+- [x] **Rekey flow live:** Test with a throwaway account and confirm a second device restores with the new 24 words. **Done 2026-12-24.**
 - [ ] **Google sign-in inside extension:** Test after adding the OAuth Client ID below.
 - [ ] **Autofill on ServiceNow and multi-match pages:** Check real sites with two saved logins on one host.
 - [x] **Clipboard clear after popup closes:** Verify the worker offscreen document clears the clipboard. **Done 2026-12-24:** passes in a real browser (`tests/local/extension.test.mjs`). A packed extension is still B8 in review.md.
@@ -138,13 +138,14 @@ Known limit: OKey does not offer to save a new login that you type in another An
 - [x] **F60 screenshots:** Capture popup and phone screenshots if further design polish is needed. **Done 2026-12-24:** `tests/local/screens.mjs` takes them.
 
 ### Firebase and Google Cloud console (owner only)
-- [ ] Create Firestore database (production mode, region `asia-south1`) if not created yet.
-- [ ] Publish the updated `firestore.rules`. The emulator tests passed 10 of 10 on 2026-12-24.
-- [ ] Enable Google and Email/Password under Authentication and add the PWA domain to Authorized domains.
-- [ ] Restrict the browser web API key to `localhost:*`, the PWA domain, and `chrome-extension://fmegecgpmghgnlbjfanplfnmeoodkcpk/*` with Identity Toolkit, Token Service, and Cloud Firestore APIs only.
+- [x] Create Firestore database (region `asia-south1`). **Done 2026-12-24.**
+- [x] Publish the updated `firestore.rules`. **Done 2026-12-24:** the live database refuses a PIN wrap and an oversized setting, which the old rules allowed. Publish again after every change to the file.
+- [x] Enable Email/Password under Authentication. **Done 2026-12-24.**
+- [ ] Enable Google under Authentication and add the PWA domain to Authorized domains.
+- [x] Limit the browser web API key to Firebase APIs. **Done 2026-12-24:** Firebase's own list is kept, and OKey itself needs only Identity Toolkit and Token Service. Do not add a website limit without testing it: OKey sends no Referer, so the limit could block its own sign-in.
 - [ ] Optional later: enable Firebase App Check.
 - [ ] Create Google Cloud OAuth Web client for `https://fmegecgpmghgnlbjfanplfnmeoodkcpk.chromiumapp.org/`, set `GOOGLE_EXTENSION_CLIENT_ID` in `src/lib/firebase-config.local.js`, and safelist it in Firebase Console if needed.
-- [ ] Delete throwaway test accounts from Authentication > Users after testing.
+- [ ] Before the release, delete the shared fake account of [HANDOFF.md](HANDOFF.md) and every other `@example.com` account from Authentication > Users.
 
 ### Repo and branch decisions
 - [ ] Review, commit, and push the 2026-12-24 changes on `krishna/new-release` (only when you decide to).

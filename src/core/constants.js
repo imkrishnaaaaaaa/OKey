@@ -106,7 +106,8 @@ export const DEFAULT_SETTINGS = Object.freeze({
   diagnosticsEnabled: false,
   autoSubmitEnabled: true, // a click on the lock icon is a deliberate action, so OKey presses Next or Sign in after it fills
   autoFillSingleMatch: false,
-  theme: 'system',
+  faviconsEnabled: false,
+  theme: 'light',
   passwordGeneratorDefaults: {
     length: PASSWORD_GEN.DEFAULT_LENGTH,
     uppercase: PASSWORD_GEN.DEFAULT_UPPERCASE,

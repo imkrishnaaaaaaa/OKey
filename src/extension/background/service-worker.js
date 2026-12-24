@@ -16,6 +16,7 @@ import { MSG } from '../lib/messages.js';
 import { SYNC, SECURITY, STORAGE_KEYS, DEFAULT_SETTINGS } from '../../core/constants.js';
 import { Vault } from '../../core/vault.js';
 import { extractDomain } from '../../core/domain-matcher.js';
+import { captureTabFavicon } from '../../core/favicons.js';
 import { listSiteCredentials, getCredentialSecret, isSecurePage } from './credentials.js';
 import { createFillSessions } from '../lib/fill-session.js';
 import { createGeneratedDrafts } from '../lib/generated-draft.js';
@@ -30,7 +31,7 @@ import { ChromeStorageAdapter } from '../lib/platform.js';
 import { getCachedDek, clearSession, isPopupOpen, hardenSession, touchPageSession, checkAndClearSessionIfExpired, cacheDek } from '../lib/session.js';
 
 const local = new ChromeStorageAdapter('local');
-const pickers = createPickerRegistry(); // tabs whose content script has a panel open (see picker-registry.js)
+const pickers = createPickerRegistry({ storage: chrome.storage.session }); // tabs whose content script has a panel open (see picker-registry.js)
 
 // ---- Event registration (synchronous, top-level) ----
 chrome.runtime.onInstalled.addListener(onInstalled);
@@ -83,7 +84,7 @@ async function route(message, sender) {
   }
   // Content scripts are untrusted callers: verify the sender is OUR extension
   // and comes from a real tab before serving secrets or accepting writes.
-  if (CONTENT_ONLY_TYPES.has(message.type) && !isTrustedContentSender(sender)) {
+  if (CONTENT_ONLY_TYPES.has(message.type) && !(await isTrustedContentSender(sender))) {
     return { success: false, error: 'Rejected sender' };
   }
 
@@ -96,11 +97,11 @@ async function route(message, sender) {
       // Only the content script may register a panel. An extension page in the tab (a picker frame the
       // page built) must not register itself.
       if (isExtensionPageSender(sender, chrome.runtime.id)) return { success: false, error: 'Rejected sender' };
-      if (typeof sender?.tab?.id === 'number') pickers.open(sender.tab.id);
+      if (typeof sender?.tab?.id === 'number') await pickers.open(sender.tab.id);
       return { success: true };
     case MSG.PICKER_CLOSED:
       if (isExtensionPageSender(sender, chrome.runtime.id)) return { success: false, error: 'Rejected sender' };
-      if (typeof sender?.tab?.id === 'number') pickers.close(sender.tab.id);
+      if (typeof sender?.tab?.id === 'number') await pickers.close(sender.tab.id);
       return { success: true };
     case MSG.REMEMBER_GENERATED:
     case MSG.GET_GENERATED_OFFER:
@@ -110,15 +111,16 @@ async function route(message, sender) {
       if (isExtensionPageSender(sender, chrome.runtime.id)) return { success: false, error: 'Rejected sender' };
       return handleGenerated(message, sender);
     case MSG.CANCEL_CLIPBOARD_CLEAR:
+      clipboardSeq++;
       clearTimeout(clipboardTimer);
       await chrome.alarms.clear(SYNC.CLIPBOARD_ALARM);
       return { success: true };
     case MSG.GET_CURRENT_SITE:
-      return getCurrentSite();
+      return getCurrentSite(message.captureFor);
     case MSG.GET_SITE_CREDENTIALS:
       // Trust only the tab the request actually came from — never a
       // client-supplied URL.
-      return { ...(await getSiteCredentials(senderUrl(sender), isExtensionPageSender(sender, chrome.runtime.id))), site: senderSite(sender, chrome.runtime.id) };
+      return { ...(await getSiteCredentials(senderUrl(sender), isExtensionPageSender(sender, chrome.runtime.id), sender?.tab)), site: senderSite(sender, chrome.runtime.id) };
     case MSG.GET_CREDENTIAL_SECRET:
       return getSecret(message, sender);
     case MSG.TRIGGER_SYNC:
@@ -128,7 +130,10 @@ async function route(message, sender) {
       await touchPageSession();
       return { success: true };
     case MSG.ADD_CREDENTIAL:
-      return addCredential(message.data);
+      if (!isPickerFrameSender(sender, chrome.runtime.id) || !(await pickers.isOpen(sender.tab.id))) {
+        return { success: false, error: 'Rejected sender' };
+      }
+      return addCredential(message.data, sender?.tab);
     case MSG.GOOGLE_SIGN_IN:
       return googleSignIn();
     case MSG.UNLOCK_VAULT:
@@ -167,12 +172,12 @@ const CONTENT_ONLY_TYPES = new Set([
   MSG.CLEAR_ACTIVE_FILLING_SESSION,
 ]);
 
-function isTrustedContentSender(sender) {
+async function isTrustedContentSender(sender) {
   if (sender?.id !== chrome.runtime.id || typeof sender?.tab?.id !== 'number') return false;
   // A web page cannot send from our extension origin. Inside a tab the only
   // extension page allowed to ask for site data is the picker frame.
   if (isExtensionPageSender(sender, chrome.runtime.id)) {
-    return isPickerFrameSender(sender, chrome.runtime.id) && pickers.isOpen(sender.tab.id);
+    return isPickerFrameSender(sender, chrome.runtime.id) && await pickers.isOpen(sender.tab.id);
   }
   return true;
 }
@@ -187,7 +192,11 @@ async function getSettings() {
 async function onStorageChanged(changes, area) {
   const now = area === 'local' && changes[STORAGE_KEYS.SETTINGS]?.newValue;
   if (!now) return;
-  const settings = { autoFillSingleMatch: !!now.autoFillSingleMatch, autoSubmitEnabled: !!now.autoSubmitEnabled };
+  const merged = { ...DEFAULT_SETTINGS, ...now };
+  const settings = { autoFillSingleMatch: !!merged.autoFillSingleMatch, autoSubmitEnabled: !!merged.autoSubmitEnabled };
+  if (changes[STORAGE_KEYS.SETTINGS]?.oldValue?.syncIntervalMinutes !== merged.syncIntervalMinutes) {
+    await scheduleSyncAlarm();
+  }
   for (const tab of await chrome.tabs.query({}).catch(() => [])) {
     if (tab.id) chrome.tabs.sendMessage(tab.id, { type: MSG.UPDATE_SETTINGS, settings }).catch(() => {}); // a tab without our script
   }
@@ -195,10 +204,17 @@ async function onStorageChanged(changes, area) {
 
 // ---- Clipboard auto-clear ----
 let clipboardTimer;
+let clipboardSeq = 0;
 async function scheduleClipboardClear() {
+  const seq = ++clipboardSeq;
   const settings = await getSettings();
+  if (seq !== clipboardSeq) return { success: true, cancelled: true };
   const secs = clampClip(settings.clipboardClearTimeout);
   await chrome.alarms.create(SYNC.CLIPBOARD_ALARM, { delayInMinutes: secs / 60 });
+  if (seq !== clipboardSeq) {
+    await chrome.alarms.clear(SYNC.CLIPBOARD_ALARM);
+    return { success: true, cancelled: true };
+  }
   // Chrome rounds an alarm up to 30 seconds or more. A plain timer is exact, but it is gone when Chrome
   // stops this worker, so the alarm stays as the backup.
   clearTimeout(clipboardTimer);
@@ -210,9 +226,15 @@ async function scheduleClipboardClear() {
 }
 
 // ---- Current site / autofill credentials ----
-async function getCurrentSite() {
+async function getCurrentSite(captureFor = '') {
   try {
     const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+    if (captureFor && tab?.favIconUrl) {
+      const settings = await getSettings();
+      if (settings.faviconsEnabled) {
+        captureTabFavicon({ store: local, enabled: true, tab, expectedDomain: captureFor }).catch(() => {});
+      }
+    }
     return { success: true, url: tab?.url || '', title: tab?.title || '', domain: extractDomain(tab?.url || '') };
   } catch {
     return { success: false, error: 'No active tab' };
@@ -230,14 +252,18 @@ const senderUrl = (sender) => senderPageUrl(sender, chrome.runtime.id);
  * Names only (no passwords, no codes) for the requesting page. The secret of one
  * login is fetched by getSecret after the user clicks it (credentials.js).
  */
-async function getSiteCredentials(url, forPicker) {
+async function getSiteCredentials(url, forPicker, tab = null) {
   const settings = await getSettings();
   // Say so before asking for a PIN: nothing will be filled on this page anyway.
   if (!isSecurePage(url)) return { success: true, locked: false, matches: [], others: [], insecure: true, settings };
   const vault = await openTransientVault({ touch: false });
   if (!vault) return { success: true, locked: true, matches: [], others: [], settings };
   try {
-    return { success: true, locked: false, ...listSiteCredentials(vault, url, { others: forPicker }), settings };
+    const list = listSiteCredentials(vault, url, { others: forPicker });
+    if (settings.faviconsEnabled && list.matches?.length > 0 && tab?.favIconUrl) {
+      captureTabFavicon({ store: local, enabled: true, tab }).catch(() => {});
+    }
+    return { success: true, locked: false, ...list, settings };
   } finally {
     vault.lock();
   }
@@ -257,7 +283,7 @@ async function getSecret(message, sender) {
   }
 }
 
-async function addCredential(data) {
+async function addCredential(data, tab = null) {
   const vault = await openTransientVault();
   if (!vault) {
     throw new Error('OKey vault is locked');
@@ -265,6 +291,12 @@ async function addCredential(data) {
   try {
     const entry = await vault.addEntry(data);
     vault.lock();
+    if (tab?.favIconUrl) {
+      const settings = await getSettings();
+      if (settings.faviconsEnabled) {
+        captureTabFavicon({ store: local, enabled: true, tab, expectedDomain: entry.domain }).catch(() => {});
+      }
+    }
     // No secrets go back to the page. To fill it, the content script asks for
     // the secret of this one id (GET_CREDENTIAL_SECRET).
     const safeEntry = {
@@ -312,7 +344,8 @@ async function openTransientVault({ touch = true } = {}) {
   try {
     await vault.unlockWithDek(dek);
     return vault;
-  } catch {
+  } catch (err) {
+    if (err?.code === 'DECRYPTION_FAILED') await clearSession();
     return null;
   } finally {
     dek.fill(0);
@@ -336,6 +369,9 @@ async function googleSignIn() {
 // ---- Unlock rate limiting ----
 // Tries run one at a time with a growing wait (see unlock-gate.js).
 async function unlockOnce(pin) {
+  if (typeof pin !== 'string' || pin.length < SECURITY.MIN_MASTER_PASSWORD_LENGTH || !/^\d+$/.test(pin)) {
+    return { success: false, error: `Master PIN must be at least ${SECURITY.MIN_MASTER_PASSWORD_LENGTH} digits` };
+  }
   const settings = await getSettings();
   const vault = new Vault(local);
   try {
@@ -445,7 +481,7 @@ async function handleGenerated(message, sender) {
         const res = await addCredential({
           siteName: draft.hostname, domain: draft.hostname, username: draft.username,
           password: draft.password, entryType: 'password',
-        });
+        }, sender?.tab);
         if (res.success) await generatedDrafts.clear(tabId);
         return { success: res.success, error: res.error, hostname: draft.hostname };
       } catch (err) {
@@ -462,4 +498,5 @@ async function handleGenerated(message, sender) {
 chrome.tabs.onRemoved.addListener((tabId) => {
   fillSessions.clear(tabId).catch(() => {});
   generatedDrafts.clear(tabId).catch(() => {});
+  Promise.resolve(pickers.close(tabId)).catch(() => {});
 });

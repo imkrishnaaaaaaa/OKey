@@ -84,28 +84,34 @@ export class CloudStore {
   async _request(path, init = {}) {
     const token = await this.getToken();
     if (!token) throw new CloudError('Not signed in', 'NOT_SIGNED_IN');
+    const ac = new AbortController();
+    const timer = setTimeout(() => ac.abort(new DOMException('Request timed out', 'TimeoutError')), this.timeoutMs);
     let res;
     let text = '';
     try {
       res = await fetch(`${this.base}${path}`, {
         ...init,
-        signal: AbortSignal.timeout(this.timeoutMs),
+        signal: ac.signal,
         headers: { 'Authorization': `Bearer ${token}`, 'Content-Type': 'application/json', ...(init.headers || {}) },
       });
-      if (res.ok) text = await res.text(); // the answer itself can also stop half way
+      if (typeof res.text === 'function') text = await res.text();
+      else if (!res.ok && typeof res.json === 'function') text = JSON.stringify(await res.json());
     } catch (e) {
       throw new CloudError(`Network error: ${e.message}`, 'NETWORK');
+    } finally {
+      clearTimeout(timer);
     }
     if (res.status === 404 && init.allowMissing) return null;
     if (!res.ok) {
       let msg = `HTTP ${res.status}`;
       let status = '';
-      try { ({ message: msg = msg, status = '' } = (await res.json())?.error || {}); } catch {}
+      try { ({ message: msg = msg, status = '' } = (text ? JSON.parse(text) : null)?.error || {}); } catch {}
       // A "must not exist" write that found the doc. The caller reads it again.
       const conflict = res.status === 409 || status === 'FAILED_PRECONDITION' || status === 'ALREADY_EXISTS';
       throw new CloudError(msg, conflict ? 'CONFLICT' : res.status === 403 ? 'FORBIDDEN' : res.status === 400 ? 'REFUSED' : 'REMOTE');
     }
-    return text ? JSON.parse(text) : null;
+    if (!text) return null;
+    try { return JSON.parse(text); } catch { throw new CloudError('Invalid response from server', 'REMOTE'); }
   }
 
   _userPath(uid) { return `/users/${uid}`; }

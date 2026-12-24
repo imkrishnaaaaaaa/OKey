@@ -11,12 +11,12 @@
  * Usage:  node build.mjs [extension|pwa] [--watch]
  */
 import * as esbuild from 'esbuild';
-import { cp, mkdir, rm, readdir } from 'node:fs/promises';
+import { cp, mkdir, rm, readFile, writeFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { hashTree } from './build-id.mjs';
-import { localConfigPlugin, configInUse, missingExtensionFiles } from './build-config.mjs';
+import { localConfigPlugin, configInUse, firebaseAuthDomain, missingExtensionFiles } from './build-config.mjs';
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const args = process.argv.slice(2);
@@ -115,6 +115,14 @@ async function buildPwa() {
   await copyTree('src/pwa/app.css', path.join(out, 'app.css'));
   await copyTree('src/pwa/manifest.webmanifest', path.join(out, 'manifest.webmanifest'));
   await copyTree('src/pwa/_headers', path.join(out, '_headers'));
+  const authDomain = firebaseAuthDomain(ROOT);
+  if (authDomain && authDomain !== 'okey-manager.firebaseapp.com') {
+    for (const rel of ['index.html', '_headers']) {
+      const target = path.join(out, rel);
+      const html = await readFile(target, 'utf8');
+      await writeFile(target, html.replaceAll('https://okey-manager.firebaseapp.com', `https://${authDomain}`));
+    }
+  }
   await copyTree('src/pwa/icons', path.join(out, 'icons'));
   await copyTree('src/pwa/fonts', path.join(out, 'fonts'));
   await copyTree('styles', path.join(out, 'styles'));

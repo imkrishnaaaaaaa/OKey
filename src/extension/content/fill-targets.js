@@ -26,6 +26,8 @@ export function findFillTargets(anchorEl, scope, is) {
  * box after the clicked one. Never one before it, because on a change-password page that is the current password.
  */
 export function confirmBoxFor(passwordEl, inputs, is) {
-  const next = inputs.slice(inputs.indexOf(passwordEl) + 1).find(is.password);
-  return next && !next.value && is.fillable(next) ? next : null;
+  const idx = inputs.indexOf(passwordEl);
+  if (idx < 0) return null;
+  const next = inputs.slice(idx + 1).find((el) => is.password(el) && is.fillable(el));
+  return next && !next.value ? next : null;
 }

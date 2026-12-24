@@ -14,7 +14,11 @@ const K = { DEK: 'okey_session_dek', EXP: 'okey_session_exp' };
 
 // Any script in the page can read sessionStorage, so the key kept here lives only as long as a
 // quick reload needs, never as long as the user's auto-lock time.
-const life = (autoLockSeconds) => Math.min(autoLockSeconds, SECURITY.PWA_RELOAD_KEY_SECONDS) * 1000;
+const life = (autoLockSeconds) => {
+  const s = Number(autoLockSeconds);
+  const safe = Number.isFinite(s) && s > 0 ? s : SECURITY.PWA_RELOAD_KEY_SECONDS;
+  return Math.min(safe, SECURITY.PWA_RELOAD_KEY_SECONDS) * 1000;
+};
 
 export function cacheDek(dekBytes, autoLockSeconds) {
   sessionStorage.setItem(K.DEK, bytesToBase64(dekBytes));
@@ -23,9 +27,10 @@ export function cacheDek(dekBytes, autoLockSeconds) {
 
 export function getCachedDek(autoLockSeconds) {
   const dek = sessionStorage.getItem(K.DEK);
-  const exp = Number(sessionStorage.getItem(K.EXP) || 0);
+  const rawExp = sessionStorage.getItem(K.EXP);
+  const exp = rawExp === null ? NaN : Number(rawExp);
   if (!dek) return null;
-  if (exp && Date.now() >= exp) {
+  if (!Number.isFinite(exp) || exp <= 0 || Date.now() >= exp) {
     clearSession();
     return null;
   }

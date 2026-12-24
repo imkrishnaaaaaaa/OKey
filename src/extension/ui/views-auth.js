@@ -6,7 +6,7 @@
 import { STORAGE_KEYS, SECURITY } from '../../core/constants.js';
 import { firebaseReady, signInGoogle, signInEmail, signUpEmail, signOutUser, googleSignInReady, getCurrentUser } from '../../lib/firebase.js';
 import { isExtensionContext } from '../../lib/google-auth.js';
-import { h, clear, toast, buzz, confirmModal, pinInput, keyholeOrb } from '../../ui/kit.js';
+import { h, clear, toast, clearToast, buzz, confirmModal, pinInput, keyholeOrb } from '../../ui/kit.js';
 import { recoveryReveal } from '../../ui/recovery-ui.js';
 import { restoreFromBackup } from '../../core/backup-restore.js';
 import { hasBiometricUnlock, isBiometricSupported, unlockWithBiometric } from '../../core/biometric.js';
@@ -102,8 +102,8 @@ export function renderWelcome(c, root, auth = cloudAuth) {
         h('button', { class: 'nb-btn nb-btn-block ' + (google ? 'nb-btn-glass' : 'nb-btn-primary'), style: { marginTop: google ? '10px' : '0' }, text: 'Continue with email',
           onclick: () => { emailOpen = true; buildCard(); } }));
     } else {
-      const email = h('input', { class: 'nb-input', type: 'email', placeholder: 'you@example.com', autocomplete: 'email' });
-      const pass = h('input', { class: 'nb-input', type: 'password', placeholder: 'Password', autocomplete: 'current-password', style: { marginTop: '10px' } });
+      const email = h('input', { class: 'nb-input', type: 'email', placeholder: 'you@example.com', 'aria-label': 'Email', autocomplete: 'email' });
+      const pass = h('input', { class: 'nb-input', type: 'password', placeholder: 'Password', 'aria-label': 'Password', autocomplete: 'current-password', style: { marginTop: '10px' } });
       const errEl = h('div', { class: 'nb-dim', style: { color: 'var(--nb-danger)', minHeight: '18px', fontSize: 'var(--nb-fs-xs)', margin: '8px 0 2px', textAlign: 'center' } });
       let creating = false;
       const submitBtn = h('button', {
@@ -164,7 +164,7 @@ export function renderRestore(c, root, opts = {}) {
   const file = fromFile ? h('input', { type: 'file', accept: '.json,application/json', class: 'nb-input', 'aria-label': 'Backup file' }) : null;
   const words = h('textarea', {
     class: 'nb-textarea', rows: 4, spellcheck: 'false', autocomplete: 'off',
-    placeholder: 'Type or paste your 24 recovery words',
+    placeholder: 'Type or paste your 24 recovery words', 'aria-label': '24 recovery words',
   });
   // The 4th digit of the new PIN moves straight on to the confirm boxes.
   const pin = pinInput({ autoFocus: false, onChange: (n) => orb.fill(n), onSubmit: () => confirmPin.cells[0].focus() });
@@ -449,7 +449,7 @@ export function renderLock(c, root) {
   const pin = pinInput({ autoFocus: true, onChange: (n) => orb.fill(n), onSubmit: () => go() });
   const btn = h('button', { class: 'nb-btn nb-btn-primary nb-btn-block', text: 'Unlock', onclick: () => go() });
   const err = h('div', { role: 'alert', style: { color: 'var(--nb-danger)', minHeight: '20px', marginTop: '14px', fontSize: '14px', fontWeight: '600', textAlign: 'center' } });
-  const say = (msg) => { clear(err); if (msg) err.append(h('span', { html: I.warn.replace('<svg ', '<svg width="14" height="14" style="vertical-align:-2px;margin-right:6px" ') }), document.createTextNode(msg)); };
+  const say = (msg) => { clearToast(); clear(err); if (msg) err.append(h('span', { html: I.warn.replace('<svg ', '<svg width="14" height="14" style="vertical-align:-2px;margin-right:6px" ') }), document.createTextNode(msg)); };
 
   // One attempt at a time: Enter right after the 4th digit is not a second try.
   // After a success it stays busy, because the screen is about to change.
@@ -533,7 +533,7 @@ export function renderLock(c, root) {
 
 /* recovery from lock screen */
 function renderRecover(c, root) {
-  const ta = h('textarea', { class: 'nb-textarea', rows: 4, placeholder: 'Paste your 24-word recovery key' });
+  const ta = h('textarea', { class: 'nb-textarea', rows: 4, style: { resize: 'none' }, placeholder: 'Paste your 24-word recovery key', 'aria-label': '24 recovery words' });
   const np = pinInput({ autoFocus: false, onSubmit: () => np2.cells[0].focus() });
   const np2 = pinInput({ autoFocus: false });
   const btn = h('button', { class: 'nb-btn nb-btn-primary nb-btn-block', text: 'Recover & set new PIN' });
@@ -546,8 +546,10 @@ function renderRecover(c, root) {
     if (np.value.length < SECURITY.MIN_MASTER_PASSWORD_LENGTH) return toast('New PIN needs 4 digits', 'error');
     if (np.value !== np2.value) { np2.shake(); np2.reset(); return toast('PINs do not match', 'error'); }
     busy = true; btn.disabled = true; btn.textContent = 'Recovering…';
+    let recovered = false;
     try {
       await ctx.vault.recoverWithMnemonic(ta.value);
+      recovered = true;
       await ctx.vault.changeMasterPassword(np.value);
       await clearPinFailures(); // the screen's own wait timer, separate from the vault's counter
       buzz([10, 30, 10]);
@@ -556,15 +558,19 @@ function renderRecover(c, root) {
       toast('Vault recovered', 'success');
       setView('list');
     } catch (e) {
+      if (recovered) ctx.vault.lock();
       busy = false; btn.disabled = false; btn.textContent = 'Recover & set new PIN';
-      toast(e.code === 'DECRYPTION_FAILED' ? 'That key did not match this vault' : e.message, 'error');
+      toast(recovered
+        ? `Could not save the new PIN (${e.message || 'storage error'}). Vault stayed locked; try again.`
+        : (e.code === 'DECRYPTION_FAILED' ? 'That key did not match this vault' : e.message), 'error');
     }
   });
 
   clear(root);
   root.append(h('div', { class: 'ok-fullscreen nb-view' },
-    h('button', { class: 'nb-icon-btn', 'aria-label': 'Back', html: I.back, onclick: () => setView('lock') }),
-    h('h2', { style: { fontFamily: 'var(--nb-font-display)', margin: '14px 0 16px' }, text: 'Recover with key' }),
+    h('div', { class: 'ok-header', style: { width: '100%', padding: '0 0 10px', maxWidth: '560px' } },
+      h('button', { class: 'nb-icon-btn', 'aria-label': 'Back', html: I.back, onclick: () => setView('lock') }),
+      h('h2', { style: { fontFamily: 'var(--nb-font-display)', margin: '0', fontSize: 'var(--fs-xl)' }, text: 'Recover with key' })),
     ta,
     h('div', { class: 'nb-label', style: { marginTop: '16px' }, text: 'New master PIN' }),
     np.el,

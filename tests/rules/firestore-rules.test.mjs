@@ -125,6 +125,11 @@ test('in-app account deletion: only the owner can delete their user doc', async 
   const uid = freshUid();
   const created = await raw(uid, '', { fields: { email: { stringValue: 'a@b.c' }, createdAt: { stringValue: new Date().toISOString() }, displayName: { stringValue: 'A' } } });
   assert.equal(created, 200);
+  // N28: update must also obey the allowlist and field size limits.
+  assert.equal(await raw(uid, '', { fields: { email: { stringValue: 'a@b.c' }, evil: { stringValue: 'x' } } }), 403);
+  assert.equal(await raw(uid, '', { fields: { email: { stringValue: 'a@b.c' }, displayName: { stringValue: 'A2' } } }), 200);
+  assert.equal(await raw(uid, '/vault/meta', { fields: { salt: { stringValue: 'S' }, formatVersion: { stringValue: 'bad' } } }), 403);
+  assert.equal(await raw(uid, '/vault/settings', { fields: { theme: { stringValue: 't'.repeat(33) } } }), 403);
   await assert.rejects(storeFor('intruder').deleteUserDoc(uid), (e) => e.code === 'FORBIDDEN');
   await storeFor(uid).deleteUserDoc(uid);
 });

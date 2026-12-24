@@ -17,3 +17,8 @@ body {
 .okey-frame .ok-fullscreen {
   overflow-y: auto;
 }
+
+/* On list/settings/generator there is no bottom button above the footer. */
+body:has(.ok-footer):not(:has(form)):not(:has(.ok-fullscreen)):not(:has(.ok-detail-cta)) .nb-toast-container {
+  bottom: calc(74px + var(--inset-bottom));
+}

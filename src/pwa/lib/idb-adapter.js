@@ -26,6 +26,7 @@ function openDb() {
 export class IndexedDbAdapter {
   constructor() {
     this._db = null;
+    this._opening = null;
   }
 
   /**
@@ -39,8 +40,15 @@ export class IndexedDbAdapter {
    */
   async _tx(mode, work) {
     if (!this._db) {
-      this._db = await openDb();
-      this._db.onclose = () => { this._db = null; }; // reopen on the next call
+      if (!this._opening) {
+        this._opening = openDb().then((db) => {
+          db.onclose = () => { this._db = null; }; // reopen on the next call
+          db.onversionchange = () => { db.close(); this._db = null; };
+          this._db = db;
+          return db;
+        }).finally(() => { this._opening = null; });
+      }
+      await this._opening;
     }
     return new Promise((resolve, reject) => {
       const tx = this._db.transaction(STORE, mode);

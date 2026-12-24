@@ -147,10 +147,16 @@ const LEET = { 0: 'o', 1: 'l', 3: 'e', 4: 'a', 5: 's', 7: 't', '@': 'a', $: 's',
  */
 function hardCharacters(password) {
   let rest = password.toLowerCase();
-  const plain = rest.replace(/[013457@$!]/g, (c) => LEET[c]);
-  const word = COMMON.find((w) => plain.includes(w));
-  if (word) rest = `${rest.slice(0, plain.indexOf(word))}*${rest.slice(plain.indexOf(word) + word.length)}`;
-  rest = rest.replace(/(.+?)\1{2,}/g, '$1');
+  let plain = rest.replace(/[013457@$!]/g, (c) => LEET[c]);
+  for (const word of COMMON) {
+    let idx = plain.indexOf(word);
+    while (idx !== -1) {
+      rest = `${rest.slice(0, idx)}*${rest.slice(idx + word.length)}`;
+      plain = `${plain.slice(0, idx)}*${plain.slice(idx + word.length)}`;
+      idx = plain.indexOf(word);
+    }
+  }
+  rest = rest.replace(/(.{3,}?)\1+/g, '$1').replace(/(.{1,2}?)\1{2,}/g, '$1');
   let count = 0;
   for (let i = 0; i < rest.length; count++) {
     let run = 1;

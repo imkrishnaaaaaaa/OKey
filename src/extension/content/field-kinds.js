@@ -20,12 +20,12 @@ export function pageAutocomplete(el) {
 }
 
 // "totpPin" becomes "totp pin", so camelCase names split into words (Google's code box is totpPin).
-const words = (s) => String(s || '').replace(/([a-z0-9])([A-Z])/g, '$1 $2').toLowerCase();
+export const words = (s) => String(s || '').replace(/([a-z0-9])([A-Z])/g, '$1 $2').toLowerCase();
 
 export function isOtpFieldLike(el) {
   if (el.tagName !== 'INPUT') return false;
   if (!['text', 'number', 'tel'].includes(el.type)) return false;
-  if (pageAutocomplete(el) === 'one-time-code') return true;
+  if (/(^|\s)one-time-code(\s|$)/i.test(pageAutocomplete(el))) return true;
   const hay = `${words(el.name)} ${words(el.id)}`;
   return OTP_WORD.test(hay) || OTP_PHRASE.test(hay);
 }
@@ -40,11 +40,11 @@ export function isDigitBox(el) {
 
 /** "Choose a new password" boxes must not be filled with the saved one. */
 export function isNewPasswordField(el) {
-  return pageAutocomplete(el) === 'new-password';
+  return /(^|\s)new-password(\s|$)/i.test(pageAutocomplete(el));
 }
 
 const LOGIN_WORD = /(?<![a-z0-9])(user(name)?|login|log-?in|e-?mail|identifier|loginfmt|account|signin|sign-?in)(?![a-z0-9])/;
-const NOT_LOGIN_WORD = /(search|query|newsletter|subscribe|subscription|comment|coupon|promo|contact|feedback|invite)/;
+export const NOT_LOGIN_WORD = /(search|query|newsletter|subscribe|subscription|comment|coupon|promo|contact|feedback|invite)/;
 
 /**
  * A box that is probably where you type your login, even with no password box

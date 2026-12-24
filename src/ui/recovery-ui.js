@@ -36,7 +36,12 @@ export function recoveryReveal(mnemonic, { onConfirmed, confirmLabel = 'I saved 
   confirm.disabled = true;
   let done = false;
   const refresh = () => { confirm.disabled = !checkWords(mnemonic, positions, answers.map((a) => a.value)); };
-  answers.forEach((a) => a.addEventListener('input', refresh));
+  answers.forEach((a) => {
+    a.addEventListener('input', refresh);
+    a.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' && !confirm.disabled) { e.preventDefault(); confirm.click(); }
+    });
+  });
   confirm.addEventListener('click', async () => {
     if (confirm.disabled || done) return;
     done = true;
@@ -56,9 +61,7 @@ export function recoveryReveal(mnemonic, { onConfirmed, confirmLabel = 'I saved 
     h('span', { html: I.copy, style: { width: '15px', height: '15px', display: 'inline-flex' } }), 'Copy');
   const saveBtn = h('button', { class: 'nb-btn nb-btn-glass nb-spacer', type: 'button', 'aria-label': 'Save recovery words', disabled: true, onclick: () => downloadWords(mnemonic) },
     h('span', { html: I.exportIcon, style: { width: '15px', height: '15px', display: 'inline-flex' } }), 'Save file');
-  const showBtn = h('button', { class: 'nb-btn nb-btn-glass nb-btn-block', type: 'button', text: 'Show words', onclick: toggleWords });
-  copyBtn.disabled = true;
-  saveBtn.disabled = true;
+  const showBtn = h('button', { class: 'nb-btn nb-btn-glass nb-btn-block', type: 'button', style: { marginBottom: '12px' }, text: 'Show words', onclick: toggleWords });
 
   let wordsVisible = false;
 

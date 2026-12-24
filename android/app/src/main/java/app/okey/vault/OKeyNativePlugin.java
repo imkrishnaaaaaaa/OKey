@@ -93,10 +93,11 @@ public class OKeyNativePlugin extends Plugin {
     }
 
     private void clearClipboardNow() {
-        clearAt = 0;
-        // Android hides the clipboard from an app in the background, so "is it still ours?" can only be asked in front.
+        // Android 10+ hides the clipboard from background apps; keep clearAt so handleOnResume() checks it later.
         ClipDescription now = clipboard().getPrimaryClipDescription();
-        if (now != null && !"OKey".contentEquals(String.valueOf(now.getLabel()))) return;
+        if (now == null) return;
+        clearAt = 0;
+        if (!"OKey".contentEquals(String.valueOf(now.getLabel()))) return;
         if (Build.VERSION.SDK_INT >= 28) clipboard().clearPrimaryClip();
         else clipboard().setPrimaryClip(ClipData.newPlainText("", ""));
     }

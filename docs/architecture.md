@@ -112,8 +112,8 @@ users/{uid}                     map
   email: string · createdAt: ts · displayName: string
 
 users/{uid}/vault/meta          doc "meta"
-  salt: string(b64) · kdfParams: map · wrappedRecovery: string(b64)
-  formatVersion: number · updatedAt: ts   // no wrappedMaster, see §3
+  salt: string(b64) · kdfParamsRaw: string · wrappedRecovery: string(b64)
+  recoveryVersion: number · formatVersion: number · updatedAt: ts   // no wrappedMaster, see §3
 
 users/{uid}/vault/settings      doc "settings"
   <allowlisted settings keys> · updatedAt: ts
@@ -124,6 +124,9 @@ users/{uid}/entries/{id}
   id: string · domain: string · folder: string · entryType: "password"|"totp"|"note"|"card"|"identity"
   version: number · isDeleted: bool · updatedAt: ts · updatedBy: string
   displayOrder: number · isPinned: bool · payload: string  // GCM b64, ≤100KB
+
+users/{uid}/devices/{deviceId}
+  id: string · name: string · platform: string · lastSeenAt: string
 ```
 
 ## 7 · Security rules (shipped as `firestore.rules`)
@@ -143,7 +146,7 @@ See [firestore.rules](../firestore.rules) for the live ruleset tested by
 | `core/vault.js` | encrypted state machine | DOM, firebase, chrome.* |
 | `core/cloud.js` | Firestore transport (REST, batched commits, paged pulls) | crypto primitives |
 | `lib/firebase.js` | SDK init + auth state observable | vault internals |
-| `extension/popup` (new UI) | views, motion, user intent | raw storage keys |
+| `src/extension/ui/`, `src/ui/` | views, motion, user intent | raw storage keys |
 | content script | badge targeting + fill | network, storage.local |
 
 ## 9 · Failure modes

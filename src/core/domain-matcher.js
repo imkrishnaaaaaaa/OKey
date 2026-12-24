@@ -101,8 +101,7 @@ export function suggestSiteName(title, domain = '', maxLen = APP.MAX_SITE_NAME_L
 
 /**
  * Convert a glob pattern ("site.com/login/*") to a RegExp anchored to a
- * scheme-less "host/path" string. `*` matches within a segment span, not `/`
- * unless trailing `/*` (then it spans everything).
+ * scheme-less "host/path" string. `*` matches any characters (including `/`).
  * @param {string} pattern
  * @returns {RegExp}
  */

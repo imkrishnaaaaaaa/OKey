@@ -20,7 +20,8 @@ import { generateTOTP } from '../core/totp.js';
  * @returns {(c: object, root: HTMLElement) => void} a screen for configureShell({ picker })
  */
 export function autofillPicker(request, plugin) {
-  const appKey = `${request.packageName}|${request.cert}`;
+  const hasCert = typeof request.cert === 'string' && request.cert.length > 0;
+  const appKey = hasCert ? `${request.packageName}|${request.cert}` : '';
   const where = request.domain || request.appName;
   let finished = false;
 
@@ -42,8 +43,8 @@ export function autofillPicker(request, plugin) {
     if (request.fields.includes('code') && entry.totpSecret) {
       values.code = (await generateTOTP(entry.totpSecret, { digits: entry.totpDigits, period: entry.totpPeriod, algorithm: entry.totpAlgorithm })).code;
     }
-    // A failed write must not stop the fill. OKey asks again next time.
-    if (!request.domain) await ctx.store.set({ [STORAGE_KEYS.APP_LINKS]: { ...await links(), [appKey]: entry.id } }).catch(() => {});
+    // A failed write must not stop the fill. OKey asks again next time. Never save without a signing certificate.
+    if (!request.domain && hasCert) await ctx.store.set({ [STORAGE_KEYS.APP_LINKS]: { ...await links(), [appKey]: entry.id } }).catch(() => {});
     finish(values);
   }
 
@@ -54,7 +55,7 @@ export function autofillPicker(request, plugin) {
       return;
     }
     const all = logins();
-    const linked = request.domain ? null : (await links())[appKey];
+    const linked = !request.domain && hasCert ? (await links())[appKey] : null;
     let offered = request.domain
       ? matchDomain(`${request.scheme || 'https'}://${request.domain}`, all).map((m) => all.find((e) => e.id === m.id))
       : all.filter((e) => e.id === linked);
@@ -62,7 +63,7 @@ export function autofillPicker(request, plugin) {
     if (unknownApp) offered = all;
 
     const list = h('div', {});
-    const search = h('input', { class: 'nb-input', type: 'search', placeholder: 'Search logins…', 'aria-label': 'Search logins' });
+    const search = h('input', { class: 'nb-input', type: 'search', placeholder: 'Search logins…', 'aria-label': 'Search logins', style: { marginBottom: '12px' } });
     search.hidden = !unknownApp;
     const showAll = h('button', { type: 'button', class: 'nb-btn nb-btn-ghost nb-btn-block', text: 'Show all logins', onclick: () => {
       offered = all; search.hidden = false; showAll.hidden = true; paint();
@@ -89,7 +90,9 @@ export function autofillPicker(request, plugin) {
     root.append(
       h('header', { class: 'ok-header' }, h('h1', { style: { fontSize: 'var(--nb-fs-lg)', margin: '0' }, text: `Fill in ${where}` })),
       h('main', { class: 'ok-body' },
-        unknownApp ? h('div', { class: 'ok-warn-box', text: `OKey has not filled in ${request.appName} before. Only pick a login that belongs to it. OKey remembers your choice.` }) : null,
+        unknownApp ? h('div', { class: 'ok-warn-box', text: hasCert
+          ? `OKey has not filled in ${request.appName} before. Only pick a login that belongs to it. OKey remembers your choice.`
+          : `OKey could not verify ${request.appName}'s signature, so your choice will not be remembered.` }) : null,
         request.scheme === 'http' ? h('div', { class: 'ok-warn-box', text: 'This page is not encrypted. Others on the same network could read what you fill in.' }) : null,
         search, list, showAll, cancelBtn()));
     paint();

@@ -111,16 +111,21 @@ export class Vault {
     this._unlocked = true;
     this._payloadCache.clear();
 
-    await this.storage.set({
-      [STORAGE_KEYS.VAULT_SALT]: bytesToBase64(salt),
-      [STORAGE_KEYS.KDF_PARAMS]: kdfParams,
-      [STORAGE_KEYS.WRAPPED_BY_MASTER]: wrappedMaster,
-      [STORAGE_KEYS.WRAPPED_BY_RECOVERY]: wrappedRecovery,
-      [STORAGE_KEYS.VAULT_DATA]: [],
-      [STORAGE_KEYS.VAULT_METADATA]: { formatVersion: APP.VAULT_FORMAT_VERSION, createdAt: nowIso() },
-      [STORAGE_KEYS.SETUP_COMPLETE]: true,
-      ...await this._sealedCheck(),
-    });
+    try {
+      await this.storage.set({
+        [STORAGE_KEYS.VAULT_SALT]: bytesToBase64(salt),
+        [STORAGE_KEYS.KDF_PARAMS]: kdfParams,
+        [STORAGE_KEYS.WRAPPED_BY_MASTER]: wrappedMaster,
+        [STORAGE_KEYS.WRAPPED_BY_RECOVERY]: wrappedRecovery,
+        [STORAGE_KEYS.VAULT_DATA]: [],
+        [STORAGE_KEYS.VAULT_METADATA]: { formatVersion: APP.VAULT_FORMAT_VERSION, createdAt: nowIso() },
+        [STORAGE_KEYS.SETUP_COMPLETE]: true,
+        ...await this._sealedCheck(),
+      });
+    } catch (err) {
+      this.lock();
+      throw err;
+    }
 
     return { recoveryMnemonic };
   }
@@ -165,16 +170,22 @@ export class Vault {
     this._entries = await this._decryptRecords(entries || []);
     this._unlocked = true;
 
-    await this.storage.set({
-      [STORAGE_KEYS.VAULT_SALT]: metadata.salt,
-      [STORAGE_KEYS.KDF_PARAMS]: kdfParams,
-      [STORAGE_KEYS.WRAPPED_BY_MASTER]: wrappedMaster,
-      [STORAGE_KEYS.WRAPPED_BY_RECOVERY]: metadata.wrappedRecovery,
-      [STORAGE_KEYS.RECOVERY_VERSION]: Number(metadata.recoveryVersion) || 1,
-      [STORAGE_KEYS.VAULT_DATA]: entries || [],
-      [STORAGE_KEYS.VAULT_METADATA]: { formatVersion: metadata.formatVersion || APP.VAULT_FORMAT_VERSION, createdAt: nowIso() },
-      [STORAGE_KEYS.SETUP_COMPLETE]: true,
-    });
+    try {
+      await this.storage.set({
+        [STORAGE_KEYS.VAULT_SALT]: metadata.salt,
+        [STORAGE_KEYS.KDF_PARAMS]: kdfParams,
+        [STORAGE_KEYS.WRAPPED_BY_MASTER]: wrappedMaster,
+        [STORAGE_KEYS.WRAPPED_BY_RECOVERY]: metadata.wrappedRecovery,
+        [STORAGE_KEYS.RECOVERY_VERSION]: Number(metadata.recoveryVersion) || 1,
+        [STORAGE_KEYS.VAULT_DATA]: entries || [],
+        [STORAGE_KEYS.VAULT_METADATA]: { formatVersion: metadata.formatVersion || APP.VAULT_FORMAT_VERSION, createdAt: nowIso() },
+        [STORAGE_KEYS.SETUP_COMPLETE]: true,
+        ...await this._sealedCheck(),
+      });
+    } catch (err) {
+      this.lock();
+      throw err;
+    }
   }
 
   /**
@@ -184,42 +195,48 @@ export class Vault {
    * @throws {DecryptionError} on wrong password
    */
   async unlock(masterPassword) {
-    const c = await this._loadContainer();
-    if (!c.salt || !c.wrappedMaster) throw new ValidationError('Vault is not initialized');
+    assertStrongPassword(masterPassword);
+    const run = async () => {
+      const c = await this._loadContainer();
+      if (!c.salt || !c.wrappedMaster) throw new ValidationError('Vault is not initialized');
 
-    // storage.get returns an object keyed by name, so read the number out of it.
-    const failKey = STORAGE_KEYS.FAILED_UNLOCK_ATTEMPTS;
-    const fails = Number((await this.storage.get(failKey))[failKey]) || 0;
-    if (fails >= SECURITY.MAX_FAILED_UNLOCKS) {
-      throw new Error(`Too many incorrect attempts. Vault has been reset for your security.`);
-    }
-
-    const { kek } = await deriveKek(masterPassword, c.salt, c.kdfParams);
-    let dek;
-    try {
-      dek = await unwrapKeyMaterial(c.wrappedMaster, kek);
-    } catch (e) {
-      secureWipe(kek);
-      const newFails = fails + 1;
-      await this.storage.set({ [STORAGE_KEYS.FAILED_UNLOCK_ATTEMPTS]: newFails });
-      
-      if (newFails >= SECURITY.MAX_FAILED_UNLOCKS) {
-        await this.forgetSyncState();
-        await this.storage.remove([...Object.values(STORAGE_KEYS)]);
-        throw new DecryptionError(`Too many incorrect attempts. Vault has been completely wiped for security.`);
-      } else if (newFails >= SECURITY.WARN_FAILED_UNLOCKS) {
-        throw new DecryptionError(`Incorrect master PIN. WARNING: ${SECURITY.MAX_FAILED_UNLOCKS - newFails} attempts remaining before vault is wiped!`);
+      // storage.get returns an object keyed by name, so read the number out of it.
+      const failKey = STORAGE_KEYS.FAILED_UNLOCK_ATTEMPTS;
+      const fails = Number((await this.storage.get(failKey))[failKey]) || 0;
+      if (fails >= SECURITY.MAX_FAILED_UNLOCKS) {
+        throw new DecryptionError(`Too many incorrect attempts. Vault has been reset for your security.`);
       }
-      throw new DecryptionError('Incorrect master PIN');
-    }
-    secureWipe(kek);
-    
-    if (fails > 0) {
-      await this.storage.remove(STORAGE_KEYS.FAILED_UNLOCK_ATTEMPTS);
-    }
-    
-    await this._activateWithDek(dek, c);
-    await this._addKeyCheck();
+
+      const { kek } = await deriveKek(masterPassword, c.salt, c.kdfParams);
+      let dek;
+      try {
+        dek = await unwrapKeyMaterial(c.wrappedMaster, kek);
+      } catch (e) {
+        secureWipe(kek);
+        const newFails = fails + 1;
+        await this.storage.set({ [STORAGE_KEYS.FAILED_UNLOCK_ATTEMPTS]: newFails });
+
+        if (newFails >= SECURITY.MAX_FAILED_UNLOCKS) {
+          this._deviceIdCache = null;
+          await this.forgetSyncState();
+          await this.storage.remove([...Object.values(STORAGE_KEYS)]);
+          throw new DecryptionError(`Too many incorrect attempts. Vault has been completely wiped for security.`);
+        } else if (newFails >= SECURITY.WARN_FAILED_UNLOCKS) {
+          throw new DecryptionError(`Incorrect master PIN. WARNING: ${SECURITY.MAX_FAILED_UNLOCKS - newFails} attempts remaining before vault is wiped!`);
+        }
+        throw new DecryptionError('Incorrect master PIN');
+      }
+      secureWipe(kek);
+
+      if (fails > 0) {
+        await this.storage.remove(STORAGE_KEYS.FAILED_UNLOCK_ATTEMPTS);
+      }
+
+      await this._activateWithDek(dek, c);
+      await this._addKeyCheck();
+    };
+    const locks = globalThis.navigator?.locks;
+    return locks?.request ? locks.request('okey-unlock-attempts', run) : run();
   }
 
   /**
@@ -461,7 +478,6 @@ export class Vault {
       const sealedPrevious = await encryptJson(previous, newDekKey);
       const by = await this._deviceId();
       const nextRecoveryVersion = (Number((await this.storage.get(STORAGE_KEYS.RECOVERY_VERSION))[STORAGE_KEYS.RECOVERY_VERSION]) || 1) + 1;
-      await this.storage.remove([STORAGE_KEYS.BIOMETRIC_CRED_ID, STORAGE_KEYS.BIOMETRIC_WRAPPED]);
       if (!this._unlocked) { // auto-lock came while we waited. Nothing is changed yet.
         drop();
         throw new VaultLockedError();
@@ -506,6 +522,7 @@ export class Vault {
         throw err;
       }
       secureWipe(old.dek);
+      await this.storage.remove([STORAGE_KEYS.BIOMETRIC_CRED_ID, STORAGE_KEYS.BIOMETRIC_WRAPPED]);
     };
     // One run at a time, and never a second one after it worked. After a failure it can be tried again.
     /** @type {Promise<void>|null} */
@@ -564,6 +581,7 @@ export class Vault {
       Object.assign(entry, { version: Math.max(rec.version, local?.version || 0) + 1, updatedAt: nowIso(), updatedBy: by });
       if (local) Object.assign(local, entry);
       else this._entries.push(entry);
+      this._undecryptable.delete(rec.id);
       this._payloadCache.delete(rec.id);
       changed = true;
     }
@@ -767,12 +785,15 @@ export class Vault {
   async pruneTombstones({ retentionDays = SYNC.TOMBSTONE_RETENTION_DAYS, now = Date.now() } = {}) {
     this._assertUnlocked();
     const cutoff = now - retentionDays * 86400_000;
+    const prevEntries = this._entries;
+    const prevCache = new Map();
     const removed = [];
     const kept = [];
     for (const e of this._entries) {
       const ts = Date.parse(e.updatedAt || '');
       if (e.isDeleted && Number.isFinite(ts) && ts < cutoff) {
         removed.push(e.id);
+        prevCache.set(e.id, this._payloadCache.get(e.id));
         this._prunedIds.add(e.id);
         this._payloadCache.delete(e.id);
       } else {
@@ -781,7 +802,17 @@ export class Vault {
     }
     if (!removed.length) return [];
     this._entries = kept;
-    await this._persist();
+    try {
+      await this._persist();
+    } catch (err) {
+      this._entries = prevEntries;
+      for (const id of removed) {
+        this._prunedIds.delete(id);
+        const old = prevCache.get(id);
+        if (old !== undefined) this._payloadCache.set(id, old);
+      }
+      throw err;
+    }
     return removed;
   }
 
@@ -794,6 +825,10 @@ export class Vault {
   async mergeRemoteRecords(remoteRecords) {
     this._assertUnlocked();
     const byId = new Map(this._entries.map((e) => [e.id, e]));
+    const prevLocals = new Map();
+    const prevCache = new Map();
+    const prevUndecryptable = new Map();
+    const addedIds = new Set();
     let applied = 0;
     for (const rec of remoteRecords || []) {
       if (!rec || !rec.id) continue;
@@ -807,17 +842,37 @@ export class Vault {
       const now = byId.get(rec.id);
       if (now && before && (now.version !== before.v || now.updatedAt !== before.at || now.updatedBy !== before.by) && rec.version <= now.version) continue;
       if (!isRemoteNewer(rec, now)) continue;
+      if (!prevCache.has(rec.id)) prevCache.set(rec.id, this._payloadCache.get(rec.id));
+      if (this._undecryptable.has(rec.id)) prevUndecryptable.set(rec.id, this._undecryptable.get(rec.id));
       this._undecryptable.delete(rec.id);
       // Keep the remote ciphertext, or _persist would write our old payload under the new version.
       if (info.legacy) this._payloadCache.delete(rec.id); else this._payloadCache.set(rec.id, { version: rec.version, record: rec });
-      if (local) Object.assign(local, decoded);
-      else {
+      if (local) {
+        if (!prevLocals.has(rec.id) && !addedIds.has(rec.id)) prevLocals.set(rec.id, { ...local });
+        Object.assign(local, decoded);
+      } else {
+        addedIds.add(rec.id);
         this._entries.push(decoded);
         byId.set(decoded.id, decoded);
       }
       applied++;
     }
-    if (applied) await this._persist();
+    if (applied) {
+      try {
+        await this._persist();
+      } catch (err) {
+        this._entries = this._entries.filter((e) => !addedIds.has(e.id));
+        for (const e of this._entries) {
+          if (prevLocals.has(e.id)) Object.assign(e, prevLocals.get(e.id));
+        }
+        for (const [id, old] of prevCache) {
+          if (old === undefined) this._payloadCache.delete(id);
+          else this._payloadCache.set(id, old);
+        }
+        for (const [id, oldRec] of prevUndecryptable) this._undecryptable.set(id, oldRec);
+        throw err;
+      }
+    }
     return { applied };
   }
 
@@ -918,12 +973,19 @@ export class Vault {
    * @param {Map<string, object|null>} before each changed login as it was, null for a new one
    */
   async _persistOrUndo(before) {
+    const written = new Map();
+    for (const e of this._entries) if (before.has(e.id)) written.set(e.id, e.version);
     try {
       await this._persist();
     } catch (err) {
-      this._entries = this._entries.filter((e) => before.get(e.id) !== null);
-      for (const e of this._entries) if (before.has(e.id)) Object.assign(e, before.get(e.id));
-      for (const id of before.keys()) this._payloadCache.delete(id);
+      this._entries = this._entries.filter((e) => !(before.get(e.id) === null && e.version === written.get(e.id)));
+      for (const e of this._entries) {
+        if (before.has(e.id) && e.version === written.get(e.id)) Object.assign(e, before.get(e.id));
+      }
+      for (const [id, ver] of written) {
+        const cur = this._entries.find((e) => e.id === id);
+        if (!cur || cur.version === ver) this._payloadCache.delete(id);
+      }
       throw err;
     }
   }
@@ -1042,6 +1104,7 @@ function isRemoteNewer(rec, local) {
 /** A deleted entry stays only so other devices learn about the delete. It keeps no secret. */
 function tombstone(e, updatedBy = '') {
   e.isDeleted = true;
+  e.siteName = ''; e.nickname = ''; e.domain = ''; e.folder = ''; e.matchPatterns = [];
   e.username = ''; e.password = ''; e.passwordHistory = []; e.notes = ''; e.card = null; e.identity = null; e.attachments = []; e.totpSecret = ''; e.customFields = []; e.tags = [];
   e.updatedAt = nowIso();
   e.updatedBy = updatedBy;

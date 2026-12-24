@@ -79,6 +79,7 @@ function listView() {
     id: 'okey-picker-search',
     type: 'search',
     placeholder: 'Search logins',
+    'aria-label': 'Search logins',
     autocomplete: 'off',
     value: state.query,
     on: { input: (e) => { state.query = e.target.value; renderList(); } },
@@ -168,6 +169,9 @@ function renderList() {
   post(PICKER_MSG.RESIZE, { height: Math.ceil(document.body.scrollHeight) });
 }
 
+let fieldSeq = 0;
+let cancelAddHandler = null;
+
 function addView() {
   const siteName = input({
     type: 'text',
@@ -178,10 +182,33 @@ function addView() {
   });
   const domain = input({ type: 'text', value: normalizeDomain(state.context.hostname), placeholder: 'google.com', autocomplete: 'off' });
   const username = input({ type: 'text', placeholder: 'you@example.com', autocomplete: 'username' });
-  const password = input({ type: 'text', placeholder: 'Password', autocomplete: 'new-password' });
+  const password = input({ type: 'password', placeholder: 'Password', autocomplete: 'new-password' });
   const totp = input({ type: 'text', placeholder: 'Base32 secret (optional)', autocomplete: 'off' });
   const error = el('div', { class: 'error' });
+  const discardBar = el('div', { class: 'discard-bar', hidden: true },
+    el('span', { text: 'Discard unsaved login?' }),
+    el('span', { class: 'discard-actions' },
+      el('button', { class: 'mini mini-soft', type: 'button', text: 'Keep editing', on: { click: () => { discardBar.hidden = true; } } }),
+      el('button', { class: 'mini mini-danger', type: 'button', text: 'Discard', on: { click: () => {
+        cancelAddHandler = null;
+        state.view = 'list';
+        render();
+      } } }),
+    ),
+  );
   let busy = false;
+  let dirty = false;
+
+  const cancelAdd = () => {
+    if (!dirty) {
+      cancelAddHandler = null;
+      state.view = 'list';
+      render();
+      return;
+    }
+    discardBar.hidden = false;
+  };
+  cancelAddHandler = cancelAdd;
 
   const save = el('button', { class: 'btn btn-primary', type: 'button', text: 'Save and fill' });
   save.addEventListener('click', async () => {
@@ -212,6 +239,7 @@ function addView() {
     save.textContent = 'Saving...';
     const res = await chrome.runtime.sendMessage({ type: MSG.ADD_CREDENTIAL, data }).catch(() => null);
     if (res?.success && res.entry) {
+      cancelAddHandler = null;
       post(PICKER_MSG.ADDED, { id: res.entry.id });
       return;
     }
@@ -221,34 +249,46 @@ function addView() {
     error.textContent = res?.error || 'Could not save. OKey may be locked.';
   });
 
-  const generate = el('button', { class: 'mini', type: 'button', text: 'Generate', on: { click: () => {
+  const reveal = el('button', { class: 'mini mini-soft', type: 'button', 'aria-label': 'Show password', text: 'Show', on: { click: () => {
+    const showing = password.type === 'text';
+    password.type = showing ? 'password' : 'text';
+    reveal.textContent = showing ? 'Show' : 'Hide';
+    reveal.setAttribute('aria-label', showing ? 'Show password' : 'Hide password');
+  } } });
+
+  const generate = el('button', { class: 'mini mini-soft', type: 'button', text: 'Generate', on: { click: () => {
     password.value = generatePassword({ length: 20 });
+    dirty = true;
+    discardBar.hidden = true;
     password.focus();
   } } });
 
   const onEnter = (ev) => { if (ev.key === 'Enter') { ev.preventDefault(); save.click(); } };
-  [siteName, domain, username, password, totp].forEach((box) => box.addEventListener('keydown', onEnter));
+  [siteName, domain, username, password, totp].forEach((box) => {
+    box.addEventListener('keydown', onEnter);
+    box.addEventListener('input', () => { dirty = true; discardBar.hidden = true; });
+  });
 
   return el('div', {},
     topBar(),
     field('Site name', siteName),
     field('Domain', domain),
     field('Username or email', username),
-    field('Password', el('div', { class: 'input-wrap' }, password, generate)),
+    field('Password', el('div', { class: 'input-wrap' }, password, reveal, generate), password),
     field('TOTP secret (optional)', totp),
+    discardBar,
     error,
     el('div', { class: 'buttons' },
-      el('button', { class: 'btn btn-ghost', type: 'button', text: 'Cancel', on: { click: () => {
-        state.view = 'list';
-        render();
-      } } }),
+      el('button', { class: 'btn btn-ghost', type: 'button', text: 'Cancel', on: { click: cancelAdd } }),
       save,
     ),
   );
 }
 
-function field(label, control) {
-  return el('div', { class: 'field' }, el('label', { class: 'label', text: label }), control);
+function field(label, control, target = control) {
+  const id = target.id || `okey-picker-f-${++fieldSeq}`;
+  target.id = id;
+  return el('div', { class: 'field' }, el('label', { class: 'label', for: id, text: label }), control);
 }
 
 function render() {
@@ -284,8 +324,8 @@ async function load() {
     return;
   }
   if (res.settings?.theme) {
-    state.theme = res.settings.theme;
-    applyTheme(state.theme);
+    state.theme = 'light';
+    applyTheme('light');
   }
   if (res.insecure) {
     state.notice = 'OKey does not fill on pages that are not https.';
@@ -317,8 +357,8 @@ function onMessage(ev) {
   // Host and title come from the service worker (the tab), never from this message.
   state.context = { ...state.context, canGenerate: ev.data.canGenerate === true };
   if (ev.data.theme) {
-    state.theme = ev.data.theme;
-    applyTheme(state.theme);
+    state.theme = 'light';
+    applyTheme('light');
   }
   load();
 }
@@ -326,7 +366,9 @@ function onMessage(ev) {
 window.addEventListener('message', onMessage);
 window.addEventListener('keydown', (ev) => {
   if (ev.key !== 'Escape') return;
-  if (state.view === 'add' || state.view === 'confirm') {
+  if (state.view === 'add' && cancelAddHandler) {
+    cancelAddHandler();
+  } else if (state.view === 'add' || state.view === 'confirm') {
     state.view = 'list';
     state.confirm = null;
     render();

@@ -24,6 +24,14 @@
 .ok-logo svg { width: 22px; height: 22px; color: var(--accent); }
 .nb-btn.ok-danger-link { color: var(--nb-danger); }
 .ok-header .nb-icon-btn { width: 44px; height: 44px; min-width: 44px; flex: 0 0 auto; }
+.ok-header-title {
+  display: block;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .ok-header .ok-acct { min-width: 0; flex: 0 1 auto; } /* the chip gives way, the buttons do not */
 .ok-header .ok-add-btn { background: var(--accent); color: #fff; }
 .ok-header .ok-add-btn:hover { background: var(--accent-strong); color: #fff; }
@@ -45,6 +53,7 @@
 .ok-acct:hover { box-shadow: var(--shadow-2); background: var(--purple-50); }
 .ok-acct-img {
   width: 24px; height: 24px;
+  flex-shrink: 0;
   border-radius: 50%;
   background: linear-gradient(135deg, var(--purple-400), var(--purple-600));
   color: #fff;
@@ -125,6 +134,9 @@
   overflow-x: auto;
   scrollbar-width: none;
   padding-bottom: 10px;
+  padding-right: 16px;
+  -webkit-mask-image: linear-gradient(to right, #000 0%, #000 calc(100% - 22px), transparent 100%);
+  mask-image: linear-gradient(to right, #000 0%, #000 calc(100% - 22px), transparent 100%);
 }
 .ok-chips::-webkit-scrollbar { display: none; }
 
@@ -187,6 +199,8 @@
 }
 /* A narrow phone: with a code in the row, the name needs the space more than "copy user name" does. */
 @media (hover: none) and (max-width: 480px) {
+  .ok-entry { gap: 9px; padding: 10px 12px; }
+  .ok-entry-open { gap: 9px; }
   .ok-entry:has(.ok-totp-mini) .ok-entry-actions .nb-icon-btn:first-child:not(:last-child) { display: none; }
 }
 .ok-confidence {
@@ -242,7 +256,7 @@
   color: var(--text-dim);
   margin-bottom: 5px;
 }
-.ok-field-value { display: flex; align-items: center; gap: 8px; word-break: break-all; }
+.ok-field-value { display: flex; align-items: center; gap: 8px; overflow-wrap: anywhere; }
 .ok-field-value .val { flex: 1; font-size: var(--fs-md); font-weight: 600; }
 .ok-totp-big {
   display: flex; align-items: center; gap: 12px;
@@ -263,11 +277,11 @@
 .ok-gen-output {
   font-family: var(--font-mono);
   font-size: var(--fs-lg);
-  line-height: 1.6;
-  word-break: break-all;
-  padding: 18px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  padding: 14px 16px;
   border-radius: var(--r-lg);
-  min-height: 72px;
+  min-height: 60px;
   margin-bottom: 10px;
   background: var(--surface);
   box-shadow: var(--shadow-1);
@@ -275,11 +289,11 @@
   font-weight: 700;
 }
 .ok-len-num {
-  width: 72px;
+  width: 64px;
   flex: 0 0 auto;
   text-align: center;
   font-weight: 700;
-  padding: 6px 8px;
+  padding: 6px 4px;
 }
 
 /* settings rows/groups */
@@ -353,19 +367,27 @@
 .ok-tour-art svg { width: 44px; height: 44px; }
 .ok-tour-h { font-family: var(--font-display); font-size: var(--fs-2xl); font-weight: 800; color: var(--text); text-align: center; margin: 0 0 10px; }
 .ok-tour-p { text-align: center; color: var(--text-mut); line-height: 1.65; margin: 0 0 8px; }
-.ok-dots { display: flex; justify-content: center; gap: 8px; margin: 18px 0 22px; }
+.ok-dots { display: flex; justify-content: center; gap: 2px; margin: 18px 0 22px; }
 .ok-dot-i {
+  width: 24px; height: 24px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: transparent;
+  border: none; padding: 0;
+  cursor: pointer;
+}
+.ok-dot-i::before {
+  content: '';
   width: 8px; height: 8px;
   border-radius: var(--r-pill);
   background: #dcdce2;
-  border: none; padding: 0;
-  cursor: pointer;
   transition: width var(--dur-med) var(--glide), background var(--dur-med);
 }
-.ok-dot-i[aria-current='true'] {
-  width: 22px;
+.ok-dot-i[aria-current='true']::before {
+  width: 20px;
   background: var(--accent);
-  box-shadow: 0 2px 8px rgba(123, 104, 238, 0.4);
+  box-shadow: 0 2px 8px rgba(101, 82, 217, 0.4);
 }
 
 /* recovery grid */
@@ -704,8 +726,29 @@ input[type='file']::file-selector-button:hover { background: var(--accent-soft);
 .ok-fullscreen { justify-content: flex-start; }
 
 /* A box that failed validation: red edge and one short line under it. */
-.nb-input[aria-invalid='true'] { box-shadow: 0 0 0 2px var(--nb-danger); }
+.nb-input[aria-invalid='true'] { border-color: var(--nb-danger); box-shadow: 0 0 0 2px rgba(192, 40, 63, 0.14); }
+.nb-input[aria-invalid='true']:focus { border-color: var(--nb-danger); box-shadow: 0 0 0 3px rgba(192, 40, 63, 0.22); }
 .nb-field-error { margin-top: 6px; color: var(--nb-danger); font-size: var(--fs-xs); font-weight: 700; }
+
+/* Disclosures look like real interactive buttons with a trailing chevron. */
+summary.ok-disclosure {
+  list-style: none;
+  justify-content: space-between;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+}
+summary.ok-disclosure::-webkit-details-marker { display: none; }
+summary.ok-disclosure::after {
+  content: '';
+  width: 7px; height: 7px;
+  border-right: 2px solid var(--text-dim);
+  border-bottom: 2px solid var(--text-dim);
+  transform: rotate(45deg);
+  transition: transform var(--dur-fast) var(--glide);
+  flex-shrink: 0;
+}
+details[open] > summary.ok-disclosure::after { transform: rotate(-135deg); }
 
 /* ---- Vault health ---- */
 .ok-health-summary {

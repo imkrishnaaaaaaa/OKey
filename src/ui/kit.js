@@ -70,6 +70,13 @@ let currentToast = null; // { el, timer }: only one toast is on screen
 
 const TOAST_ICONS = { success: I.check, error: I.warn, info: I.sparkle };
 
+export function clearToast() {
+  if (!currentToast) return;
+  clearTimeout(currentToast.timer);
+  currentToast.el.remove();
+  currentToast = null;
+}
+
 export function toast(msg, type = 'info', ms = 2400) {
   if (!toastBox) {
     toastBox = h('div', { class: 'nb-toast-container', role: 'status', 'aria-live': 'polite' });
@@ -186,6 +193,7 @@ export const isModalOpen = () => activeClose !== null;
  */
 export function openModal(children, { onClose, label, canClose } = {}) {
   closeModal();
+  clearToast();
   const opener = document.activeElement; // gets focus back when the dialog closes
   const ov = h('div', { class: 'nb-overlay' });
   const box = h('div', { class: 'nb-modal', role: 'dialog', 'aria-modal': 'true' },
@@ -352,7 +360,9 @@ export function dropdown({ options, value, onchange, placeholder = 'Select…' }
   let open = false;
   const displayLabel = h('span', { style: { flex: '1' }, text: label() });
   const chevron = h('span', { html: '<svg viewBox="0 0 24 24" fill="none"><path d="m6 9 6 6 6-6" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>' });
-  const display = h('button', { type: 'button', class: 'nb-select-display' }, displayLabel, chevron);
+  const display = h('button', {
+    type: 'button', class: 'nb-select-display', 'aria-haspopup': 'listbox', 'aria-expanded': 'false',
+  }, displayLabel, chevron);
   const menu = h('div', { class: 'nb-menu', role: 'listbox', hidden: true });
 
   function label() {
@@ -364,13 +374,21 @@ export function dropdown({ options, value, onchange, placeholder = 'Select…' }
       h('button', {
         type: 'button', class: 'nb-option', role: 'option',
         'aria-selected': String(o.value === value),
-        onclick: () => { set(o.value); toggle(false); },
+        onclick: () => { set(o.value); toggle(false); display.focus?.(); },
       },
         h('span', { class: 'nb-option-check', html: '<svg viewBox="0 0 24 24" fill="none"><path d="m5 13 4 4L19 7" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>' }),
         o.label)
       ));
   }
-  function set(v) { value = v; displayLabel.textContent = label(); renderMenu(); onchange?.(v); }
+  function set(v, { silent = false } = {}) { value = v; displayLabel.textContent = label(); renderMenu(); if (!silent) onchange?.(v); }
+  function moveFocus(step) {
+    const items = [...menu.querySelectorAll('[role="option"]')];
+    if (!items.length) return;
+    const active = document.activeElement;
+    const idx = items.indexOf(active);
+    const next = idx < 0 ? (step > 0 ? 0 : items.length - 1) : (idx + step + items.length) % items.length;
+    items[next].focus?.();
+  }
   // Listen on the document only while the menu is open. A listener that is added
   // once and never removed keeps this whole screen (and any password field on it) alive.
   function onDocClick(e) {
@@ -383,10 +401,14 @@ export function dropdown({ options, value, onchange, placeholder = 'Select…' }
       e.stopPropagation();
       toggle(false);
       display.focus?.();
+    } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      moveFocus(e.key === 'ArrowDown' ? 1 : -1);
     }
   }
   function toggle(force) {
     open = force ?? !open;
+    display.setAttribute('aria-expanded', String(open));
     if (open) {
       renderMenu(); menu.hidden = false; wrap.classList.add('open');
       document.addEventListener('click', onDocClick);
@@ -398,6 +420,13 @@ export function dropdown({ options, value, onchange, placeholder = 'Select…' }
     }
   }
   display.addEventListener('click', () => toggle());
+  display.addEventListener('keydown', (e) => {
+    if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && !open) {
+      e.preventDefault();
+      toggle(true);
+      moveFocus(e.key === 'ArrowDown' ? 1 : -1);
+    }
+  });
   const wrap = h('div', { class: 'nb-select' }, display, menu);
   renderMenu();
   return { el: wrap, get value() { return value; }, set };
@@ -428,11 +457,11 @@ export function segmented(options, value, onchange) {
   const slideTo = (v) => wrap.style.setProperty('--i', String(Math.max(0, options.findIndex((o) => o.value === v))));
   const wrap = h('div', { class: 'nb-seg', role: 'tablist', style: { '--n': String(options.length) } }, ...buttons);
   slideTo(value);
-  function set(v) {
+  function set(v, { silent = false } = {}) {
     value = v;
     slideTo(v);
     buttons.forEach((b, i) => b.setAttribute('aria-selected', String(options[i].value === v)));
-    onchange?.(v);
+    if (!silent) onchange?.(v);
   }
   return { el: wrap, get value() { return value; }, set };
 }
@@ -441,7 +470,7 @@ export function segmented(options, value, onchange) {
 export function strengthMeter() {
   const el = h('div', { class: 'nb-strength', 'data-level': '0' },
     h('span'), h('span'), h('span'), h('span'));
-  return { el, update: (pw) => el.setAttribute('data-level', String(analyzeLevel(pw))) };
+  return { el, update: (pw) => el.setAttribute('data-level', pw ? String(analyzeLevel(pw)) : '0') };
 }
 import { analyzePassword } from '../core/password-generator.js';
 function analyzeLevel(pw) {

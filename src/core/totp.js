@@ -17,6 +17,7 @@ const BASE32_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
  */
 export function base32Decode(base32) {
   const cleaned = String(base32 || '').replace(/[\s=]/g, '').toUpperCase();
+  if (!cleaned.length) throw new ValidationError('TOTP secret is empty');
   let bits = 0;
   let value = 0;
   const out = [];

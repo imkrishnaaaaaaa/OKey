@@ -20,10 +20,29 @@ test('closing the panel closes the tab', () => {
   assert.equal(r.isOpen(3), false);
 });
 
+test('N6: storage-backed picker registry survives a simulated worker restart', async () => {
+  const data = {};
+  const storage = {
+    get: async (k) => ({ [k]: data[k] }),
+    set: async (o) => Object.assign(data, o),
+    remove: async (k) => { delete data[k]; },
+  };
+  let clock = 10_000;
+  const r1 = createPickerRegistry({ storage, ttlMs: 5_000, now: () => clock });
+  await r1.open(42);
+  const r2 = createPickerRegistry({ storage, ttlMs: 5_000, now: () => clock });
+  assert.equal(await r2.isOpen(42), true);
+  clock += 5_001;
+  assert.equal(await r2.isOpen(42), false);
+  await r1.open(99);
+  await r2.close(99);
+  assert.equal(await r1.isOpen(99), false);
+});
+
 test('the worker answers a picker frame only while its panel is registered, and the unlock message must come from the frame\'s own origin (F92)', () => {
   const worker = readFileSync(new URL('../src/extension/background/service-worker.js', import.meta.url), 'utf8');
   const content = readFileSync(new URL('../src/extension/content/content.js', import.meta.url), 'utf8');
-  assert.match(worker, /isPickerFrameSender\(sender, chrome\.runtime\.id\) && pickers\.isOpen\(sender\.tab\.id\)/);
+  assert.match(worker, /isPickerFrameSender\(sender, chrome\.runtime\.id\) && (?:await )?pickers\.isOpen\(sender\.tab\.id\)/);
   assert.match(worker, /case MSG\.PICKER_OPENED/);
   assert.match(worker, /case MSG\.PICKER_OPENED:\s*\/\/[^\n]*\n[^\n]*\n\s*if \(isExtensionPageSender/, 'a picker frame cannot register itself');
   assert.match(content, /type: MSG\.PICKER_OPENED/);

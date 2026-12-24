@@ -43,9 +43,9 @@ function summarize(entry, count) {
  * Check non-deleted password entries against HIBP Pwned Passwords.
  * Deduplicates passwords and caches lookup results locally by hash.
  * @param {Array<object>} entries
- * @param {{ store?: any, fetchFn?: typeof globalThis.fetch, now?: number, again?: boolean }} [opts] again: do not use saved answers
+ * @param {{ store?: any, fetchFn?: typeof globalThis.fetch, now?: number, again?: boolean, timeoutMs?: number }} [opts] again: do not use saved answers
  */
-export async function checkPasswordsForBreaches(entries, { store, fetchFn = globalThis.fetch, now = Date.now(), again = false } = {}) {
+export async function checkPasswordsForBreaches(entries, { store, fetchFn = globalThis.fetch, now = Date.now(), again = false, timeoutMs = 30_000 } = {}) {
   const live = (entries || []).filter((e) => e && !e.isDeleted && typeof e.password === 'string' && e.password.length > 0);
   const rawCache = store ? (await store.get(STORAGE_KEYS.BREACH_CACHE))[STORAGE_KEYS.BREACH_CACHE] : null;
   const cache = !again && rawCache && typeof rawCache === 'object' && !Array.isArray(rawCache) ? { ...rawCache } : {};
@@ -82,9 +82,15 @@ export async function checkPasswordsForBreaches(entries, { store, fetchFn = glob
       const prefix = hash.slice(0, 5);
       const suffix = hash.slice(5);
       if (!prefixBodies.has(prefix)) {
-        const res = await fetchFn(`${HIBP_RANGE}${prefix}`, { headers: { 'Add-Padding': 'true' }, signal: AbortSignal.timeout(30_000) });
-        if (!res?.ok) throw new Error(`Breach check failed (HTTP ${res?.status || 'network'})`);
-        prefixBodies.set(prefix, await res.text());
+        const ac = new AbortController();
+        const timer = setTimeout(() => ac.abort(new DOMException('Request timed out', 'TimeoutError')), timeoutMs);
+        try {
+          const res = await fetchFn(`${HIBP_RANGE}${prefix}`, { headers: { 'Add-Padding': 'true' }, signal: ac.signal });
+          if (!res?.ok) throw new Error(`Breach check failed (HTTP ${res?.status || 'network'})`);
+          prefixBodies.set(prefix, await res.text());
+        } finally {
+          clearTimeout(timer);
+        }
       }
       const count = parseRangeResponse(prefixBodies.get(prefix), suffix);
       cache[hash] = { count, checkedAt: now };

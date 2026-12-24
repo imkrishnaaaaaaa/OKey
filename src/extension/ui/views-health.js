@@ -77,7 +77,7 @@ export function renderHealth(c, root) {
     group.entries.map((item) => healthRow(item, `Used ${group.count}x`, 'danger')));
 
   const sections = [
-    healthSection('Weak passwords', report.weak.length, report.weak.map((item) => healthRow(item, item.label, 'danger'))),
+    healthSection('Weak passwords', report.weak.length, report.weak.map((item) => healthRow(item, item.label, item.label === 'Weak' ? 'danger' : 'warn'))),
     healthSection('Reused passwords (groups)', report.reused.length, reusedRows),
     healthSection('Old passwords (180+ days)', report.old.length, report.old.map((item) => healthRow(item, `${item.ageDays}d`, 'warn'))),
     healthSection('Missing 2FA', report.missingTotp.length, report.missingTotp.map((item) => healthRow(item, 'No 2FA', 'muted'))),
@@ -132,18 +132,34 @@ function buildDuplicateSection() {
 function buildBreachSection() {
   const slot = h('div', {});
   let busy = false;
+  let runToken = 0;
+
+  async function turnOff() {
+    runToken++;
+    busy = false;
+    try {
+      await saveSettings({ breachCheckEnabled: false });
+      await ctx.store.remove(STORAGE_KEYS.BREACH_CACHE);
+      toast('Breach check turned off and cache cleared', 'info');
+      paint();
+    } catch (e) {
+      toast(e?.message || 'Could not turn off breach check', 'error');
+    }
+  }
 
   async function runCheck(cardBody, { again = false } = {}) {
     if (busy) return;
     busy = true;
+    const token = ++runToken;
     clear(cardBody);
     cardBody.append(h('div', { class: 'ok-setting-row' },
       h('span', { class: 'nb-muted', style: { fontSize: 'var(--nb-fs-sm)' }, text: 'Checking hashes privately…' })));
     try {
       const res = await checkPasswordsForBreaches(ctx.vault.getEntries(), { store: ctx.store, again });
+      if (token !== runToken) return;
       // User may have turned breach checks off while the network request was running.
       if (!ctx.settings.breachCheckEnabled) {
-        await ctx.store.remove(STORAGE_KEYS.BREACH_CACHE);
+        await ctx.store.remove(STORAGE_KEYS.BREACH_CACHE).catch(() => {});
         return;
       }
       clear(cardBody);
@@ -158,14 +174,10 @@ function buildBreachSection() {
       cardBody.append(h('div', { class: 'ok-setting-row', style: { gap: '8px' } },
         h('button', { type: 'button', class: 'nb-btn nb-btn-glass nb-btn-sm', text: 'Check again', onclick: () => runCheck(cardBody, { again: true }) }),
         h('div', { class: 'nb-spacer' }),
-        h('button', { type: 'button', class: 'nb-btn nb-btn-ghost nb-btn-sm', text: 'Turn off', onclick: async () => {
-          await saveSettings({ breachCheckEnabled: false });
-          await ctx.store.remove(STORAGE_KEYS.BREACH_CACHE);
-          toast('Breach check turned off and cache cleared', 'info');
-          paint();
-        } })));
+        h('button', { type: 'button', class: 'nb-btn nb-btn-ghost nb-btn-sm', text: 'Turn off', onclick: turnOff })));
     } catch (e) {
-      if (!ctx.settings.breachCheckEnabled) { await ctx.store.remove(STORAGE_KEYS.BREACH_CACHE); return; }
+      if (token !== runToken) return;
+      if (!ctx.settings.breachCheckEnabled) { await ctx.store.remove(STORAGE_KEYS.BREACH_CACHE).catch(() => {}); return; }
       clear(cardBody);
       cardBody.append(
         h('div', { class: 'ok-setting-row' },
@@ -173,7 +185,7 @@ function buildBreachSection() {
         h('div', { class: 'ok-setting-row' },
           h('button', { type: 'button', class: 'nb-btn nb-btn-glass nb-btn-sm', text: 'Retry', onclick: () => runCheck(cardBody) })));
     } finally {
-      busy = false;
+      if (token === runToken) busy = false;
     }
   }
 
@@ -205,12 +217,7 @@ function buildBreachSection() {
       h('div', { class: 'ok-setting-row', style: { gap: '8px' } },
         h('span', { class: 'nb-muted nb-spacer', style: { fontSize: 'var(--nb-fs-xs)' }, text: 'Uses 5-character SHA-1 prefix checks via Have I Been Pwned.' }),
         h('button', { type: 'button', class: 'nb-btn nb-btn-primary nb-btn-sm', text: 'Run check', onclick: () => runCheck(card) }),
-        h('button', { type: 'button', class: 'nb-btn nb-btn-ghost nb-btn-sm', text: 'Turn off', onclick: async () => {
-          await saveSettings({ breachCheckEnabled: false });
-          await ctx.store.remove(STORAGE_KEYS.BREACH_CACHE);
-          toast('Breach check turned off and cache cleared', 'info');
-          paint();
-        } })));
+        h('button', { type: 'button', class: 'nb-btn nb-btn-ghost nb-btn-sm', text: 'Turn off', onclick: turnOff })));
     return card;
   }
 

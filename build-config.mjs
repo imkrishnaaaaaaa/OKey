@@ -14,6 +14,16 @@ const localPath = (root) => path.join(root, 'src/lib/firebase-config.local.js');
 /** @returns {'local'|'placeholder'} */
 export const configInUse = (root) => (existsSync(localPath(root)) ? 'local' : 'placeholder');
 
+/** Read authDomain from the active Firebase config file, or '' if placeholder/missing. */
+export function firebaseAuthDomain(root) {
+  const file = existsSync(localPath(root)) ? localPath(root) : path.join(root, 'src/lib/firebase-config.js');
+  if (!existsSync(file)) return '';
+  const match = readFileSync(file, 'utf8').match(/authDomain\s*:\s*['"]([^'"]+)['"]/);
+  const host = match?.[1]?.trim() || '';
+  if (!host || /YOUR_/i.test(host) || !/^[a-z0-9.-]+$/i.test(host)) return '';
+  return host;
+}
+
 /** esbuild plugin: send every import of firebase-config.js to the local file, when there is one. */
 export function localConfigPlugin(root) {
   return {

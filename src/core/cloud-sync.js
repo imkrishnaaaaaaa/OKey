@@ -252,14 +252,24 @@ export class CloudSync {
     if (remote?.salt && remote.salt !== local.salt) {
       throw new CloudError(OTHER_VAULT, 'VAULT_EXISTS');
     }
-    const remoteVersion = Number(remote?.recoveryVersion) || 1;
-    const believable = looksLikeWrap(remote?.wrappedRecovery, local.wrappedRecovery) && remoteVersion <= local.recoveryVersion + MAX_RECOVERY_JUMP;
-    if (remote?.wrappedRecovery && remoteVersion > local.recoveryVersion && !believable) {
-      // A wrap that is the wrong shape, or a version far ahead, would replace the one
-      // that opens this vault. Keep ours and put it back in the cloud above that version.
+    const remoteVersion = Number(remote?.recoveryVersion ?? 1);
+    if (remote?.wrappedRecovery && (!Number.isSafeInteger(remoteVersion) || remoteVersion < 1 || remoteVersion >= Number.MAX_SAFE_INTEGER)) {
+      throw new CloudError('Cloud recovery key version is invalid.', 'REMOTE');
+    }
+    const validShape = looksLikeWrap(remote?.wrappedRecovery, local.wrappedRecovery);
+    if (remote?.wrappedRecovery && remoteVersion > local.recoveryVersion && !validShape) {
+      // A wrap that is the wrong shape would replace the one that opens this vault.
+      // Keep ours and put it back in the cloud above that version using compare-and-set.
       await this.store.set({ [STORAGE_KEYS.RECOVERY_VERSION]: remoteVersion + 1 });
       local = await this._localMeta();
-      await this.cloud.pushMeta(uid, local);
+      try {
+        await this.cloud.pushMeta(uid, local, remote.updateTime ? { updateTime: remote.updateTime } : undefined);
+      } catch (e) {
+        if (e?.code !== 'CONFLICT' || retried) throw e;
+        return this._syncMeta(uid, true);
+      }
+    } else if (remote?.wrappedRecovery && remoteVersion > local.recoveryVersion + MAX_RECOVERY_JUMP) {
+      throw new CloudError('Cloud recovery key changed more than 10 times since this device last synced. Restore from your newest 24 words.', 'CONFLICT');
     } else if (remote?.wrappedRecovery && remoteVersion > local.recoveryVersion) {
       await this.store.set({
         [STORAGE_KEYS.WRAPPED_BY_RECOVERY]: remote.wrappedRecovery,

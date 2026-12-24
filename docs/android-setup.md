@@ -8,7 +8,7 @@ The app builds with Capacitor 9.2, Gradle 9.8.2 and Android API 37, and passes 1
 
 ## Build an APK for your own phone
 
-You need Node.js, JDK 21 and the Android SDK. `node scripts/setup-android.mjs` shows what is missing.
+You need Node.js 24 or newer (required by Capacitor CLI 9 for `cap sync android`), JDK 21 and the Android SDK. `node scripts/setup-android.mjs` shows what is missing.
 
 1. Run `npm ci`.
 2. Put your Firebase values in `src/lib/firebase-config.local.js`. Without them the app works, but only on the phone itself, with no sync.

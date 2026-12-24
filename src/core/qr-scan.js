@@ -33,8 +33,13 @@ export async function scanOtpQr(source, {
   let raw = '';
   if (typeof BarcodeDetectorCtor === 'function') {
     const detector = new BarcodeDetectorCtor({ formats: ['qr_code'] });
-    const codes = await detector.detect(isBlob ? await decodeBlob(source) : source);
-    raw = (codes || []).map((c) => c?.rawValue || '').find(isOtp) || '';
+    const bitmap = isBlob ? await decodeBlob(source) : null;
+    try {
+      const codes = await detector.detect(bitmap || source);
+      raw = (codes || []).map((c) => c?.rawValue || '').find(isOtp) || '';
+    } finally {
+      /** @type {any} */ (bitmap)?.close?.();
+    }
   }
   if (!raw && reader && isBlob) raw = await reader(source) || '';
   return otpFromQrText(raw);

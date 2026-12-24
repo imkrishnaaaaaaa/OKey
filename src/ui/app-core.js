@@ -12,7 +12,7 @@ export { touchSession, clearSession };
 export { setSessionBridge } from './session-neutral.js';
 import { firebaseReady, onAuthChanged, signOutUser, getCurrentUser } from '../lib/firebase.js';
 import { FIREBASE_CONFIG } from '../lib/firebase-config.js';
-import { h, clear, toast, buzz, closeModal, confirmModal, setClipboardPolicy, isModalOpen, avatarImage } from './kit.js';
+import { h, clear, toast, clearToast, buzz, closeModal, confirmModal, setClipboardPolicy, isModalOpen, avatarImage } from './kit.js';
 import { hashFor, viewFromHash } from './route.js';
 import { createIdleTimer } from './idle.js';
 import { I } from './icons.js';
@@ -22,6 +22,7 @@ import { renderVaultList, renderDetail, renderEdit, renderGenerator, renderSetti
 import { renderHealth } from '../extension/ui/views-health.js';
 import { renderDiagnostics } from '../extension/ui/views-diagnostics.js';
 import { recordSyncError } from '../core/diagnostics.js';
+import { disableBiometricUnlock } from '../core/biometric.js';
 
 let local = null; // set by attachCore()
 
@@ -64,21 +65,35 @@ export function applyTheme() {
 
 let settingsEdits = 0; // counts changes, so a pull that is already running can see it is out of date
 
+export async function saveLocalSettings(patch) {
+  settingsEdits++;
+  ctx.settings = sanitizeSettings(patch, ctx.settings);
+  await local.set({ [STORAGE_KEYS.SETTINGS]: ctx.settings });
+}
+
 export async function saveSettings(patch) {
   settingsEdits++;
   ctx.settings = sanitizeSettings(patch, ctx.settings);
-  // The mark stays until the cloud has the change. Without it, the next sync brings the old value back.
-  await local.set({ [STORAGE_KEYS.SETTINGS]: ctx.settings, ...(ctx.user ? { [STORAGE_KEYS.SETTINGS_PENDING]: `${Date.now()}-${settingsEdits}` } : {}) });
+  const uid = ctx.user?.uid;
+  // The mark stays until the cloud has the change. Tie it to the uid so another account never pushes it.
+  await local.set({
+    [STORAGE_KEYS.SETTINGS]: ctx.settings,
+    ...(uid ? { [STORAGE_KEYS.SETTINGS_PENDING]: { uid, mark: `${Date.now()}-${settingsEdits}` } } : {}),
+  });
+  if (uid) layout.onChange?.();
   pushPendingSettings().catch(() => {}); // the next sync tries again
 }
 
-async function pushPendingSettings() {
-  if (!ctx.user || !ctx.cloudSync) return;
-  const mark = async () => (await local.get(STORAGE_KEYS.SETTINGS_PENDING))[STORAGE_KEYS.SETTINGS_PENDING];
-  const pushing = await mark();
-  if (!pushing) return;
+async function pushPendingSettings(uid = ctx.user?.uid) {
+  if (!uid || !ctx.cloudSync || ctx.user?.uid !== uid) return;
+  const read = async () => (await local.get(STORAGE_KEYS.SETTINGS_PENDING))[STORAGE_KEYS.SETTINGS_PENDING];
+  const pending = await read();
+  if (!pending || typeof pending !== 'object' || pending.uid !== uid || !pending.mark) return;
   await ctx.cloudSync.pushSettings(ctx.settings);
-  if (await mark() === pushing) await local.remove(STORAGE_KEYS.SETTINGS_PENDING);
+  const latest = await read();
+  if (latest && latest.uid === pending.uid && latest.mark === pending.mark) {
+    await local.remove(STORAGE_KEYS.SETTINGS_PENDING);
+  }
 }
 
 /* ---------- view router ---------- */
@@ -145,6 +160,7 @@ async function leaveForm(leave) {
 
 /** Show a screen, and give it an address when routing is on. */
 export function setView(name, ...args) {
+  if (APP_VIEWS.has(name) && !ctx.vault?.isUnlocked()) return render('lock', []);
   // Locking never waits for an answer.
   if (unsaved?.() && APP_VIEWS.has(name)) { leaveForm(() => setView(name, ...args)); return; }
   if (layout.routing) {
@@ -171,21 +187,25 @@ export function relayout() {
 function moveForm() {
   const app = document.getElementById('app');
   const form = [...(split ? split.right : app).children];
+  const header = form.find((n) => n.classList?.contains('ok-header')) || form[0];
+  const footer = form.find((n) => n.classList?.contains('ok-footer'));
+  const body = form.filter((n) => n !== footer);
   if (layout.twoPane()) {
     buildSplit(app);
     clear(split.right);
-    split.right.append(...form);
+    split.right.append(...body);
     return;
   }
+  const winFooter = [...app.children].find((n) => n.classList?.contains('ok-footer')) || footer;
   split = null;
   document.body?.classList?.toggle('ok-has-split', false);
   clear(app);
-  app.append(...form);
-  const [header, , footer] = form;
-  if (footer?._sync) adoptFooter(footer);
+  app.append(...body);
+  if (winFooter) { app.append(winFooter); adoptFooter(winFooter); }
   // It was made for a wide window, where the list beside it needs no Back arrow.
-  if (![...header.children].some((n) => n.getAttribute?.('aria-label') === 'Back')) {
-    header.replaceChildren(h('button', { class: 'nb-icon-btn', 'aria-label': 'Back', html: I.back, onclick: () => setView('list') }), ...header.children);
+  if (header && ![...header.children].some((n) => n.getAttribute?.('aria-label') === 'Back')) {
+    const goBack = header._back || (() => setView('list'));
+    header.replaceChildren(h('button', { class: 'nb-icon-btn', 'aria-label': 'Back', html: I.back, onclick: goBack }), ...header.children);
   }
 }
 
@@ -281,12 +301,13 @@ export function trySync(reason = '') {
 }
 
 /** Our own unsent change goes first, then the cloud's copy comes in. */
-async function syncSettings() {
-  await pushPendingSettings();
+async function syncSettings(uid) {
+  await pushPendingSettings(uid);
+  if (ctx.user?.uid !== uid) return;
   const edits = settingsEdits;
   await ctx.cloudSync.pullSettings(ctx.settings, {
     apply: (merged) => {
-      if (edits !== settingsEdits) return; // changed while the pull was running
+      if (edits !== settingsEdits || ctx.user?.uid !== uid) return; // changed while the pull was running
       ctx.settings = merged;
       local.set({ [STORAGE_KEYS.SETTINGS]: merged });
       applyTheme();
@@ -296,22 +317,26 @@ async function syncSettings() {
 
 async function runSync(reason) {
   clearTimeout(syncTimer);
+  const uid = ctx.user?.uid;
   setSyncStatus('syncing');
   try {
     const result = await ctx.cloudSync.sync(ctx.vault);
+    if (ctx.user?.uid !== uid) return;
     const note = [];
     const n = result?.skipped?.length || 0;
     if (n) note.push(`${n} login${n === 1 ? '' : 's'} could not be synced`);
     // Settings are not worth failing the whole sync for, but say so.
-    await syncSettings().catch(() => note.push('settings could not be updated'));
+    await syncSettings(uid).catch(() => note.push('settings could not be updated'));
+    if (ctx.user?.uid !== uid) return;
     ctx.syncError = null;
     ctx.lastSyncAt = Date.now();
-    local.set({ [STORAGE_KEYS.LAST_SYNC_AT]: { uid: ctx.user?.uid, at: ctx.lastSyncAt } }).catch(() => {});
+    local.set({ [STORAGE_KEYS.LAST_SYNC_AT]: { uid, at: ctx.lastSyncAt } }).catch(() => {});
     ctx.syncNote = note.join(', ');
     setSyncStatus('ok');
     if (reason === 'manual') toast('Synced', 'success');
     if (currentView === 'list') refreshVaultList();
   } catch (e) {
+    if (ctx.user?.uid !== uid) return;
     ctx.syncError = { code: e.code || '', message: e.message || '' };
     ctx.syncNote = '';
     recordSyncError(local, !!ctx.settings.diagnosticsEnabled, e.code || 'SYNC_ERROR').catch(() => {});
@@ -345,11 +370,12 @@ export function shell({ active = '', title = null, back = null, actions = [] } =
     back && !layout.twoPane()
       ? h('button', { class: 'nb-icon-btn', 'aria-label': 'Back', html: I.back, onclick: back })
       : (back ? null : h('div', { class: 'ok-logo' }, h('span', { html: I.logo }), 'OKey')),
-    title ? h('div', { class: 'nb-spacer nb-col', style: { alignItems: 'flex-start' } },
-      h('span', { style: { fontFamily: 'var(--nb-font-display)', fontWeight: '700', fontSize: 'var(--nb-fs-lg)' }, text: title })) : h('div', { class: 'nb-spacer' }),
+    title ? h('div', { class: 'nb-spacer nb-col', style: { alignItems: 'flex-start', minWidth: '0' } },
+      h('span', { class: 'ok-header-title', style: { fontFamily: 'var(--nb-font-display)', fontWeight: '700', fontSize: 'var(--nb-fs-lg)' }, text: title })) : h('div', { class: 'nb-spacer' }),
     ...actions,
   );
   // The account chip lives on the vault home only — sub-screens are tight.
+  header._back = back;
   if (!title) header.append(acctChip);
 
   const dot = h('span', { class: 'ok-dot' });
@@ -392,6 +418,7 @@ export function syncLabel() {
 }
 
 let acctOpen = false;
+let closeAcctMenu = null;
 function buildAcctChip() {
   if (!ctx.user) {
     return h('button', {
@@ -424,8 +451,10 @@ function buildAcctChip() {
 }
 
 function openMenuShell(menu) {
+  closeAcctMenu?.();
   const close = () => {
     acctOpen = false;
+    if (closeAcctMenu === close) closeAcctMenu = null;
     document.removeEventListener('keydown', onKey, true);
     ov.remove();
   };
@@ -436,6 +465,7 @@ function openMenuShell(menu) {
     style: { position: 'fixed', inset: '0', zIndex: 900 },
     onclick: close,
   }, menu);
+  closeAcctMenu = close;
   document.addEventListener('keydown', onKey, true);
   document.body.append(ov);
   return { close };
@@ -452,18 +482,24 @@ export async function lockNow({ tell = true } = {}) {
   resetIdle.cancel();
   await clearSession();
   ctx.vault.lock();
+  closeAcctMenu?.();
+  clearToast();
   closeModal(); // a dialog opened while unlocked (export, import) must not outlive the lock
   resetVaultViewState();
   setView('lock');
 }
 
 /** Erase the local vault, session key and sync memory on this device (keeps Settings). */
-export async function eraseLocalVault() {
+export async function eraseLocalVault({ tell = true } = {}) {
+  if (tell) lockChannel?.postMessage('lock');
   resetIdle.cancel();
   await clearSession();
   ctx.vault.lock();
+  closeAcctMenu?.();
+  clearToast();
   closeModal();
   resetVaultViewState();
+  await disableBiometricUnlock(ctx.store).catch(() => {});
   await ctx.vault.forgetSyncState();
   const keys = [...Object.values(STORAGE_KEYS)];
   await ctx.store.remove(keys.filter((k) => k !== STORAGE_KEYS.SETTINGS));

@@ -19,12 +19,20 @@ class PinError extends Error {
 
 export const clearPinFailures = () => ctx.store.remove([STORAGE_KEYS.PIN_UI_FAILURES, STORAGE_KEYS.PIN_LOCKED_UNTIL]);
 
+let pinQueue = Promise.resolve();
+
 /**
  * @param {string} pin
  * @param {(pin: string) => Promise<void>} unlock throws DECRYPTION_FAILED for a wrong PIN
  * @throws {PinError} with the text to show. Other errors pass through.
  */
-export async function tryPin(pin, unlock) {
+export function tryPin(pin, unlock) {
+  const run = pinQueue.then(() => tryPinOnce(pin, unlock));
+  pinQueue = run.catch(() => {});
+  return run;
+}
+
+async function tryPinOnce(pin, unlock) {
   if (pin.length < 4) throw new PinError('Type all 4 digits of your PIN');
   const saved = await ctx.store.get([STORAGE_KEYS.PIN_UI_FAILURES, STORAGE_KEYS.PIN_LOCKED_UNTIL]);
   const left = (Number(saved[STORAGE_KEYS.PIN_LOCKED_UNTIL]) || 0) - Date.now();

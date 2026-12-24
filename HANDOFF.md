@@ -6,7 +6,7 @@ OKey is a zero-knowledge password and 2FA manager: a Chrome extension (MV3), a P
 
 - Status date: `2026-12-24`
 - Version: `2.3.0` (unified across `package.json`, `APP.VERSION` in `src/core/constants.js`, and `src/extension/manifest.json`)
-- Active branch: `krishna/new-release`. The last commit is `a8b6594` (2026-12-23). The work of 2026-12-24 described below is in the working tree and not committed.
+- Active branch: `krishna/new-release`. The last commit is `4ac9b80` (2026-12-24). Review fixes after `4ac9b80` are in the working tree and not committed.
 - Single task backlog, with the progress counts: [BACKLOG.md](BACKLOG.md)
 - Work laptop rule: nothing on this laptop may use an account, a key or a login over the network, and Krishna's own browser is not opened. On 2026-12-24 the tests used a separate test browser, a separate Android emulator and a fake Firebase on this laptop, with made-up accounts. Only packages and build tools were downloaded. `dist/` is built with the real Firebase settings, so load it only on the personal laptop.
 
@@ -161,7 +161,7 @@ The list is part 3 in [BACKLOG.md](BACKLOG.md), and the 45 findings of the code 
 - Added opt-in HIBP k-anonymity breach check (`src/core/breach-check.js`, `views-health.js`, CSP updates, `tests/breach-check.test.js`).
 - Added encrypted `passwordHistory` (max 10, Detail view collapsible reveal/copy, `tests/password-history.test.js`).
 - Fixed concurrent decrypt-vs-save tie-break bug in `Vault.mergeRemoteRecords` (snapshot `{ v, at, by }` before async decrypt).
-- Deleted 7 unreferenced assets (`assets/logo.svg`, `assets/okey-mark.svg`, `assets/okey-icon-tile.svg`, `assets/okey-icon-maskable.svg`, `assets/icon-192.png`, `assets/icon-512.png`, `assets/icon-512.webp`). Only `assets/okey-orb.svg` remains.
+- Deleted 7 unreferenced assets (`assets/logo.svg`, `assets/okey-mark.svg`, `assets/okey-icon-tile.svg`, `assets/okey-icon-maskable.svg`, `assets/icon-192.png`, `assets/icon-512.png`, `assets/icon-512.webp`). `assets/okey-orb.svg` and `assets/okey-app.svg` remain.
 
 ### Batch 3 (Remaining Offline Security & Milestone 3)
 - Upgraded `src/extension/content/split-otp.js` for 4 to 8 single-digit boxes wrapped in sibling divs (`tests/split-otp.test.js`).

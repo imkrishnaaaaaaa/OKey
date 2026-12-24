@@ -370,7 +370,10 @@ export function importOkeyBackup(jsonText) {
   if (!data || typeof data !== 'object' || data.format !== 'okey') {
     throw new ValidationError('This is not an OKey backup file');
   }
-  if (!Number.isInteger(data.version) || data.version > BACKUP_VERSION) {
+  if (!Number.isInteger(data.version) || data.version < 1) {
+    throw new ValidationError('This backup file is damaged (invalid version)');
+  }
+  if (data.version > BACKUP_VERSION) {
     throw new ValidationError('This backup was made by a newer version of OKey. Update OKey and try again');
   }
   const damaged = (what) => new ValidationError(`This backup file is damaged (missing ${what})`);
@@ -428,19 +431,24 @@ function exportTotp(e) {
 
 /** What each file type has no place for. Checked per item, so the user hears only about what they really have. */
 const LEFT_OUT = {
-  bitwarden: { attachments: (e) => e.attachments?.length, tags: (e) => e.tags?.length, 'address patterns': (e) => e.matchPatterns?.length },
+  bitwarden: {
+    attachments: (e) => e.attachments?.length, tags: (e) => e.tags?.length, 'address patterns': (e) => e.matchPatterns?.length,
+    'password history': (e) => e.passwordHistory?.length, nicknames: (e) => e.nickname, 'pinned state': (e) => e.isPinned,
+  },
   csv: {
     attachments: (e) => e.attachments?.length, 'card details': (e) => e.card, 'identity details': (e) => e.identity,
     'custom fields': (e) => e.customFields?.length, folders: (e) => e.folder, favorites: (e) => e.isFavorite, 'address patterns': (e) => e.matchPatterns?.length,
+    'password history': (e) => e.passwordHistory?.length, nicknames: (e) => e.nickname, 'pinned state': (e) => e.isPinned,
   },
 };
 
 /** @returns {{ items: number, what: string[] }} how many items lose something in this file, and what */
 export function notExported(entries, kind) {
+  const live = entries.filter((e) => !e.isDeleted);
   const parts = Object.entries(LEFT_OUT[kind]);
   return {
-    items: entries.filter((e) => parts.some(([, has]) => has(e))).length,
-    what: parts.filter(([, has]) => entries.some(has)).map(([name]) => name),
+    items: live.filter((e) => parts.some(([, has]) => has(e))).length,
+    what: parts.filter(([, has]) => live.some(has)).map(([name]) => name),
   };
 }
 

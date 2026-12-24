@@ -9,9 +9,8 @@ service cloud.firestore {
     // readable or writable by anyone, ever.
     match /users/{uid} {
       allow get: if isOwner(uid);
-      allow create: if isOwner(uid)
-        && request.resource.data.keys().hasOnly(['email', 'createdAt', 'displayName']);
-      allow update: if isOwner(uid);
+      allow create: if isOwner(uid) && validUserDoc(request.resource.data);
+      allow update: if isOwner(uid) && validUserDoc(request.resource.data);
       allow delete: if isOwner(uid);
 
       // vault holds the meta and settings docs. The PIN wrap (wrappedMaster)
@@ -44,12 +43,29 @@ service cloud.firestore {
       }
     }
 
+    function validUserDoc(d) {
+      return d.keys().hasOnly(['email', 'createdAt', 'displayName'])
+        && d.get('email', '') is string && d.get('email', '').size() <= 256
+        && d.get('createdAt', '') is string && d.get('createdAt', '').size() <= 64
+        && d.get('displayName', '') is string && d.get('displayName', '').size() <= 160;
+    }
+
     function validVaultDoc(uid, docId) {
       return isOwner(uid)
         && docId in ['meta', 'settings']
         && !request.resource.data.keys().hasAny(['wrappedMaster'])
         && request.resource.data.keys().size() <= 60
-        && (docId != 'meta' || validMeta(request.resource.data));
+        && (docId != 'meta' || validMeta(request.resource.data))
+        && (docId != 'settings' || validSettings(request.resource.data));
+    }
+
+    function validSettings(d) {
+      return d.get('theme', '') is string && d.get('theme', '').size() <= 32
+        && d.get('passwordGeneratorDefaultsRaw', '') is string && d.get('passwordGeneratorDefaultsRaw', '').size() <= 512
+        && d.get('updatedAt', '') is string && d.get('updatedAt', '').size() <= 64
+        && d.get('autoLockTimeout', 0) is int
+        && d.get('clipboardClearTimeout', 0) is int
+        && d.get('syncIntervalMinutes', 0) is int;
     }
 
     // The fields pushMeta writes, with room to spare. Keys only, never the PIN wrap.
@@ -58,7 +74,9 @@ service cloud.firestore {
         && d.salt is string && d.salt.size() <= 256
         && d.get('kdfParamsRaw', '') is string && d.get('kdfParamsRaw', '').size() <= 1024
         && d.get('wrappedRecovery', '') is string && d.get('wrappedRecovery', '').size() <= 4096
-        && d.get('recoveryVersion', 1) is int;
+        && d.get('recoveryVersion', 1) is int
+        && d.get('formatVersion', 2) is int
+        && d.get('updatedAt', '') is string && d.get('updatedAt', '').size() <= 64;
     }
 
     function validEntry(entryId) {

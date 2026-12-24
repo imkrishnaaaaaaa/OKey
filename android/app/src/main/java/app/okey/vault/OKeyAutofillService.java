@@ -25,7 +25,12 @@ public class OKeyAutofillService extends AutofillService {
 
     @Override
     public void onFillRequest(FillRequest request, CancellationSignal cancel, FillCallback callback) {
-        AssistStructure screen = request.getFillContexts().get(request.getFillContexts().size() - 1).getStructure();
+        java.util.List<android.service.autofill.FillContext> contexts = request.getFillContexts();
+        if (contexts == null || contexts.isEmpty()) {
+            callback.onSuccess(null);
+            return;
+        }
+        AssistStructure screen = contexts.get(contexts.size() - 1).getStructure();
         LoginForm form = LoginForm.read(this, screen);
         if (form == null) {
             callback.onSuccess(null);

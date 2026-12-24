@@ -96,7 +96,7 @@ Checked with unit tests at first. Part 3 then ran it in a test browser and on an
 - [x] 7. A new icon set with one line weight, icons in Settings, and calm letter tiles.
 - [x] 8. New motion: the orb is a dial that opens, screens move in the direction you go, nothing loops while idle. 60 pictures a second with the processor slowed 4 times.
 - [x] 9. A new app icon for the extension, the web app and Android, drawn by `scripts/render-icons.mjs`.
-- [ ] 10. Findings of [review.md](review.md): 41 of 45 are fixed and wait for the reviewer. N15, N16, S2 (language functions) and S13 need a decision or an upload, see "Decisions that are open" in [HANDOFF.md](HANDOFF.md).
+- [ ] 10. Findings of [review.md](review.md): 41 of 45 are verified (2026-12-24). N15, N16, S2 (language functions) and S13 need a decision or an upload, see "Decisions that are open" in [HANDOFF.md](HANDOFF.md).
 
 Known limit: OKey does not offer to save a new login that you type in another Android app.
 
@@ -106,7 +106,7 @@ Known limit: OKey does not offer to save a new login that you type in another An
 
 - **Single version number:** Picked `2.3.0` over `1.0.0`. Why: `src/core/constants.js` (`APP.VERSION`) was already at `2.3.0` and the product is OKey 2.x. `package.json`, `src/extension/manifest.json`, and `APP.VERSION` now match, guarded by `tests/version-sync.test.js`.
 - **Vault health entry point:** Placed Vault health inside `Settings > Security` (showing live issue count) over adding a sixth icon button to the main list header. Why: the extension popup is 420 px wide and already holds logo, add, generator, settings, and account chip. A sixth button would crowd it.
-- **Split OTP grouping:** `src/extension/content/split-otp.js` matches 4 to 8 contiguous empty single-digit boxes that share the same `parentElement`. Why: this avoids grabbing unrelated 1-character inputs on a page. Upgrade only if a real site wraps each digit box in its own container div.
+- **Split OTP grouping:** `src/extension/content/split-otp.js` matches 4 to 8 contiguous empty single-digit boxes sharing a `parentElement`, or wrapped in individual sibling divs.
 - **Rekey cloud strategy:** `CloudSync.rekeyCloud()` deletes `vault/meta`, recreates it with `mustNotExist: true`, pushes every re-encrypted record, and resets the sync cursor to `SYNC_EPOCH`. Why: `firestore.rules` refuses changing `salt` on an in-place update so a stale device cannot hijack a vault.
 - **Account deletion safety order:** `reauthenticateUser()` runs first, then `CloudSync.deleteAccount()` (entries, settings, meta, user doc), then `deleteAuthUser()`, then local wipe. Why: if re-authentication fails or is cancelled, zero cloud or local data is lost. Google re-authentication inside the extension popup is blocked by MV3 CSP, so Google users are directed to the PWA for deletion.
 - **Security email placeholder:** `SECURITY.md` uses `[REPLACE_WITH_SECURITY_EMAIL]` instead of inventing an email address.
@@ -165,7 +165,7 @@ Known limit: OKey does not offer to save a new login that you type in another An
 
 - [ ] **Cloudflare Pages deploy:** Guide ready (`docs/cloudflare-pages.md`). Still open: deploy `dist/pwa` (`okey.pages.dev`) and verify `_headers` in live response headers.
 - [x] **Store-grade manifest screenshots:** Add real desktop/mobile `screenshots` to `src/pwa/manifest.webmanifest`. Everything else in it is done. **Done 2026-12-24:** three pictures in `src/pwa/icons/`.
-- [x] **Capacitor Android scaffold:** Installed `@capacitor/core`, `@capacitor/app`, `@capacitor/cli`, and `@capacitor/android`; ran `node scripts/setup-android.mjs --init`; added `okey://` deep-link intent filter and `android:allowBackup="false"` in `android/app/src/main/AndroidManifest.xml`; set `versionName "2.3.0"`; switched wrapper to cached `gradle-8.14.3-bin.zip`; built debug APK (`android/app/build/outputs/apk/debug/app-debug.apk`, 5.4 MB).
+- [x] **Capacitor Android scaffold:** Installed `@capacitor/core`, `@capacitor/app`, `@capacitor/cli`, and `@capacitor/android`; ran `node scripts/setup-android.mjs --init`; added `okey://` deep-link intent filter and `android:allowBackup="false"` in `android/app/src/main/AndroidManifest.xml`; set `versionName "2.3.0"`; upgraded to Capacitor 9.2 and Gradle 9.8.2; built debug APK (`android/app/build/outputs/apk/debug/app-debug.apk`).
 - [ ] **Signed APK and AAB:** Both build, tested with a throwaway key, and the app passes 10 tests on an Android 16 emulator. Still open: your own signing key ([docs/android-setup.md](docs/android-setup.md)) and a test on a real phone ([HANDOFF.md](HANDOFF.md) section B).
 - [x] **Native secure storage and biometrics:** `OKeyNativePlugin.java` seals the vault key with an Android Keystore key that works only after a strong fingerprint or face check (Android 11 and newer, older phones keep the PIN). The check on a real phone is part of the sideload test below.
 - [ ] **Store documents and assets:** Drafts written (`LICENSE`, `docs/privacy.md`, `docs/terms.md`). The pictures are in `docs/store/`. Still open: replace the placeholders.

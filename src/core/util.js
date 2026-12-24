@@ -27,6 +27,7 @@ export function deepClone(obj) {
 export function formatTimeAgo(isoString, nowMs = Date.now()) {
   if (!isoString || isoString.startsWith('1970-01-01')) return 'Never';
   const diff = nowMs - new Date(isoString).getTime();
+  if (!Number.isFinite(diff)) return 'Never';
   const m = Math.floor(diff / 60000);
   if (m < 1) return 'just now';
   if (m < 60) return `${m}m ago`;

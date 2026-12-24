@@ -179,6 +179,17 @@ export function sanitizeCustomFields(fields) {
 
 const count = (n) => n.toLocaleString('en-US');
 
+/** @type {Record<string, [string, number]>} */
+const CARD_LIMITS = {
+  holder: ['Card holder', 120], number: ['Card number', 32], expMonth: ['Expiry month', 2],
+  expYear: ['Expiry year', 4], cvv: ['CVV', 4], pin: ['Card PIN', 12],
+};
+/** @type {Record<string, [string, number]>} */
+const IDENTITY_LIMITS = {
+  fullName: ['Full name', 160], email: ['Identity email', 200], phone: ['Phone', 40],
+  address: ['Address', 300], city: ['City', 100], postalCode: ['Postal code', 24], country: ['Country', 80],
+};
+
 /**
  * What the user typed or imported and would lose, or '' when all of it fits. Records from the
  * cloud are not asked: they are cut, because refusing one would stop the whole sync.
@@ -188,9 +199,30 @@ export function tooLong(data) {
   for (const [key, [label, max]] of Object.entries(LIMITS)) {
     if (isString(data[key]) && data[key].length > max) return `${label} can hold at most ${count(max)} characters. This has ${count(data[key].length)}.`;
   }
+  if (data.card && typeof data.card === 'object') {
+    for (const [key, [label, max]] of Object.entries(CARD_LIMITS)) {
+      if (isString(data.card[key]) && data.card[key].length > max) return `${label} can hold at most ${count(max)} characters. This has ${count(data.card[key].length)}.`;
+    }
+  }
+  if (data.identity && typeof data.identity === 'object') {
+    for (const [key, [label, max]] of Object.entries(IDENTITY_LIMITS)) {
+      if (isString(data.identity[key]) && data.identity[key].length > max) return `${label} can hold at most ${count(max)} characters. This has ${count(data.identity[key].length)}.`;
+    }
+  }
+  const tags = Array.isArray(data.tags) ? data.tags : [];
+  if (tags.length > 30) return `A login can have at most 30 tags. This has ${tags.length}.`;
+  for (const t of tags) {
+    if (isString(t) && t.length > 50) return `Each tag can hold at most 50 characters. This has ${count(t.length)}.`;
+  }
+  const patterns = Array.isArray(data.matchPatterns) ? data.matchPatterns : [];
+  if (patterns.length > 20) return `A login can have at most 20 address patterns. This has ${patterns.length}.`;
+  for (const p of patterns) {
+    if (isString(p) && p.length > 300) return `Each address pattern can hold at most 300 characters. This has ${count(p.length)}.`;
+  }
   const fields = Array.isArray(data.customFields) ? data.customFields : [];
   if (fields.length > MAX_CUSTOM_FIELDS) return `A login can have at most ${MAX_CUSTOM_FIELDS} custom fields. This has ${fields.length}.`;
   for (const f of fields) {
+    if (isString(f?.label) && f.label.length > 200) return `A custom field label can hold at most 200 characters. This has ${count(f.label.length)}.`;
     if (isString(f?.value) && f.value.length > 10_000) return `The custom field "${String(f.label).slice(0, 40)}" can hold at most 10,000 characters. This has ${count(f.value.length)}.`;
   }
   return '';
@@ -219,7 +251,7 @@ export function validateEntry(entry) {
   if (entry.entryType === ENTRY_TYPES.CARD && !entry.card?.number && !entry.siteName && !entry.nickname) {
     throw new ValidationError('Card entries require a card number or title');
   }
-  if (entry.entryType === ENTRY_TYPES.IDENTITY && !entry.identity?.fullName && !entry.identity?.email && !entry.siteName) {
+  if (entry.entryType === ENTRY_TYPES.IDENTITY && !entry.identity?.fullName && !entry.identity?.email && !entry.siteName && !entry.nickname) {
     throw new ValidationError('Identity entries require a name, email, or title');
   }
   return true;

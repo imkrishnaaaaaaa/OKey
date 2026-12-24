@@ -45,6 +45,14 @@ let device;
 /** @type {import('playwright').Page} */
 let page;
 const webPage = async () => (await device.webView({ pkg: PKG })).page();
+async function ensurePage() {
+  if (!page || page.isClosed()) {
+    await until(() => device.webViews().some((v) => v.pkg() === PKG), 'OKey WebView', 15_000);
+    page = await webPage();
+    page.setDefaultTimeout(10_000);
+  }
+  return page;
+}
 
 before(async () => {
   try { adb('uninstall', PKG); } catch { /* it was not installed */ }
@@ -93,14 +101,17 @@ test('email account: the vault reaches the fake cloud', async () => {
 });
 
 test('a backup is saved through "Save as" with the right name, and a cancel is not called saved', async () => {
+  await ensurePage();
   await page.getByRole('button', { name: 'Encrypted .json' }).click();
   await seen(/okey-backup\.json$/);
-  sh('input keyevent BACK'); await wait(500);
-  if (!front().startsWith(PKG)) sh('input keyevent BACK');
+  sh('input keyevent BACK');
+  await until(() => front().startsWith(PKG), 'back in OKey', 8_000).catch(() => { sh('input keyevent BACK'); });
   await until(() => front().startsWith(PKG), 'back in OKey');
+  await ensurePage();
   assert.equal(await page.getByText('Encrypted backup saved').count(), 0);
   await page.getByRole('button', { name: 'Encrypted .json' }).click();
   await tap(/^save$/i);
+  await ensurePage();
   await page.getByText('Encrypted backup saved').waitFor();
   const files = sh('find /sdcard/ -name "okey-backup*" 2>/dev/null').split('\n');
   assert.equal(path.basename(files.at(-1)), 'okey-backup.json');
@@ -108,6 +119,7 @@ test('a backup is saved through "Save as" with the right name, and a cancel is n
 });
 
 test('Back: closes a dialog, then goes to the list, then leaves the app without closing it', async () => {
+  await ensurePage();
   await page.getByRole('button', { name: 'Bitwarden / CSV' }).click();
   await page.getByRole('dialog').waitFor();
   sh('input keyevent BACK');
@@ -118,10 +130,12 @@ test('Back: closes a dialog, then goes to the list, then leaves the app without 
   sh('input keyevent BACK');
   await until(() => !front().startsWith(PKG), 'the home screen');
   sh(`am start -n ${PKG}/.MainActivity`);
+  await ensurePage();
   await page.getByLabel('Search vault').waitFor();
 });
 
 test('a copied password is cleared by the phone, also while another app is in front', async () => {
+  await ensurePage();
   await page.getByRole('button', { name: 'GitHub, ' }).click();
   await page.evaluate(() => window.Capacitor.Plugins.OKeyNative.copySecret({ text: 'gh-pass-1', clearAfterSeconds: 4 }));
   const clip = () => sh('dumpsys clipboard');
@@ -130,15 +144,19 @@ test('a copied password is cleared by the phone, also while another app is in fr
   await wait(6000);
   sh(`am start -n ${PKG}/.MainActivity`);
   await wait(800);
+  await ensurePage();
   assert.equal(await page.evaluate(() => navigator.clipboard.readText().catch(() => 'refused')).then((t) => t.includes('gh-pass-1')), false);
 });
 
 test('screenshots of OKey are black', async () => {
-  const flags = sh('dumpsys window windows').split('Window #').find((w) => w.includes(`${PKG}/${PKG}.MainActivity`));
+  sh(`am start -n ${PKG}/.MainActivity`);
+  await wait(500);
+  const flags = sh('dumpsys window windows').split('Window #').find((w) => w.includes(`${PKG}/${PKG}.MainActivity`)) || '';
   assert.match(flags, /SECURE/);
 });
 
 test('an okey:// link opens its screen, also when the app was locked', async () => {
+  await ensurePage();
   sh(`am start -a android.intent.action.VIEW -d okey://generator ${PKG}`);
   await page.getByText('Generator').first().waitFor();
   await page.getByLabel('Lock vault').click();
@@ -157,7 +175,8 @@ const pickerPage = async () => (await until(async () => {
 }, 'the OKey screen over the other app'));
 
 test('filling in another app: pick a login once, and next time it is offered for that app', { timeout: 90_000 }, async () => {
-  adb('install', '-r', process.env.OKEY_LOGIN_APK);
+  try { adb('uninstall', 'com.example.login'); } catch { /* not installed */ }
+  adb('install', process.env.OKEY_LOGIN_APK);
   sh(`settings put secure autofill_service ${PKG}/.OKeyAutofillService`);
   await until(() => page.evaluate(() => window.Capacitor.Plugins.OKeyNative.autofillStatus().then((x) => x.enabled)), 'OKey sees that it is the autofill service');
   // The second time the user name box has the type of a password box (N21 in review.md).
@@ -186,10 +205,16 @@ test('filling in another app: pick a login once, and next time it is offered for
 /** Set up a screen lock and one finger the way a user does. The emulator has a fake sensor. */
 async function enrolFinger() {
   if (/count.*[1-9]|"count":[1-9]/.test(sh('dumpsys fingerprint').match(/"prints":\[[^\]]*\]/)?.[0] || '')) return;
-  sh('locksettings set-pin 1111');
+  try { sh('locksettings set-pin 1111'); } catch { /* PIN 1111 may already be set */ }
   sh('am start -a android.settings.FINGERPRINT_ENROLL');
-  await seen(/PIN|fingerprint/i);
-  sh('input text 1111'); sh('input keyevent ENTER');
+  await until(() => /ConfirmLockPassword|FingerprintEnroll/i.test(front()), 'PIN or fingerprint screen', 15_000);
+  await wait(1500);
+  if (/ConfirmLockPassword/i.test(front())) {
+    const pinArea = nodes().find((n) => /PIN area/i.test(n['content-desc'] || ''));
+    if (pinArea) { sh(`input tap ${pinArea.x} ${pinArea.y}`); await wait(300); }
+    for (const d of '1111') { sh(`input keyevent ${7 + Number(d)}`); await wait(120); }
+    sh('input keyevent ENTER');
+  }
   await until(async () => {
     const all = nodes();
     if (all.some((n) => /^(done|fingerprint added)/i.test(n.text))) return true;

@@ -101,9 +101,9 @@ export async function getCachedDek({ touch = true } = {}) {
   if (!s[K.DEK]) return null;
 
   const now = Date.now();
-  const exp = s[K.EXPIRY] || 0;
+  const exp = Number(s[K.EXPIRY]);
 
-  if (exp && now >= exp) {
+  if (!Number.isFinite(exp) || exp <= 0 || now >= exp) {
     await clearSession();
     return null;
   }
@@ -127,9 +127,9 @@ export async function checkAndClearSessionIfExpired() {
   if (!s[K.DEK]) return true;
 
   const now = Date.now();
-  const exp = s[K.EXPIRY] || 0;
+  const exp = Number(s[K.EXPIRY]);
 
-  if (now >= exp) {
+  if (!Number.isFinite(exp) || exp <= 0 || now >= exp) {
     await clearSession();
     return true;
   }

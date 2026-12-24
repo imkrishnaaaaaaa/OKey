@@ -62,9 +62,11 @@ class LoginForm {
 
     /** @return null when there is nothing to fill in */
     static LoginForm read(Context context, AssistStructure screen) {
+        if (screen == null || screen.getActivityComponent() == null) return null;
+        String pkg = screen.getActivityComponent().getPackageName();
+        if (pkg == null || pkg.equals(context.getPackageName())) return null;
         LoginForm form = new LoginForm();
-        form.packageName = screen.getActivityComponent().getPackageName();
-        if (form.packageName.equals(context.getPackageName())) return null;
+        form.packageName = pkg;
 
         List<Box> boxes = new ArrayList<>();
         String[] schemes = { "" };
@@ -221,6 +223,7 @@ class LoginForm {
         Signature[] signers;
         if (Build.VERSION.SDK_INT >= 28) {
             PackageInfo info = packages.getPackageInfo(name, PackageManager.GET_SIGNING_CERTIFICATES);
+            if (info.signingInfo == null) return "";
             signers = info.signingInfo.getApkContentsSigners();
         } else {
             signers = packages.getPackageInfo(name, PackageManager.GET_SIGNATURES).signatures;

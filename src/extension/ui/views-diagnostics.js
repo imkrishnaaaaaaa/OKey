@@ -32,7 +32,7 @@ export function renderDiagnostics(c, root) {
     h('div', { class: 'ok-group glass' }, toggle),
     statsWrap,
     h('button', {
-      class: 'nb-btn nb-btn-ghost nb-btn-block',
+      class: 'nb-btn nb-btn-glass nb-btn-block',
       text: t('diagnostics.clear'),
       onclick: async () => {
         await clearDiagnosticsLog(ctx.store);
@@ -60,7 +60,7 @@ export function renderDiagnostics(c, root) {
       [t('diagnostics.version'), snap.appVersion],
       [t('diagnostics.entries'), String(snap.entryCount)],
       [t('diagnostics.lastSyncError'), snap.lastSyncErrorCode || t('diagnostics.none')],
-      [t('diagnostics.cacheSize'), `${formatBytes(snap.faviconCacheBytes + snap.breachCacheBytes)} (vault ${formatBytes(snap.vaultBytes)})`],
+      [t('diagnostics.cacheSize'), `${formatBytes(snap.breachCacheBytes)} (vault ${formatBytes(snap.vaultBytes)})`],
     ];
     for (const [label, value] of rows) {
       statsWrap.append(h('div', { class: 'ok-setting-row' },

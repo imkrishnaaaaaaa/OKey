@@ -16,7 +16,7 @@ const NUMERIC_RANGES = {
   syncIntervalMinutes: [SYNC.MIN_INTERVAL_MINUTES, SYNC.MAX_INTERVAL_MINUTES],
 };
 
-const BOOLEAN_KEYS = ['biometricEnabled', 'breachCheckEnabled', 'diagnosticsEnabled', 'autoSubmitEnabled', 'autoFillSingleMatch'];
+const BOOLEAN_KEYS = ['biometricEnabled', 'breachCheckEnabled', 'diagnosticsEnabled', 'autoSubmitEnabled', 'autoFillSingleMatch', 'faviconsEnabled'];
 const NUMBER_KEYS = Object.keys(NUMERIC_RANGES);
 const THEMES = ['system', 'dark', 'light'];
 
@@ -67,7 +67,7 @@ export function mergeRemoteSettings(local, remote) {
  * Settings that decide whether OKey fills or submits a page without being asked stay on
  * this device. Someone with write access to the cloud copy must not be able to turn them on.
  */
-const DEVICE_ONLY = ['biometricEnabled', 'autoSubmitEnabled', 'autoFillSingleMatch', 'breachCheckEnabled', 'diagnosticsEnabled'];
+const DEVICE_ONLY = ['biometricEnabled', 'autoSubmitEnabled', 'autoFillSingleMatch', 'breachCheckEnabled', 'diagnosticsEnabled', 'faviconsEnabled'];
 export function stripDeviceOnly(settings) {
   if (!settings || typeof settings !== 'object') return settings;
   const out = { ...settings };

@@ -11,6 +11,7 @@ import { recoveryReveal } from '../../ui/recovery-ui.js';
 import { recoveryCheckDue } from '../../core/recovery-check.js';
 import { generateTOTP, isValidTotpSecret, totpOptions, pickTotpParams, parseTotpInput, DEFAULT_TOTP_PARAMS } from '../../core/totp.js';
 import { formatTimeAgo } from '../../core/util.js';
+import { faviconKey, isSafeFaviconDataUrl, readFaviconCache, clearFaviconCache } from '../../core/favicons.js';
 import { analyzeVaultHealth } from '../../core/vault-health.js';
 import { isBiometricSupported, hasBiometricUnlock, enableBiometricUnlock, disableBiometricUnlock } from '../../core/biometric.js';
 import { isQrScanSupported, otpFromQrText, scanOtpQr } from '../../core/qr-scan.js';
@@ -18,12 +19,12 @@ import { t } from '../../core/i18n.js';
 import * as IE from '../../core/import-export.js';
 import { saveFile } from '../../ui/save-file.js';
 import { nativePlugin } from '../../core/native.js';
-import { firebaseReady, googleSignInReady, signInGoogle, signInEmail, signUpEmail } from '../../lib/firebase.js';
+import { firebaseReady, googleSignInReady, signInGoogle, signInEmail, signUpEmail, signOutUser } from '../../lib/firebase.js';
 import { isExtensionContext } from '../../lib/google-auth.js';
 import { h, clear, toast, buzz, openModal, confirmModal, copyValue, pinInput,
          dropdown, switchRow, segmented, strengthMeter, avatarImage, timeAgo } from '../../ui/kit.js';
 import { I } from '../../ui/icons.js';
-import { setView, guardLeaving, saveSettings, trySync, scheduleSync,
+import { setView, guardLeaving, saveSettings, saveLocalSettings, trySync, scheduleSync,
          syncLabel, eraseLocalVault, rerender, ctx, shell, isWebApp } from '../../ui/app-core.js';
 import { cacheDek } from '../../ui/session-neutral.js';
 import { checkPin, showPinError } from '../../ui/pin-gate.js';
@@ -34,6 +35,7 @@ let recoveryReminderDismissed = false; // "Not now" lasts until the next lock
 let currentTab = 'all';
 let selected = new Set();
 let selectMode = false;
+let faviconCache = {};
 
 /** Called when the vault locks: forget the list screen's selection and stop the code ticker. */
 export function resetVaultViewState() {
@@ -42,6 +44,7 @@ export function resetVaultViewState() {
   totpTimer = null;
   selected = new Set();
   selectMode = false;
+  faviconCache = {};
   repaintList = null; // its closures hold the decrypted logins
 }
 
@@ -52,7 +55,14 @@ function getEntry(id) { return ctx.vault.getEntry(id); }
 /* ---------- shared atoms ---------- */
 function avatar(entry, hue) {
   const letter = initialLetter(entry);
-  return h('div', { class: 'nb-avatar', style: { '--av-hue': String(hue) } }, h('span', { text: letter }));
+  const key = settings().faviconsEnabled && entry.domain ? faviconKey(entry.domain) : '';
+  const src = key && isSafeFaviconDataUrl(faviconCache[key]) ? faviconCache[key] : '';
+  const box = h('div', { class: 'nb-avatar', style: { '--av-hue': String(hue) } }, h('span', { text: letter }));
+  if (!src) return box;
+  const img = h('img', { src, alt: '', referrerpolicy: 'no-referrer' });
+  img.addEventListener('error', () => box.replaceChildren(h('span', { text: letter })));
+  box.replaceChildren(img);
+  return box;
 }
 function initialLetter(e) {
   const s2 = e.nickname || e.siteName || (e.domain || '').replace(/^www\./, '') || '?';
@@ -192,8 +202,12 @@ export function renderVaultList(c, root) {
     }
 
     /* current-site matches pinned on top */
-    const siteMatches = await chromeQueryMatches(items);
+    const [siteMatches, nextIcons] = await Promise.all([
+      chromeQueryMatches(items),
+      settings().faviconsEnabled ? readFaviconCache(local()).catch(() => ({})) : Promise.resolve({}),
+    ]);
     if (!isCurrent()) return; // a newer search is already painting
+    faviconCache = nextIcons;
     clear(listEl);
     if (siteMatches.list.length) {
       listEl.append(h('div', { class: 'ok-group-title', text: 'For ' + siteMatches.siteLabel }));
@@ -505,7 +519,7 @@ export function renderDetail(c, root, id) {
   if (e.passwordHistory?.length) {
     const rows = e.passwordHistory.flatMap((item) => secretField('Old password', item.password, { title: `Changed ${formatTimeAgo(item.changedAt)}` }));
     fields.append(h('details', { style: { marginTop: '8px' } },
-      h('summary', { class: 'nb-btn nb-btn-ghost nb-btn-block', text: `Password history (${e.passwordHistory.length})` }),
+      h('summary', { class: 'nb-btn nb-btn-glass nb-btn-block ok-disclosure', text: `Password history (${e.passwordHistory.length})` }),
       ...rows));
   }
   fields.append(h('p', { class: 'nb-dim', style: { fontSize: 'var(--nb-fs-xs)', margin: '10px 4px' },
@@ -540,7 +554,7 @@ export function renderDetail(c, root, id) {
   // The main action sits above the footer, and the footer is always last.
   root.append(header,
     h('main', { class: 'ok-body' }, fields),
-    h('div', { style: { position: 'relative', zIndex: 5, padding: '4px 16px 10px' } },
+    h('div', { class: 'ok-detail-cta', style: { position: 'relative', zIndex: 5, padding: '4px 16px 10px' } },
       h('button', { class: 'nb-btn nb-btn-glass nb-btn-block', text: 'Edit item',
         onclick: () => setView('edit', id) })),
     footer);
@@ -672,7 +686,7 @@ export function renderEdit(c, root, id) {
     } })
     : null;
   const qrBtn = isQrScanSupported()
-    ? h('button', { type: 'button', class: 'nb-btn nb-btn-ghost nb-btn-sm', text: t('qr.scanImage'), onclick: () => qrInput.click() })
+    ? h('button', { type: 'button', class: 'nb-btn nb-btn-glass nb-btn-sm', text: t('qr.scanImage'), onclick: () => qrInput.click() })
     : null;
   loginSection.append(domain.el, username.el, fieldWrap('Password', pw, [eye, gen]), meter.el, h('div', { style: { height: '14px' } }), totp.el, ...(cameraBtn ? [cameraBtn] : []), ...(qrBtn ? [qrInput, qrBtn] : []));
 
@@ -721,7 +735,7 @@ export function renderEdit(c, root, id) {
 
   const moreOpen = !!(e.notes || (e.tags || []).length || (e.matchPatterns || []).length || (e.customFields || []).length || currentAttachments.length);
   const details = h('details', { open: moreOpen },
-    h('summary', { class: 'nb-btn nb-btn-ghost nb-btn-block', style: { marginBottom: '12px' }, text: 'More options' }),
+    h('summary', { class: 'nb-btn nb-btn-glass nb-btn-block ok-disclosure', style: { marginBottom: '12px' }, text: 'More options' }),
     labeledField('Notes', notes),
     labeledField('Tags', tagsIn),
     labeledField('Folder', folderDd.el, newFolder),
@@ -817,6 +831,9 @@ export function renderEdit(c, root, id) {
     try {
       if (editing) await ctx.vault.updateEntry(id, data);
       else await ctx.vault.addEntry(data);
+      if (isLogin && data.domain && settings().faviconsEnabled && typeof chrome !== 'undefined' && chrome.runtime?.sendMessage) {
+        Promise.resolve(chrome.runtime.sendMessage({ type: 'GET_CURRENT_SITE', captureFor: data.domain })).catch(() => {});
+      }
       saved = true;
       buzz([10, 20, 10]);
       toast(editing ? 'Saved' : 'Added to vault', 'success');
@@ -881,9 +898,19 @@ function filledParts(e) {
 const joinWords = (list) => (list.length < 2 ? list.join('') : `${list.slice(0, -1).join(', ')} and ${list[list.length - 1]}`);
 
 function customRow(cf = { label: '', value: '', hidden: false }) {
+  const valInput = h('input', { class: 'nb-input', type: cf.hidden ? 'password' : 'text', placeholder: 'Value', 'aria-label': cf.label ? `Value of ${cf.label}` : 'Field value', autocomplete: 'off', value: cf.value || '', style: { minHeight: '40px', flex: '1' } });
+  const eyeBtn = cf.hidden ? iconBtn(I.eye, 'Show value', (ev) => {
+    const showing = valInput.type === 'text';
+    valInput.type = showing ? 'password' : 'text';
+    const nextLabel = showing ? 'Show value' : 'Hide value';
+    ev.currentTarget.setAttribute('aria-label', nextLabel);
+    ev.currentTarget.setAttribute('title', nextLabel);
+    ev.currentTarget.innerHTML = showing ? I.eye : I.eyeOff;
+  }) : null;
   return h('div', { class: 'ok-cf-row nb-row', style: { gap: '6px', marginBottom: '6px', flexWrap: 'wrap' }, 'data-hidden': cf.hidden ? '1' : null },
     h('input', { class: 'nb-input', placeholder: 'Label', 'aria-label': 'Field label', value: cf.label || '', style: { minHeight: '40px', flex: '1' } }),
-    h('input', { class: 'nb-input', type: cf.hidden ? 'password' : 'text', placeholder: 'Value', 'aria-label': cf.label ? `Value of ${cf.label}` : 'Field value', autocomplete: 'off', value: cf.value || '', style: { minHeight: '40px', flex: '1' } }),
+    valInput,
+    eyeBtn,
     iconBtn(I.trash, 'Remove', (ev) => ev.currentTarget.parentElement.remove()));
 }
 function floatInput(label, value, ph, extra = {}) {
@@ -942,7 +969,7 @@ export function renderGenerator(c, root) {
   const out = h('div', { class: 'ok-gen-output glass nb-mono' });
   const meter = strengthMeter();
   const startingLength = Math.min(64, Math.max(8, Number(settings().passwordGeneratorDefaults.length) || 20));
-  const len = h('input', { type: 'range', class: 'nb-range', min: '8', max: '64', value: String(startingLength) });
+  const len = h('input', { type: 'range', class: 'nb-range', min: '8', max: '64', 'aria-label': 'Password length slider', value: String(startingLength) });
   const lenNum = h('input', { type: 'number', class: 'nb-input ok-len-num', min: '8', max: '64', step: '1', inputmode: 'numeric', 'aria-label': 'Password length', value: String(startingLength) });
   const opts = { ...{ uppercase: true, lowercase: true, numbers: true, symbols: true }, ...(settings().passwordGeneratorDefaults || {}) };
 
@@ -955,6 +982,7 @@ export function renderGenerator(c, root) {
   function regen() {
     paintFill();
     lenLabel.textContent = mode === 'password' ? 'Length' : `Length (${words()} words)`;
+    len.setAttribute('aria-label', mode === 'password' ? 'Password length slider' : 'Word count slider');
     if (mode === 'password') {
       out.textContent = generatePassword({ ...opts, length: +len.value });
       meter.update(out.textContent);
@@ -1013,7 +1041,7 @@ export function renderGenerator(c, root) {
       out,
       h('div', { class: 'nb-row', style: { gap: '10px', marginBottom: '6px' } }, regenBtn, copyBtn2),
       meter.el,
-      h('div', { class: 'nb-row', style: { marginTop: '18px', marginBottom: '2px' } },
+      h('div', { class: 'nb-row', style: { marginTop: '10px', marginBottom: '2px' } },
         lenLabel,
         h('div', { class: 'nb-spacer' }), lenNum),
       len,
@@ -1032,22 +1060,61 @@ export function renderSettings(c, root) {
   body.append(accountCard);
 
   /* security */
+  let lockValue = String(settings().autoLockTimeout);
   const lockSeg = segmented(
     [30, 60, 300, 900].map((s2) => ({ value: String(s2), label: s2 < 60 ? s2 + 's' : (s2 / 60) + 'm' })),
-    String(settings().autoLockTimeout), () => {});
-  lockSeg.el.addEventListener('click', () => {
-    saveSettings({ autoLockTimeout: Number(lockSeg.value) })
-      .then(() => toast('Auto-lock updated', 'success'))
-      .catch((err) => toast(err?.message || 'Could not save the setting', 'error'));
-  });
+    lockValue,
+    (v) => {
+      if (v === lockValue) return;
+      const prev = lockValue;
+      lockValue = v;
+      saveSettings({ autoLockTimeout: Number(v) })
+        .then(() => toast('Auto-lock updated', 'success'))
+        .catch((err) => {
+          lockValue = prev;
+          lockSeg.set(prev, { silent: true });
+          toast(err?.message || 'Could not save the setting', 'error');
+        });
+    });
+  let clipValue = String(settings().clipboardClearTimeout);
   const clipDd = dropdown({
     options: [10, 20, 30, 60, 120].map((s2) => ({ value: String(s2), label: s2 + ' seconds' })),
-    value: String(settings().clipboardClearTimeout),
-    onchange: (v) => saveSettings({ clipboardClearTimeout: Number(v) }),
+    value: clipValue,
+    onchange: (v) => {
+      const prev = clipValue;
+      clipValue = v;
+      saveSettings({ clipboardClearTimeout: Number(v) }).catch((err) => {
+        clipValue = prev;
+        clipDd.set(prev, { silent: true });
+        toast(err?.message || 'Could not save the setting', 'error');
+      });
+    },
   });
-  const autoFillToggle = switchRow('Fill single match', settings().autoFillSingleMatch, (v) => saveSettings({ autoFillSingleMatch: v }), '', I.form);
-  const autoSubmitToggle = switchRow('Auto-submit after fill', settings().autoSubmitEnabled, (v) => saveSettings({ autoSubmitEnabled: v }),
-    'Press Next or Sign in after OKey fills. Works on two-step logins.', I.send);
+  const autoFillToggle = switchRow('Fill single match', settings().autoFillSingleMatch, (v) => {
+    saveSettings({ autoFillSingleMatch: v }).catch((err) => {
+      autoFillToggle.input.checked = !v;
+      toast(err?.message || 'Could not save the setting', 'error');
+    });
+  }, '', I.form);
+  const autoSubmitToggle = switchRow('Auto-submit after fill', settings().autoSubmitEnabled, (v) => {
+    saveSettings({ autoSubmitEnabled: v }).catch((err) => {
+      autoSubmitToggle.input.checked = !v;
+      toast(err?.message || 'Could not save the setting', 'error');
+    });
+  }, 'Press Next or Sign in after OKey fills. Works on two-step logins.', I.send);
+  const faviconsToggle = switchRow('Site icons (from visited tabs)', !!settings().faviconsEnabled, async (v) => {
+    try {
+      await saveSettings({ faviconsEnabled: v });
+      if (!v) {
+        await clearFaviconCache(local());
+        faviconCache = {};
+        toast('Site icons turned off and cache cleared', 'info');
+      }
+    } catch (err) {
+      faviconsToggle.input.checked = !v;
+      toast(err?.message || 'Could not save the setting', 'error');
+    }
+  }, 'Off by default. Saves icons on this device only when you visit or save a site. Falls back to letters.', I.globe);
 
   const health = analyzeVaultHealth(entries());
   const healthLabel = health.issueCount === 0 ? 'All clear' : `${health.issueCount} issue${health.issueCount === 1 ? '' : 's'}`;
@@ -1104,8 +1171,8 @@ export function renderSettings(c, root) {
       settingRow('24 recovery words', actionBtn('Check', () => openRecoveryCheck()), I.words),
       settingRow('Recovery key', actionBtn('Make new', openNewRecoveryKey), I.key),
       settingRow('Encryption key', actionBtn('Rekey vault', openRekeyModal), I.lock),
-      // Filling and submitting pages only exists in the extension. The web app has no such thing.
-      ...(isWebApp() ? [] : [autoFillToggle, autoSubmitToggle])),
+      // Filling, submitting, and open-tab icon capture exist only in the extension.
+      ...(isWebApp() ? [] : [autoFillToggle, autoSubmitToggle, faviconsToggle])),
   );
 
   /* sync */
@@ -1124,11 +1191,15 @@ export function renderSettings(c, root) {
           'Sign in to mirror your encrypted vault across devices. The cloud only ever sees ciphertext.'),
         h('div', { style: { padding: '0 14px 14px' } },
           ...(googleSignInReady() ? [h('button', { class: 'nb-btn nb-btn-primary nb-btn-block', style: { marginBottom: '8px' },
-            onclick: async () => {
+            onclick: async (ev) => {
+              const btn = ev.currentTarget;
+              if (btn.disabled) return;
+              btn.disabled = true;
               try {
                 await signInGoogle();
                 await connectCloud();
               } catch (e2) { toast(e2.message, 'error'); }
+              finally { btn.disabled = false; }
             } },
             h('span', { html: I.cloud }), 'Continue with Google')] : []),
           h('button', { class: 'nb-btn nb-btn-block ' + (googleSignInReady() ? 'nb-btn-glass' : 'nb-btn-primary'), text: 'Continue with email', onclick: () => openEmailConnect() }))));
@@ -1225,8 +1296,8 @@ function buildAccountCard() {
     h('div', { class: 'nb-col nb-spacer', style: { gap: '2px', minWidth: 0 } },
       h('b', { style: { fontSize: 'var(--nb-fs-md)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' },
         text: ctx.user.displayName || ctx.user.email }),
-      h('span', { class: 'nb-dim', style: { fontSize: 'var(--nb-fs-xs)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' },
-        text: ctx.user.email })),
+      ...(ctx.user.displayName ? [h('span', { class: 'nb-dim', style: { fontSize: 'var(--nb-fs-xs)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' },
+        text: ctx.user.email })] : [])),
     iconBtn(I.logout, 'Sign out', async () => {
       const okD = await confirmModal('Sign out? Your vault stays on this device; syncing pauses until you sign back in.', { confirmLabel: 'Sign out' });
       if (!okD) return;
@@ -1372,7 +1443,7 @@ function renderChangePin() {
             toast('Master PIN changed', 'success');
             scheduleSync();
           }
-        } catch (e2) { await showPinError(e2); }
+        } catch (e2) { if (stage === 'current') cur.reset(); await showPinError(e2); }
         finally { busy = false; }
       } });
   const m = openModal([
@@ -1407,10 +1478,10 @@ function openExport() {
     h('h3', { style: { fontFamily: 'var(--nb-font-display)', margin: '0 0 8px' }, text: 'Export vault' }),
     h('div', { class: 'ok-warn-box', style: { fontWeight: '600' }, text: 'These files contain UNENCRYPTED passwords. Store them safely and delete right after importing elsewhere.' }),
     h('button', { class: 'nb-btn nb-btn-glass nb-btn-block', style: { marginBottom: '8px' },
-      onclick: () => { downloadFile('okey-export.json', IE.exportBitwardenJson(entries()), () => exportToast('Bitwarden JSON saved', entries(), 'bitwarden')); } },
+      onclick: () => { const list = entries(); downloadFile('okey-export.json', IE.exportBitwardenJson(list), () => exportToast('Bitwarden JSON saved', list, 'bitwarden')); } },
       h('span', { html: I.exportIcon }), 'Bitwarden JSON'),
     h('button', { class: 'nb-btn nb-btn-ghost nb-btn-block',
-      onclick: () => { downloadFile('okey-export.csv', IE.exportCsv(entries()), () => exportToast('CSV saved', entries(), 'csv')); } },
+      onclick: () => { const list = entries(); downloadFile('okey-export.csv', IE.exportCsv(list), () => exportToast('CSV saved', list, 'csv')); } },
       h('span', { html: I.exportIcon }), 'CSV'),
   ]);
 }
@@ -1473,8 +1544,9 @@ async function resetVault() {
     { danger: true, confirmLabel: 'Erase local vault' });
   if (!okD) return;
   buzz(40);
-  await saveSettings({ biometricEnabled: false }).catch(() => {});
+  await saveLocalSettings({ biometricEnabled: false }).catch(() => {});
   await eraseLocalVault();
+  if (ctx.user) await signOutUser().catch(() => {});
   toast('Device vault reset', 'success');
   setView('welcome');
 }
@@ -1485,7 +1557,7 @@ async function resetVault() {
  * keys remain active if the dialog is closed early.
  */
 export function openRekeyModal() {
-  const pin = pinInput({ autoFocus: true });
+  const pin = pinInput({ autoFocus: true, autoSubmit: false, onSubmit: () => btn.click() });
   const content = h('div', {},
     h('p', { class: 'nb-muted', style: { fontSize: 'var(--nb-fs-sm)', lineHeight: '1.6', margin: '4px 0 16px' },
       text: 'This creates a new encryption key, re-encrypts every login, and gives you 24 new recovery words. Once you confirm them, your old words and biometric unlock stop working. Enter your current PIN to continue.' }),
@@ -1603,7 +1675,7 @@ export async function openDeleteAccountModal(authOverride = null) {
         cloudDeleted = true;
       }
       await deleteAuthUser();
-      await saveSettings({ biometricEnabled: false }).catch(() => {});
+      await saveLocalSettings({ biometricEnabled: false }).catch(() => {});
       busy = false;
       m.close();
       await eraseLocalVault();

@@ -52,6 +52,10 @@ export function base64ToBytes(b64) {
   let pad = 0;
   if (s.endsWith('==')) pad = 2;
   else if (s.endsWith('=')) pad = 1;
+  const firstPad = s.indexOf('=');
+  if (firstPad !== -1 && firstPad < s.length - pad) {
+    throw new Error('Invalid Base64 padding');
+  }
   const usable = s.length - pad;
   const outLen = Math.floor((usable * 6) / 8);
   const out = new Uint8Array(outLen);

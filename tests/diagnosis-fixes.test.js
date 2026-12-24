@@ -288,11 +288,11 @@ test('S6: "Check again" asks for every password again', async () => {
   assert.equal(calls, 2);
 });
 
-test('N15: site icons are gone: no setting from the cloud, no permission, no address', async () => {
+test('N15: cloud cannot turn on favicons, and no Google icon permission or address exists', async () => {
   const { readFileSync } = await import('node:fs');
   const { mergeRemoteSettings } = await import('../src/core/settings.js');
   const { DEFAULT_SETTINGS } = await import('../src/core/constants.js');
-  assert.equal('faviconsEnabled' in mergeRemoteSettings(DEFAULT_SETTINGS, { faviconsEnabled: true }), false);
+  assert.equal(mergeRemoteSettings(DEFAULT_SETTINGS, { faviconsEnabled: true }).faviconsEnabled, false);
   const read = (p) => readFileSync(new URL(p, import.meta.url), 'utf8');
   assert.equal(JSON.parse(read('../src/extension/manifest.json')).host_permissions, undefined);
   for (const p of ['../src/pwa/index.html', '../src/pwa/_headers']) assert.doesNotMatch(read(p), /img-src[^;]*www\.google\.com/);

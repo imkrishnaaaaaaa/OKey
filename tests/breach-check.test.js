@@ -42,3 +42,16 @@ test('checkPasswordsForBreaches sends only a 5-char prefix and caches results lo
   assert.equal(requested.length, 1);
   assert.equal(second.breached.length, 2);
 });
+
+test('checkPasswordsForBreaches aborts cleanly on timeout', async () => {
+  const fetchFn = (_url, init) => new Promise((_, reject) => {
+    init.signal.addEventListener('abort', () => reject(init.signal.reason));
+  });
+  await assert.rejects(
+    checkPasswordsForBreaches(
+      [{ id: '1', siteName: 'Site A', domain: 'a.com', password: 'password' }],
+      { fetchFn, timeoutMs: 20 },
+    ),
+    (e) => e?.name === 'TimeoutError',
+  );
+});

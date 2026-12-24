@@ -168,6 +168,8 @@ export function installFakeDom() {
     /** As in a browser: a box starts with its value attribute, or empty. */
     get value() { return this._value ?? this.attrs.value ?? (['input', 'textarea'].includes(this.tag) ? '' : undefined); }
     set value(v) { this._value = v; }
+    get disabled() { return 'disabled' in this.attrs; }
+    set disabled(v) { if (v) this.attrs.disabled = ''; else delete this.attrs.disabled; }
     get offsetWidth() { return 0; }
     find(pred) {
       if (pred(this)) return this;

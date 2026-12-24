@@ -49,14 +49,16 @@ body {
 .nb-btn:disabled { background: var(--surface-2); color: var(--text-dim); box-shadow: none; opacity: 1; cursor: not-allowed; }
 .nb-btn svg { width: 17px; height: 17px; }
 
+[hidden] { display: none !important; }
+
 /* Primary — the purple pill */
 .nb-btn-primary {
   background: var(--accent);
   color: #fff;
-  box-shadow: 0 4px 14px rgba(123, 104, 238, 0.28);
+  box-shadow: 0 4px 14px rgba(101, 82, 217, 0.28);
 }
 .nb-btn-primary:hover:not(:disabled) {
-  background: var(--purple-500);
+  background: var(--accent-strong);
   box-shadow: var(--shadow-accent);
 }
 
@@ -396,6 +398,7 @@ input[type='range'].nb-range::-moz-range-thumb {
   width: calc(100% - 32px);
   max-width: 340px;
 }
+body:has(.nb-overlay) .nb-toast-container { bottom: calc(20px + var(--inset-bottom)); }
 .nb-toast {
   display: flex;
   align-items: center;

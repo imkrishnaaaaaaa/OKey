@@ -48,6 +48,13 @@ body:has(.ok-footer) .nb-toast-container {
   .pwa-shell { max-width: none; }
 }
 
+/* short landscape phones: trim header and footer spacing */
+@media (max-height: 500px) and (orientation: landscape) {
+  .ok-header { padding-top: max(6px, var(--inset-top)); padding-bottom: 6px; }
+  .ok-footer { padding-top: 4px; padding-bottom: max(6px, var(--inset-bottom)); }
+  .ok-body { padding-bottom: calc(12px + var(--inset-bottom)); }
+}
+
 /* status, install, and update bars. In the page flow, so they never cover the header buttons. */
 .ok-pwa-bars {
   position: relative;

@@ -15,16 +15,16 @@ Status date: `2026-12-30`. Active branch: `krishna/new-release`.
 | Work list for 2026-12-24, part 2 (web app and Android app) | `####################` | 100% | 17 | 0 |
 | Work list for 2026-12-24, part 3 (real tests, two features, new look) | `####################` | 100% | 10 | 0 |
 | Work list for 2026-12-25 | `####################` | 100% | 7 | 0 |
-| Work list for 2026-12-30 | `###############.....` | 76% | 10 | 3 |
+| Work list for 2026-12-30 | `##################..` | 92% | 12 | 1 |
 | 1. Needs owner involvement (manual tests, console, decisions) | `##########..........` | 50% | 13 | 13 |
 | 2. Milestone 1 remaining (security and trust) | `##########..........` | 50% | 1 | 1 |
 | 3. Milestone 2 (PWA and Android / Capacitor release) | `######..............` | 33% | 3 | 6 |
 | 5. Engineering and cleanup | `####################` | 100% | 2 | 0 |
 | Done on 2026-12-21 | `####################` | 100% | 30 | 0 |
-| **Total** | `################....` | 82% | 105 | 23 |
+| **Total** | `################....` | 83% | 107 | 21 |
 <!-- progress:end -->
 
-The open items need a real phone, one of your accounts, or a decision by you. The exceptions are the browser and Android tests for the work of 2026-12-30, and one feature for the Android app.
+The open items need a real phone, one of your accounts, or a decision by you. The exception is one run of the Android tests for the work of 2026-12-30.
 
 ---
 
@@ -100,7 +100,7 @@ Checked with unit tests at first. Part 3 then ran it in a test browser and on an
 - [x] 9. A new app icon for the extension, the web app and Android, drawn by `scripts/render-icons.mjs`.
 - [x] 10. Findings of [review.md](review.md): the second review has 55, and 50 are verified. N25, N26 and S17 are done since and wait for the reviewer. S18 needs the first store upload, S19 the owner details.
 
-Known limit: OKey does not offer to save a new login that you type in another Android app. It is item 13 of the work list for 2026-12-30.
+Saving a login that you type in another Android app came later. It is item 13 of the work list for 2026-12-30.
 
 ---
 
@@ -118,7 +118,7 @@ Known limit: OKey does not offer to save a new login that you type in another An
 
 ## Work list for 2026-12-30
 
-All unit tests and the type check pass on this work. **The browser, Android and rules tests have not run on it yet**, as decided by Krishna. A tick here means written and unit tested.
+All 755 unit tests, the type check and all 30 browser tests pass on this work, and the Android app compiles. **The Android tests have not run on it yet.** The rules tests did not run again, because `firestore.rules` did not change.
 
 - [x] 1. An imported 2FA code joins the saved login of the same site and user name (`src/core/import-export.js`).
 - [x] 2. OKey offers to save a login typed on a web page, and to update a changed password. Switch in Settings, on by default.
@@ -130,9 +130,9 @@ All unit tests and the type check pass on this work. **The browser, Android and 
 - [x] 8. Unit tests for items 1, 2 and 5 (`tests/otp-join.test.js`, `tests/save-offer.test.js`, `tests/build-pages.test.js`).
 - [x] 9. "Never" on the save offer, for sites where the user does not want it.
 - [x] 10. "Undo" for 8 seconds after deleting one or many logins (`tests/undo-delete.test.js`).
-- [ ] 11. Run the browser tests on this work, with new ones for the save offer, "Never" and "Undo".
-- [ ] 12. Run the Android tests on this work. They need memory for a second emulator.
-- [ ] 13. Android: offer to save a login typed in another app.
+- [x] 11. Browser tests on this work, 3 of them new. They found one bug: a very fast next page got no save offer.
+- [ ] 12. Run the Android tests on this work, with the new one for item 13. They need memory for a second emulator.
+- [x] 13. Android: save a login typed in another app (`OKeyAutofillService.java`, `PendingSave.java`, `src/pwa/views-autofill.js`). Written, compiled and unit tested, not run on Android yet.
 
 ---
 
@@ -184,7 +184,7 @@ All unit tests and the type check pass on this work. **The browser, Android and 
 - [ ] Before the release, delete the shared fake account of [HANDOFF.md](HANDOFF.md) and every other `@example.com` account from Authentication > Users.
 
 ### Repo and branch decisions
-- [ ] Review, commit, and push the 2026-12-24 changes on `krishna/new-release` (only when you decide to).
+- [ ] Push the commits on `krishna/new-release` (only when you decide to). GitHub then runs its checks.
 - [x] Decide on `krishna/backup/pwa-july-local` (commit `cbca596` mobile bottom nav from July): port the idea into `src/pwa/app.js` or delete the branch. **Done 2026-12-24:** dropped. It was a menu for the old Google Sheets version, and every button in it exists today except the removed dashboard. The branch label is deleted, the commit stays in `before-final`.
 - [ ] Replace `[REPLACE_WITH_SECURITY_EMAIL]` in `SECURITY.md` with your real private contact email. (On hold, decided 2026-12-24.)
 - [x] Check whether `background` clipboard clear permission (`clipboardRead` declined) stays as-is. **Done 2026-12-24:** it stays declined.

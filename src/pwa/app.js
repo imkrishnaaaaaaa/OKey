@@ -17,7 +17,7 @@ import { isNativeApp, nativePlugin } from '../core/native.js';
 import { hashFor } from '../ui/route.js';
 import { setQrReader } from '../core/qr-scan.js';
 import { readQr } from './lib/qr-reader.js';
-import { autofillPicker } from './views-autofill.js';
+import { autofillPicker, autofillSaver } from './views-autofill.js';
 
 const storage = new IndexedDbAdapter();
 attachCore({ storage, vault: new Vault(storage) });
@@ -25,9 +25,9 @@ attachCore({ storage, vault: new Vault(storage) });
 setQrReader(readQr);
 
 const inApp = isNativeApp();
-// Set when another Android app is waiting for a login. Then OKey shows only the screen to pick one.
+// Set when another Android app waits for a login, or when the user wants to save one typed there. Then OKey shows only that screen.
 const waiting = inApp ? await nativePlugin().autofillRequest().catch(() => null) : null;
-const picker = waiting?.fields ? autofillPicker(waiting, nativePlugin()) : null;
+const picker = waiting?.save ? autofillSaver(waiting, nativePlugin()) : waiting?.fields ? autofillPicker(waiting, nativePlugin()) : null;
 // The key kept for a page reload. The Android app has no reload button, and Android may write session storage to disk,
 // so there the key is never stored.
 if (!inApp) setSessionBridge({ cacheDek, getCachedDek, touchSession, clearSession });

@@ -8,7 +8,7 @@ globalThis.requestAnimationFrame ??= (f) => f();
 const { Vault } = await import('../src/core/vault.js');
 const { DEFAULT_SETTINGS, STORAGE_KEYS } = await import('../src/core/constants.js');
 const { ctx, attachCore, setView, goHome, trySync, configureShell } = await import('../src/ui/app-core.js');
-const { autofillPicker } = await import('../src/pwa/views-autofill.js');
+const { autofillPicker, autofillSaver } = await import('../src/pwa/views-autofill.js');
 
 const flush = () => new Promise((r) => setTimeout(r, 20));
 const app = () => dom.getElementById('app');
@@ -34,7 +34,7 @@ async function open(request, storage = null) {
     await vault.addEntry({ siteName: 'My bank', domain: 'bank.example', username: 'me', password: 'bank-pass' });
     await vault.addEntry({ siteName: 'Wifi', entryType: 'note', notes: 'x' });
   } else await vault.unlock('4242');
-  configureShell({ webApp: true, picker: autofillPicker(request, plugin) });
+  configureShell({ webApp: true, picker: request.save ? autofillSaver(request, plugin) : autofillPicker(request, plugin) });
   goHome();
   await flush();
   return { filled, storage, vault };
@@ -113,4 +113,85 @@ test('Cancel gives nothing to the app', async () => {
   app().find((n) => n.textContent === 'Cancel').click();
   await flush();
   assert.deepEqual(filled, [{}]);
+});
+
+/* ---------- saving a login typed in another app ---------- */
+/** The screen closes when the save is done. A busy computer needs longer than any fixed wait. */
+const closed = async ({ filled }) => { for (const end = Date.now() + 5000; Date.now() < end && !filled.length;) await flush(); };
+const press = (label) => app().find((n) => n.tag === 'button' && n.textContent === label).click();
+const typedIn = (request, username, password) => ({ ...request, save: { username, password } });
+const passwords = (vault) => vault.getEntries({ type: 'password' }).map((e) => `${e.siteName}: ${e.username} ${e.password}`).sort();
+
+test('a login typed in an app is saved once, and offered there the next time', async () => {
+  const { vault, filled, storage } = await open(typedIn(APP, 'anna', 'typed-1'));
+  assert.ok(says(/Save login for Bank/));
+  press('Save login'); press('Save login');
+  await closed({ filled });
+  await flush(); // a second save would show now
+  assert.deepEqual(passwords(vault), ['Bank: anna typed-1', 'GitHub: octo gh-pass', 'My bank: me bank-pass']);
+  assert.deepEqual(filled, [{}], 'the screen closes and hands nothing to the app');
+  await open(APP, storage);
+  assert.deepEqual(rows(), ['Bank, anna']);
+});
+
+test('a new password in that app updates the login, and another user name makes a new one', async () => {
+  const first = await open(typedIn(APP, 'anna', 'typed-1'));
+  press('Save login');
+  await closed(first);
+  const second = await open(typedIn(APP, 'Anna', 'typed-2'), first.storage);
+  assert.ok(says(/Update login for Bank/));
+  press('Update password');
+  await closed(second);
+  const saved = second.vault.getEntries().find((e) => e.siteName === 'Bank');
+  assert.deepEqual([saved.username, saved.password, saved.passwordHistory[0].password], ['anna', 'typed-2', 'typed-1']);
+  const third = await open(typedIn(APP, 'ben', 'typed-3'), first.storage);
+  press('Save login');
+  await closed(third);
+  assert.deepEqual(passwords(third.vault).filter((x) => /^Bank/.test(x)), ['Bank (ben): ben typed-3', 'Bank: anna typed-2']);
+});
+
+test('an app that only calls itself like a saved login cannot change that login', async () => {
+  const { vault, filled } = await open(typedIn({ ...APP, appName: 'GitHub' }, 'octo', 'evil'));
+  assert.ok(says(/Save login for GitHub/), 'not "Update"');
+  press('Save login');
+  await closed({ filled });
+  assert.equal(vault.getEntries().find((e) => e.domain === 'github.com').password, 'gh-pass');
+});
+
+test('in a browser the website decides, and the user can correct the name first', async () => {
+  const { vault, storage, filled } = await open(typedIn(BROWSER, 'wrong box', 'typed-1'));
+  assert.ok(says(/Save login for github\.com/));
+  const name = app().find((n) => n.tag === 'input' && n.attrs.id === 'ok-save-name');
+  name.value = 'octo'; name.dispatch('input');
+  await flush();
+  assert.ok(says(/Update login for github\.com/));
+  press('Update password');
+  await closed({ filled });
+  assert.equal(vault.getEntries().find((e) => e.domain === 'github.com').password, 'typed-1');
+  assert.equal((await storage.get(STORAGE_KEYS.APP_LINKS))[STORAGE_KEYS.APP_LINKS], undefined, 'Chrome itself has no login');
+});
+
+test('nothing to save: it is saved already, it waited too long, or the user says no', async () => {
+  await open(typedIn(BROWSER, 'octo', 'gh-pass'));
+  assert.ok(says(/saved in OKey already/));
+  await open({ ...APP, save: {} });
+  assert.ok(says(/waited too long/));
+  const { vault, filled } = await open(typedIn(APP, 'anna', 'typed-1'));
+  press('Do not save');
+  await flush();
+  assert.equal(passwords(vault).length, 2);
+  assert.deepEqual(filled, [{}]);
+});
+
+test('a failed save says so, and can be tried again', async () => {
+  const { vault, filled } = await open(typedIn(APP, 'anna', 'typed-1'));
+  const set = vault.storage.set;
+  vault.storage.set = async () => { throw new Error('Disk is full'); };
+  press('Save login');
+  await flush();
+  assert.deepEqual(filled, []);
+  vault.storage.set = set;
+  press('Save login');
+  await closed({ filled });
+  assert.equal(passwords(vault).length, 3);
 });

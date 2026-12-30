@@ -231,6 +231,39 @@ test('filling in another app: pick a login once, and next time it is offered for
   }
 });
 
+test('a login typed in another app is saved after the PIN, and then filled in there', { timeout: 90_000 }, async () => {
+  sh('am force-stop com.example.login; am start -W -n com.example.login/.LoginActivity');
+  // Type with OKey's row open: it goes away with the first letter.
+  for (const [n, text] of [[0, 'typed-user'], [1, 'typed-pass-1']]) {
+    const box = await until(() => nodes().filter((x) => x.class === 'android.widget.EditText')[n], 'the login boxes');
+    sh(`input tap ${box.x} ${box.y}`);
+    await wait(700);
+    sh(`input text ${text}`);
+  }
+  sh('input keyevent BACK'); // closes the keyboard, or the row
+  await tap(/^Sign in$/i);
+  await tap(/^(save|update)$/i); // Android's own question
+  const saver = await pickerPage();
+  await until(() => saver.evaluate(() => document.hasFocus() && document.activeElement.getAttribute('aria-label') === 'PIN digit 1'), 'the first PIN box has focus');
+  await wait(500);
+  sh(`input text ${PIN}`);
+  await saver.getByText('Save login for Test Bank').waitFor();
+  assert.equal(await saver.getByLabel('User name').inputValue(), 'typed-user');
+  await saver.getByRole('button', { name: 'Save login' }).click();
+  await until(() => !/Autofill/.test(front()), 'the OKey screen closes');
+
+  sh('am start -W -n com.example.login/.LoginActivity');
+  await tap(/^(Fill with OKey|Customer number)$/);
+  if (!/Autofill/.test(front())) await tap(/^Fill with OKey$/);
+  const picker = await pickerPage();
+  await until(() => picker.evaluate(() => document.hasFocus()), 'the OKey screen');
+  await wait(500);
+  sh(`input text ${PIN}`);
+  await picker.getByRole('button', { name: 'Test Bank, typed-user' }).click();
+  const boxes = await until(() => { const b = nodes().filter((n) => n.class === 'android.widget.EditText').map((n) => n.text); return b.includes('typed-pass-1') && b; }, 'the boxes are filled', 25_000);
+  assert.deepEqual(boxes, ['typed-user', 'typed-pass-1']);
+});
+
 /** Set up a screen lock and one finger the way a user does. The emulator has a fake sensor. */
 async function enrolFinger() {
   if (/count.*[1-9]|"count":[1-9]/.test(sh('dumpsys fingerprint').match(/"prints":\[[^\]]*\]/)?.[0] || '')) return;

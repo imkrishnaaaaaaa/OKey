@@ -84,7 +84,7 @@ function subText(e) {
   if (e.entryType === ENTRY_TYPES.NOTE) return t('type.note');
   if (e.entryType === ENTRY_TYPES.CARD) return e.card?.number ? `Card ending ${e.card.number.replace(/\D/g, '').slice(-4)}` : t('type.card');
   if (e.entryType === ENTRY_TYPES.IDENTITY) return e.identity?.email || e.identity?.fullName || t('type.identity');
-  return '';
+  return e.username || ''; // the title is the address already
 }
 
 /* ---------- TOTP ticker ---------- */

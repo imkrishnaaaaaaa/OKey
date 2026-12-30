@@ -355,6 +355,32 @@ test('20 accounts from Google Authenticator come in from two QR pictures, and gi
   }
 });
 
+test('a 2FA code joins the login of its site, and a deleted login comes back with Undo', async () => {
+  const { context, page } = await offlineVault();
+  await addLogin(page, { site: 'GitHub', domain: 'github.com', user: 'octo', pass: 'gh-pass-1' });
+  await openSettings(page);
+  await page.getByRole('button', { name: 'From authenticator…' }).click();
+  await dialog(page).getByLabel('2FA links').fill('otpauth://totp/GitHub:octo?secret=JBSWY3DPEHPK3PXP&issuer=GitHub\notpauth://totp/Other:me?secret=GEZDGNBVGY3TQOJQ&issuer=Other');
+  await dialog(page).getByText('GitHub · octo (joins your login GitHub)').waitFor();
+  await dialog(page).getByText('Other · me (new)').waitFor();
+  await dialog(page).getByRole('button', { name: 'Import 2 accounts' }).click();
+  await page.getByText('Imported 2 accounts, 1 joined a saved login').waitFor();
+  assert.equal(await page.getByRole('button', { name: /^GitHub/ }).count(), 1, 'no second entry');
+  await page.getByRole('button', { name: 'GitHub, ' }).click();
+  await page.getByText(/^\d{3}\s?\d{3}$/).first().waitFor();
+
+  await page.getByLabel('Delete', { exact: true }).click();
+  await dialog(page).getByRole('button', { name: 'Delete' }).click();
+  await page.getByRole('button', { name: 'GitHub, ' }).waitFor({ state: 'detached' });
+  if (process.env.OKEY_SHOTS) { await page.waitForTimeout(500); await page.screenshot({ path: `${process.env.OKEY_SHOTS}/undo.png` }); }
+  await page.getByRole('button', { name: 'Undo' }).click();
+  await page.getByText('It is back').waitFor();
+  await page.getByRole('button', { name: 'GitHub, ' }).click();
+  await page.getByText(/^\d{3}\s?\d{3}$/).first().waitFor();
+  assert.deepEqual(page.problems, []);
+  await context.close();
+});
+
 test('an update in one tab does not empty the form in the other', async () => {
   const { context, page } = await offlineVault();
   await page.waitForFunction(() => navigator.serviceWorker.controller);

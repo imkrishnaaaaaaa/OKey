@@ -5,4 +5,5 @@
     <string name="package_name">app.okey.vault</string>
     <string name="custom_url_scheme">app.okey.vault</string>
     <string name="autofill_row">Fill with OKey</string>
+    <string name="autofill_save_failed">OKey could not read this login</string>
 </resources>

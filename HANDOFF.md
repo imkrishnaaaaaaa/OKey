@@ -6,8 +6,8 @@ OKey is a zero-knowledge password and 2FA manager: a Chrome extension (MV3), a P
 
 - Status date: `2026-12-30`
 - Version: `2.3.0` (unified across `package.json`, `APP.VERSION` in `src/core/constants.js`, and `src/extension/manifest.json`)
-- Active branch: `krishna/new-release`. The last commit is `bf1dda0`. The work of 2026-12-25 and 2026-12-30 described below is in the working tree and not committed.
-- **The work of 2026-12-30 is only partly tested.** All 748 unit tests, the type check, the contrast check and the build pass. The browser, Android and rules tests have not run on it, as Krishna decided. See "Fifth part" below.
+- Active branch: `krishna/new-release`. The last commit is `a8e5c73`. The browser tests and the Android save offer of 2026-12-30 came after it and are not committed yet.
+- **The Android tests have not run on the work of 2026-12-30.** All 755 unit tests, 30 browser tests, the type check, the contrast check and the builds pass, the Android debug APK included. See "Fifth part" below.
 - Single task backlog, with the progress counts: [BACKLOG.md](BACKLOG.md)
 - Work laptop rule: nothing on this laptop may use an account, a key or a login over the network, and Krishna's own browser is not opened. On 2026-12-24 the tests used a separate test browser, a separate Android emulator and a fake Firebase on this laptop, with made-up accounts. Only packages and build tools were downloaded. `dist/` is built with the real Firebase settings, so load it only on the personal laptop.
 
@@ -15,7 +15,7 @@ OKey is a zero-knowledge password and 2FA manager: a Chrome extension (MV3), a P
 
 ## Verified Baseline (2026-12-25)
 
-These results are from before the changes of 2026-12-30. Of these checks only the unit tests (now 748), the type check, the contrast check and the build ran again on that work. All of this ran on 2026-12-25 on the code of that day, except the signed release build, which ran on 2026-12-24.
+These results are from before the changes of 2026-12-30. On that work these ran again: the unit tests (now 755), the browser tests (now 30: 18 for the web app and 12 for the extension), the type check, the contrast check and the builds. The Android and rules tests did not. All of this ran on 2026-12-25 on the code of that day, except the signed release build, which ran on 2026-12-24.
 
 | Check | Result |
 |---|---|
@@ -169,9 +169,9 @@ The list is part 3 in [BACKLOG.md](BACKLOG.md), and the 45 findings of the code 
 - **Messages that say what happens.** The unlock window on a page counts down after a wrong PIN. Google sign-in tells network trouble apart from a refusal and shows Firebase's short code.
 - **Tests that failed at random** wait for the thing itself now, not for a fixed time.
 
-### Fifth part: 2026-12-30 (unit tested only)
+### Fifth part: 2026-12-30 (not run on Android yet)
 
-All 748 unit tests pass, and 32 of them are new for this work. They use a fake page and a fake Chrome, so layout, real clicks and Android are still open. Krishna asked to run the browser and Android tests later.
+The unit and browser tests pass. The browser tests found one bug that the unit tests could not see: when the next page loaded very fast, it asked for the save offer before the worker had stored the login, so no offer showed. The worker now finishes storing first.
 
 - **Imported 2FA codes join the saved login.** Before, "GitHub" from Google Authenticator became a second entry beside the login for `github.com`, and OKey never filled its code. `planOtpImport()` in `src/core/import-export.js` finds the one login with the same site and user name. It never replaces a key that is there, and when two logins fit it does not guess. Importing again moves entries of an earlier import into the login. `Vault.addEntries()` takes such changes as a second argument, so everything is one save.
 - **OKey offers to save a typed login, or to update a changed password.** `content.js` notices the sign-in, and the worker compares it with the vault (`rememberTyped`, `offerDraft` and `saveDraft` in `service-worker.js`). The offer waits until the password box is gone, because the site may have refused the password. Typed logins stay in session memory for 10 minutes at most, and only while OKey is unlocked. The switch is Settings > Offer to save logins, on by default, and it stays on the device.
@@ -183,9 +183,11 @@ All 748 unit tests pass, and 32 of them are new for this work. They use a fake p
 - **"Never" on the save offer.** It covers the whole site. `okey_never_save` holds hashes made with the vault's salt, so the list on disk names no site. A rekey changes the salt and so forgets the list. Turning the switch off and on also clears it. A password that OKey generated is always offered.
 - **Undo after a delete.** The message stays for 8 seconds with an Undo button. `Vault.undoDelete()` gives the login a newer version than the delete, because the delete may be in the cloud already. Locking OKey ends it.
 
-Known limit: a login that OKey filled from another site's entry is offered as a new login for this site.
+- **Saving a login typed in another Android app.** Android itself asks "Save to OKey?" after the login screen is gone. A yes opens OKey's own screen, which asks for the PIN and shows what will be saved. The password waits in `PendingSave.java`, in the memory of the app, for 10 minutes at most. It is never put in an Intent, because that passes through other parts of Android. In a known browser the website decides which login is updated. Any other app can only update the login that OKey filled there before, because an app can call itself anything. This compiles, and the screen passes in Node and in a browser with a fake phone. The Java part has not run on Android.
 
-What to test first in a browser: import a 2FA code for a saved login, sign in with an unknown login, sign in with a wrong password (no offer may show), change a password, and lock OKey while an offer is open.
+Known limit: a login from another site's entry is offered as a new login for this site.
+
+What to test first: run `npm run test:android`. Then on a real phone type a login in an app that has none saved, answer "Save to OKey?" with yes, and check that the app gets it filled the next time. On a real site, lock OKey while an offer is open.
 
 ---
 
@@ -363,6 +365,7 @@ npm run checksums
 | `assets/okey-orb.svg`, `assets/okey-app.svg` | Logo and app icon. `scripts/render-icons.mjs` draws all icon files from them |
 | `src/ui/pin-gate.js` | The one place that tries a PIN, counts, waits and warns |
 | `OKeyAutofillService.java`, `LoginForm.java`, `src/pwa/views-autofill.js` | Filling in other Android apps |
+| `PendingSave.java` | Holds a login typed in another app until the user saves it |
 | `src/pwa/lib/qr-reader.js` | Reads a QR code from a picture where the browser cannot |
 | `tests/fake-page.js`, `tests/content-page.test.js` | Fake web page, and the real autofill script running on it |
 | `src/core/i18n.js`, `src/core/locales/en.js` | Lightweight i18n helper and English catalog |

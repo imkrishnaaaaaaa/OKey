@@ -14,6 +14,7 @@ import android.util.Pair;
 import android.view.View;
 import android.view.ViewStructure;
 import android.view.autofill.AutofillId;
+import android.view.autofill.AutofillValue;
 import com.getcapacitor.JSArray;
 import com.getcapacitor.JSObject;
 import java.security.MessageDigest;
@@ -30,6 +31,7 @@ class LoginForm {
 
     private static final String PACKAGE = "okey.package", DOMAIN = "okey.domain", SCHEME = "okey.scheme";
     private static final String USERNAME = "username", PASSWORD = "password", CODE = "code";
+    private static final String NEW_PASSWORD = "new"; // never filled, only offered for saving
     private static final String[] FIELDS = { USERNAME, PASSWORD, CODE };
 
     // Only these may say which website is open. Any app can put a web address on its own boxes.
@@ -47,7 +49,8 @@ class LoginForm {
 
     private static class Box {
         AutofillId id;
-        String kind; // one of FIELDS, or null for a plain text box
+        String kind; // one of FIELDS, NEW_PASSWORD, or null for a plain text box
+        String text = ""; // what is in the box. Android gives it only when the user saves
         String domain;
         boolean exact; // the app or website itself says what this box is for
         boolean focused;
@@ -57,6 +60,9 @@ class LoginForm {
     String domain = "";
     String scheme = "";
     private final AutofillId[] ids = new AutofillId[FIELDS.length];
+    // For saving. A sign-up form has a new password, which is never filled in.
+    AutofillId saveName, savePassword;
+    String typedName = "", typedPassword = "";
 
     private LoginForm() {}
 
@@ -76,9 +82,15 @@ class LoginForm {
         Box focus = null;
         for (Box box : boxes) if (box.focused) focus = box;
         String site = focus == null ? (boxes.isEmpty() ? "" : boxes.get(0).domain) : focus.domain;
-        Box before = null;
+        Box before = null, name = null, secret = null;
         for (Box box : boxes) {
             if (!box.domain.equals(site)) continue;
+            if (PASSWORD.equals(box.kind) || NEW_PASSWORD.equals(box.kind)) {
+                if (name == null) name = before; // the box above a password is the user name, whatever it is called
+                // "Old password, new password": the new one is the one to save.
+                if (secret == null || NEW_PASSWORD.equals(box.kind) && !NEW_PASSWORD.equals(secret.kind)) secret = box;
+            } else if (USERNAME.equals(box.kind) && (name == null || !USERNAME.equals(name.kind))) name = box;
+            if (NEW_PASSWORD.equals(box.kind)) continue;
             if (PASSWORD.equals(box.kind) && form.ids[1] == null) {
                 form.ids[1] = box.id;
                 // The box above a password is the user name, whatever it is called.
@@ -93,13 +105,25 @@ class LoginForm {
             for (Box box : boxes) if (box.exact && form.ids[0].equals(box.id)) exact = true;
             if (!exact) form.ids[0] = null;
         }
-        if (form.ids[0] == null && form.ids[1] == null && form.ids[2] == null) return null;
+        if (secret != null) {
+            form.savePassword = secret.id;
+            form.typedPassword = secret.text;
+        }
+        if (name != null) {
+            form.saveName = name.id;
+            form.typedName = name.text;
+        }
+        if (!form.canFill() && form.savePassword == null) return null;
 
         if (!site.isEmpty() && isTrustedBrowser(context, form.packageName)) {
             form.domain = site;
             form.scheme = schemes[0];
         }
         return form;
+    }
+
+    boolean canFill() {
+        return ids[0] != null || ids[1] != null || ids[2] != null;
     }
 
     private static void collect(ViewNode node, String domain, List<Box> boxes, String[] scheme) {
@@ -114,12 +138,14 @@ class LoginForm {
             box.id = node.getAutofillId();
             box.domain = domain;
             box.focused = node.isFocused();
+            AutofillValue value = node.getAutofillValue();
+            if (value != null && value.isText()) box.text = value.getTextValue().toString();
             if (judge(node, box)) boxes.add(box);
         }
         for (int i = 0; i < node.getChildCount(); i++) collect(node.getChildAt(i), domain, boxes, scheme);
     }
 
-    /** Fills in box.kind. False: not a box for a login, such as a search box or a new password. */
+    /** Fills in box.kind. False: not a box for a login, such as a search box. */
     private static boolean judge(ViewNode node, Box box) {
         String hints = node.getAutofillHints() == null ? "" : lower(String.join(" ", node.getAutofillHints()));
         String type = "", words = lower(node.getIdEntry() + " " + node.getHint());
@@ -133,7 +159,11 @@ class LoginForm {
         }
         // Android adds this one itself, from the type of the box. It is a guess, not what the app says.
         hints = hints.replace("passwordauto", "");
-        if (hints.contains("new-password") || hints.contains("newpassword") || type.equals("search")) return false;
+        if (type.equals("search")) return false;
+        if (hints.contains("new-password") || hints.contains("newpassword")) {
+            box.kind = NEW_PASSWORD;
+            return true;
+        }
 
         int input = node.getInputType();
         int kind = input & InputType.TYPE_MASK_CLASS, variation = input & InputType.TYPE_MASK_VARIATION;

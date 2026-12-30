@@ -17,6 +17,7 @@ device before leaving it. OKey cannot read your secrets.
 - Optional cached breach-check hash results (off by default, cleared when turned off).
 - On Android, which login you picked for which app.
 - A login you just typed on a website, in memory for up to 10 minutes, so that OKey can offer to save it. It is deleted when you answer, when OKey locks, or when the browser closes. You can turn this off in Settings.
+- On Android, a login you typed in another app and chose to save, in memory for up to 10 minutes, until you save it or say no.
 - A scrambled mark for each site where you chose "Never" for saving logins. It does not contain the site's name.
 
 ## Data stored in cloud sync (only if you sign in)

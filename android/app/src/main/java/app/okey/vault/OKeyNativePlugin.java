@@ -285,7 +285,19 @@ public class OKeyNativePlugin extends Plugin {
     @PluginMethod
     public void autofillRequest(PluginCall call) {
         LoginForm form = autofillForm();
-        call.resolve(form == null ? new JSObject() : form.describe(getContext()));
+        if (form == null) {
+            call.resolve(new JSObject());
+            return;
+        }
+        JSObject answer = form.describe(getContext());
+        int number = saveNumber();
+        if (number > 0) {
+            PendingSave login = PendingSave.get(number);
+            JSObject save = new JSObject();
+            if (login != null) save.put("username", login.username).put("password", login.password);
+            answer.put("save", save); // empty: it waited too long
+        }
+        call.resolve(answer);
     }
 
     /** Hands the values to the waiting app and closes the screen. No values: the user cancelled. */
@@ -304,11 +316,17 @@ public class OKeyNativePlugin extends Plugin {
             values.setValue(id, AutofillValue.forText(value));
             some[0] = true;
         });
+        PendingSave.clear(saveNumber());
         Activity screen = getActivity();
         if (some[0]) screen.setResult(Activity.RESULT_OK, new Intent().putExtra(AutofillManager.EXTRA_AUTHENTICATION_RESULT, values.build()));
         else screen.setResult(Activity.RESULT_CANCELED);
         call.resolve();
         screen.finish();
+    }
+
+    /** 0: the screen was opened to fill in, not to save. */
+    private int saveNumber() {
+        return getActivity().getIntent().getIntExtra(OKeyAutofillService.SAVE_NUMBER, 0);
     }
 
     private LoginForm autofillForm() {

@@ -466,6 +466,7 @@ async function clearActiveFillingSession(sender) {
 
 // ---- Generated passwords and typed logins the user may still save ----
 const generatedDrafts = createGeneratedDrafts(chrome.storage.session);
+const storing = new Map(); // tab -> a login that is being stored. A fast next page asks before that ends.
 const sweepDrafts = () => chrome.alarms.create(SYNC.DRAFT_ALARM, { periodInMinutes: 1 });
 
 /** How "Never" remembers a site: a hash with this vault's salt, so the list on disk names no site. */
@@ -512,6 +513,7 @@ async function rememberTyped(tabId, sender, { username, password }) {
 
 /** What the page may show: the site, the name the user typed there, and whether a saved login changes. */
 async function offerDraft(tabId, signingIn) {
+  await storing.get(tabId);
   const draft = await generatedDrafts.get(tabId);
   if (!draft) return { success: true, offer: null };
   if (draft.typed) {
@@ -564,9 +566,12 @@ async function handleGenerated(message, sender) {
   const password = typeof message.password === 'string' && message.password.length <= 256 ? message.password : '';
   const username = typeof message.username === 'string' ? message.username.slice(0, 200) : '';
   switch (message.type) {
-    case MSG.REMEMBER_TYPED:
+    case MSG.REMEMBER_TYPED: {
       if (message.password && !password) return { success: false, error: 'Nothing to remember' };
-      return rememberTyped(tabId, sender, { username, password });
+      const work = rememberTyped(tabId, sender, { username, password });
+      storing.set(tabId, work.catch(() => {}));
+      return work;
+    }
     case MSG.REMEMBER_GENERATED: {
       const { hostname, title } = senderSite(sender, chrome.runtime.id);
       if (!hostname || !password) return { success: false, error: 'Nothing to remember' };
@@ -598,6 +603,7 @@ async function handleGenerated(message, sender) {
 // Cleanup active filling sessions when tabs are closed
 chrome.tabs.onRemoved.addListener((tabId) => {
   fillSessions.clear(tabId).catch(() => {});
+  storing.delete(tabId);
   generatedDrafts.clear(tabId).catch(() => {});
   Promise.resolve(pickers.close(tabId)).catch(() => {});
 });

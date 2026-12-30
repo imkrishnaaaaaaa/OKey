@@ -15,7 +15,7 @@ export const EN = Object.freeze({
   'settings.danger': 'Danger zone',
   'settings.biometric': 'Biometric unlock',
   'settings.autofill': 'Fill in other apps',
-  'settings.autofill.hint': 'Android shows "Fill with OKey" at login boxes. In Chrome, also turn on Settings > Autofill services > Autofill using another service.',
+  'settings.autofill.hint': 'Android shows "Fill with OKey" at login boxes, and asks to save a login you typed. In Chrome, also turn on Settings > Autofill services > Autofill using another service.',
   'settings.biometric.hint': 'Quick unlock using your device fingerprint or face (PIN stays fallback).',
   'settings.diagnostics': 'Diagnostics',
   'health.title': 'Vault health',

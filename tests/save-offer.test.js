@@ -45,6 +45,12 @@ test('an unknown login is offered once the sign-in is over, and Save adds it', a
   assert.deepEqual(drafts(), []);
 });
 
+test('a next page that loads before the login is stored still gets the offer', async () => {
+  const { page } = await worker();
+  const [, answer] = await Promise.all([page(SHOP)(typed('me@x.com', 'typed-pass')), page('https://www.shop.test/home')(ask())]);
+  assert.equal(answer.offer?.hostname, 'shop.test');
+});
+
 test('a saved login with the same password is not offered', async () => {
   const { page, drafts } = await worker({ logins: [mine] });
   assert.equal((await page(SHOP)(typed('ME@x.com', 'old-pass'))).remembered, undefined);

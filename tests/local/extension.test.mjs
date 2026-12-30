@@ -30,6 +30,11 @@ const PAGES = {
     <script>document.body.style.pointerEvents = 'none'; let last = u; window.pulls = 0;
     document.addEventListener('focusin', (e) => { if (box.contains(e.target)) last = e.target; else { pulls++; last.focus(); } });
     document.addEventListener('focusout', (e) => { if (e.relatedTarget && !box.contains(e.relatedTarget)) { pulls++; last.focus(); } });</script>`,
+  // A site that refuses one password, and one that signs in without loading a new page.
+  '/signin': `<form onsubmit="event.preventDefault(); if (p.value === 'wrong-pass') msg.textContent = 'Wrong password'; else location.href = '/welcome'">
+    <input id=u name=username><input id=p type=password><button>Sign in</button></form><p id=msg></p>`,
+  '/spa': `<form id=f onsubmit="event.preventDefault(); setTimeout(() => f.replaceWith('Welcome'), 300)"><input id=u name=username><input id=p type=password><button>Log in</button></form>`,
+  '/welcome': '<h1>Welcome</h1>',
   '/plain': '<h1>No login here</h1><input type=search aria-label=Search>',
 };
 let site, context, id;
@@ -196,6 +201,59 @@ test('a login added just before the popup closes still reaches the cloud', { tim
   assert.equal(await count(), before, 'the popup had no time to sync by itself');
   for (const end = Date.now() + 60_000; Date.now() < end && await count() === before;) await new Promise((r) => setTimeout(r, 1000));
   assert.equal(await count(), before + 1);
+});
+
+/** On 127.0.0.1, which is another site than localhost, so the login of the other tests stays the only one there. */
+async function signIn(page, where, user, pass) {
+  if (where) await page.goto(site.url.replace('localhost', '127.0.0.1') + where);
+  await page.locator('#u').fill(user);
+  await page.locator('#p').fill(pass);
+  await page.locator('form button').click();
+}
+const offer = (page) => page.locator('.okey-toast-action');
+const noOffer = async (page, why) => { await page.waitForTimeout(3500); assert.equal(await offer(page).count(), 0, why); };
+
+test('a typed login is offered after the sign-in, not after a wrong password, and then its new password', { timeout: 60_000 }, async () => {
+  const page = await context.newPage();
+  await signIn(page, '/signin', 'new@example.com', 'wrong-pass');
+  await page.getByText('Wrong password').waitFor();
+  await noOffer(page, 'the site refused this password');
+  await signIn(page, '', 'new@example.com', 'right-pass-1');
+  await page.getByText('Save this login for new@example.com on 127.0.0.1?').waitFor();
+  if (process.env.OKEY_SHOTS) await page.screenshot({ path: `${process.env.OKEY_SHOTS}/offer.png` });
+  await offer(page).getByRole('button', { name: 'Save', exact: true }).click();
+  await page.getByText('Saved a login for 127.0.0.1').waitFor();
+
+  await signIn(page, '/signin', 'new@example.com', 'right-pass-1');
+  await page.getByText('Welcome').waitFor();
+  await noOffer(page, 'it is saved already');
+
+  await signIn(page, '/signin', 'new@example.com', 'right-pass-2');
+  await page.getByText('Update the saved password for new@example.com on 127.0.0.1?').waitFor();
+  assert.equal(await offer(page).getByRole('button', { name: /Never/ }).count(), 0);
+  await offer(page).getByRole('button', { name: 'Update' }).click();
+  await page.getByText('Updated the password for 127.0.0.1').waitFor();
+  await page.close();
+
+  const popup = await openPopup();
+  await popup.getByRole('button', { name: '127.0.0.1, new@example.com' }).click();
+  await popup.getByText('Password history (1)').waitFor();
+  await popup.close();
+});
+
+test('a site that signs in without a new page gets the offer too, and "Never" stops it there', { timeout: 60_000 }, async () => {
+  const page = await context.newPage();
+  await page.setViewportSize({ width: 360, height: 640 });
+  await signIn(page, '/spa', 'a.very.long.name.for.a.small.phone@example.com', 'spa-pass-1');
+  await offer(page).waitFor();
+  if (process.env.OKEY_SHOTS) await page.screenshot({ path: `${process.env.OKEY_SHOTS}/offer-small.png` });
+  const box = await offer(page).boundingBox();
+  assert.ok(box.x >= 0 && box.x + box.width <= 360, `cut off: ${JSON.stringify(box)}`);
+  await offer(page).getByRole('button', { name: /Never/ }).click();
+  await signIn(page, '/signin', 'someone@example.com', 'other-pass-1');
+  await page.getByText('Welcome').waitFor();
+  await noOffer(page, 'the user chose Never');
+  await page.close();
 });
 
 test('a page that was open while the extension was reloaded says to reload it', async () => {

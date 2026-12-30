@@ -21,7 +21,7 @@ You need the Android SDK and an emulator with a Google Play image of Android 16.
 2. Start the phone: `emulator -avd <name> -port 5580`
 3. Run `npm run test:android`
 
-The fingerprint comes from the emulator's fake sensor. `login-app/` is a small app with two login boxes that OKey fills in.
+The fingerprint comes from the emulator's fake sensor. `login-app/` is a small app with two login boxes that OKey fills in and saves from.
 
 ## Pictures
 

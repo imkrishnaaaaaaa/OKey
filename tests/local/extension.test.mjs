@@ -5,7 +5,7 @@ import path from 'node:path';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { chromium } from 'playwright';
-import { DIR, PIN, addLogin, build, finishSetup, serve, typePin } from './lib.mjs';
+import { DIR, PIN, accounts, addLogin, build, cloudDocs, finishSetup, newEmail, serve, typePin } from './lib.mjs';
 
 const done = '<p id="done"></p>';
 const PAGES = {
@@ -22,6 +22,14 @@ const PAGES = {
   '/shadow': `<x-login></x-login>${done}<script>customElements.define('x-login', class extends HTMLElement { connectedCallback() {
     const r = this.attachShadow({ mode: 'open' }); r.innerHTML = '<form><input autocomplete=username><input type=password><button>Log in</button></form>';
     r.querySelector('form').onsubmit = (e) => { e.preventDefault(); done.textContent = [...r.querySelectorAll('input')].map((i) => i.value).join(' '); }; } });</script>`,
+  // A login pop-up like the common libraries make it (LeetCode has one): the rest of the page takes no
+  // clicks, and a focus trap pulls the cursor back into the pop-up.
+  '/modal': `<button id=behind style="position:fixed;inset:0;pointer-events:auto;opacity:.1" onclick="done.textContent='page clicked'">page</button>
+    <div id=box role=dialog style="position:fixed;left:40px;top:40px;width:260px;padding:20px;background:#fff;pointer-events:auto"><form onsubmit="event.preventDefault()">
+    <input id=u name=username autocomplete=username><input id=p type=password autocomplete=current-password><button>Sign in</button></form></div>${done}
+    <script>document.body.style.pointerEvents = 'none'; let last = u; window.pulls = 0;
+    document.addEventListener('focusin', (e) => { if (box.contains(e.target)) last = e.target; else { pulls++; last.focus(); } });
+    document.addEventListener('focusout', (e) => { if (e.relatedTarget && !box.contains(e.relatedTarget)) { pulls++; last.focus(); } });</script>`,
   '/plain': '<h1>No login here</h1><input type=search aria-label=Search>',
 };
 let site, context, id;
@@ -79,6 +87,39 @@ test('email, password and code on three pages are filled one after the other', a
   await page.close();
 });
 
+test('on a login pop-up that blocks the rest of the page, the panel can be closed, and a new login saved', async () => {
+  const page = await visit('/modal');
+  const open = async () => {
+    await page.locator('#u').click();
+    await badge(page).first().dblclick();
+    const frame = page.frameLocator('.okey-picker-frame');
+    await frame.getByRole('button', { name: /Add new login/ }).waitFor();
+    await page.waitForTimeout(400); // the panel slides in
+    return frame;
+  };
+  let panel = await open();
+  // A real mouse click on that spot of the screen, as a person does it. A click inside the frame would skip the page.
+  const click = async (what) => { await what.waitFor(); await page.waitForTimeout(300); const r = await what.boundingBox(); await page.mouse.click(r.x + r.width / 2, r.y + r.height / 2); };
+  await click(panel.getByRole('button', { name: 'Close' }));
+  await page.locator('.okey-picker-frame').waitFor({ state: 'detached' });
+  assert.equal(await page.locator('#done').textContent(), '', 'the panel took the click, not the page');
+
+  panel = await open();
+  await click(panel.getByRole('button', { name: /Add new login/ }));
+  for (const [label, value] of [['Site name', 'Pop-up'], ['Domain', 'popup.example'], ['Username or email', 'new@example.com'], ['Password', 'nw-pass-1']]) {
+    await click(panel.getByLabel(label, { exact: true }));
+    await page.keyboard.press('ControlOrMeta+A');
+    await page.keyboard.type(value);
+    assert.equal(await panel.getByLabel(label, { exact: true }).inputValue(), value);
+  }
+  await page.waitForTimeout(400); // a pick counts once the panel was visible for 300 ms
+  await click(panel.getByRole('button', { name: 'Save and fill' }));
+  await page.waitForFunction(() => p.value === 'nw-pass-1');
+  assert.equal(await page.locator('#u').inputValue(), 'new@example.com');
+  assert.equal(await page.locator('#done').textContent(), '', 'no click reached the page');
+  await page.close();
+});
+
 test('login boxes inside a web component are filled', async () => {
   const page = await visit('/shadow');
   await page.locator('input[autocomplete=username]').click();
@@ -131,6 +172,30 @@ test('the clipboard is cleared after the popup is closed', { timeout: 60_000 }, 
   while (Date.now() < end && await read() === 'gh-pass-1') await page.waitForTimeout(1000);
   assert.notEqual(await read(), 'gh-pass-1');
   await page.close();
+});
+
+test('a login added just before the popup closes still reaches the cloud', { timeout: 90_000 }, async () => {
+  const popup = await openPopup();
+  if (await popup.locator('.nb-pin-cell').count()) await typePin(popup, PIN);
+  await popup.getByLabel('Settings').click();
+  await popup.getByRole('button', { name: 'Continue with email' }).click();
+  await popup.getByRole('button', { name: 'New here? Create account' }).click();
+  const email = newEmail();
+  const box = popup.getByRole('dialog');
+  await box.getByLabel('Email').fill(email);
+  await box.getByLabel('Account password').fill('account-pass-1');
+  await box.getByRole('button', { name: 'Create account', exact: true }).click();
+  await box.waitFor({ state: 'detached' });
+  await popup.getByText('Synced', { exact: true }).first().waitFor();
+  const uid = (await accounts()).find((u) => u.email === email).localId;
+  const count = async () => (await cloudDocs(uid, 'entries')).length;
+  const before = await count();
+  await popup.getByLabel('Back').click();
+  await addLogin(popup, { site: 'Quick', domain: 'quick.example', user: 'q', pass: 'qk-pass-1' });
+  await popup.close();
+  assert.equal(await count(), before, 'the popup had no time to sync by itself');
+  for (const end = Date.now() + 60_000; Date.now() < end && await count() === before;) await new Promise((r) => setTimeout(r, 1000));
+  assert.equal(await count(), before + 1);
 });
 
 test('a page that was open while the extension was reloaded says to reload it', async () => {

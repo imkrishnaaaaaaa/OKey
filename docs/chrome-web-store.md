@@ -3,6 +3,8 @@
 Extension version: `2.3.0`
 Package command: `npm run build && npm run package:extension` -> `dist/okey-extension-v2.3.0.zip`
 
+Run it on the personal laptop, because the zip needs the real Firebase settings in `src/lib/firebase-config.local.js`. Without that file the command stops, since such a build could never sync.
+
 ## Single-purpose statement
 
 OKey is a zero-knowledge password and two-factor authentication (2FA) manager
@@ -18,7 +20,7 @@ and fills login forms only when the user asks.
 - `offscreen`: Clears copied passwords from the clipboard after the popup closes using an offscreen document.
 - `clipboardWrite`: Copies passwords, usernames, and 2FA codes when the user clicks copy.
 - `identity`: Supports optional Google sign-in for Firebase cloud sync.
-- Content script `<all_urls>` (`http://*/*`, `https://*/*`): Draws OKey's autofill badge on login and 2FA fields and fills credentials only after user interaction.
+- Content script `<all_urls>` (`http://*/*`, `https://*/*`): Draws OKey's autofill badge on login and 2FA fields and fills credentials only after user interaction. When the user signs in with a login they typed, it offers to save it. Nothing is saved without a click, and the user can turn this off.
 
 ## Privacy practices
 

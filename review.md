@@ -443,26 +443,26 @@ Previous reviews: [docs/archive/review-2026-12-24.md](docs/archive/review-2026-1
 
 ### N25. Favicon cache leftovers remain in diagnostics and the privacy policy (from old N15)
 
-- [ ] Marked as complete
+- [x] Marked as complete
 - [ ] Verified
 - **Where:** `src/core/diagnostics.js:66,80`, `src/extension/ui/views-diagnostics.js:63`, `docs/privacy.md:30`
 - **Problem:** Old N15 removed `faviconsEnabled`, `FAVICON`, and `host_permissions`, but `diagnostics.js` still reads `STORAGE_KEYS.FAVICON_CACHE` and reports `faviconCacheBytes`, and `views-diagnostics.js` adds it to the displayed cache size. `docs/privacy.md:30` still says OKey requests favicons from `https://www.google.com/s2/favicons` (customer-facing text: ask Krishna before editing `docs/privacy.md`).
 - **Fix:** Remove `STORAGE_KEYS.FAVICON_CACHE` from `buildDiagnosticsSnapshot()` and drop `snap.faviconCacheBytes` from `views-diagnostics.js` (keep `FAVICON_CACHE` in `constants.js` so resets still clear old installs). Ask Krishna to approve removing line 30 from `docs/privacy.md`.
 - **Verify with:** Test: `buildDiagnosticsSnapshot()` no longer reads or returns `faviconCacheBytes`. Confirm Krishna's answer for `docs/privacy.md`.
 - **Proof:** Ran `buildDiagnosticsSnapshot()` in Node with `FAVICON_CACHE` set: returned `faviconCacheBytes: 18`.
-- **Worker note:** Code cleanup done in `src/core/diagnostics.js` and `src/extension/ui/views-diagnostics.js` (test "N25" in `tests/review-2026-12-24-rest.test.js`). Left unchecked waiting for Krishna to approve removing line 30 from `docs/privacy.md`.
+- **Worker note:** Done 2026-12-25. Site icons came back in a new form (`src/core/favicons.js`), so Diagnostics counts them again as part of the cache size (test "N25"), and `docs/privacy.md` describes them with the text Krishna approved.
 - **Reviewer note:** Code cleanup verified 2026-12-24: `diagnostics.js` omits `faviconCacheBytes` and live Diagnostics screenshot shows `Local cache size 0 B (vault 4.9 KB)`. Left unchecked waiting for Krishna on `docs/privacy.md:30`.
 
 ### N26. GitHub release workflow builds with placeholder Firebase config (from old N16)
 
-- [ ] Marked as complete
+- [x] Marked as complete
 - [ ] Verified
 - **Where:** `.github/workflows/release.yml:23-35`, `build-config.mjs`
 - **Problem:** GitHub does not have `src/lib/firebase-config.local.js`, so the release workflow attaches an extension zip built with placeholder Firebase values (offline only).
 - **Fix:** Wait for Krishna's decision: either inject secrets to create `src/lib/firebase-config.local.js` in the workflow, or build the store zip locally. In either case, add a guard in the release workflow that fails when `configInUse()` is `'placeholder'`.
 - **Verify with:** Run the release guard without `src/lib/firebase-config.local.js`: the step exits non-zero with a clear message.
 - **Proof:** Read in the workflow.
-- **Worker note:** Left unchecked waiting for Krishna's decision: inject CI secrets or build store zip locally (then add placeholder guard in `.github/workflows/release.yml`).
+- **Worker note:** Done 2026-12-25. Krishna decided: the store zip is built on the personal laptop. `scripts/package-extension.mjs` stops when the build holds the placeholder key, so the workflow stops too. Test: `tests/package-extension.test.js`.
 - **Reviewer note:** Left unchecked waiting for Krishna: CI secret vs local zip build for `src/lib/firebase-config.local.js`.
 
 ### N27. PWA CSP hardcodes one Firebase `authDomain` in `frame-src`
@@ -683,13 +683,13 @@ Previous reviews: [docs/archive/review-2026-12-24.md](docs/archive/review-2026-1
 
 ### S17. Unused code and minor cleanup (see table below)
 
-- [ ] Marked as complete
+- [x] Marked as complete
 - [ ] Verified
 - **Where:** `build.mjs:14`, `src/core/i18n.js:12-34`, `src/extension/content/submit-button.js:58`, `src/extension/picker/picker.js:16-17`, `src/extension/ui/views-vault.js:1463`
 - **Problem:** See the cleanup table at the bottom of this file.
 - **Fix:** Remove the unused `readdir` import in `build.mjs`. Reuse `const list = entries()` in `openExport()`. Ask Krishna whether to delete the four unused locale functions in `src/core/i18n.js`. Consider reusing `isReallyVisible` in `submit-button.js:58` and tightening `parentTarget` fallback in `picker.js:16-17`.
 - **Proof:** Searched `src/` and `tests/` by name.
-- **Worker note:** Rows 1 (`build.mjs` `readdir`), 2 (`recovery-ui.js` duplicates), 3 (`diagnostics.js`/`views-diagnostics.js` `FAVICON_CACHE`), and 5 (`views-vault.js` `openExport` `list`) done. Left unchecked waiting for Krishna's decision on row 4 (4 unused locale functions in `src/core/i18n.js`).
+- **Worker note:** Done 2026-12-25. Krishna decided on row 4: the four locale functions are deleted, `t()` stays. Rows 1, 2, 3 and 5 were done before. The two "consider" points are not done.
 - **Reviewer note:** Rows 1, 2, 3, and 5 confirmed clean (`git grep readdir build.mjs` empty, `FAVICON_CACHE` only in `constants.js`). Left unchecked waiting for Krishna on row 4 (`src/core/i18n.js`).
 
 ### S18. Chrome Web Store may refuse the `key` line in `manifest.json` (from old S13)

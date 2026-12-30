@@ -41,7 +41,7 @@ export async function startWorker() {
   return {
     chrome, alarms, sentToTabs, log,
     fromPopup: (m) => send(m, { id: OKEY_ID, url: `chrome-extension://${OKEY_ID}/popup/popup.html`, origin: `chrome-extension://${OKEY_ID}` }),
-    fromPage: (m) => send(m, { id: OKEY_ID, url: 'https://site.test/', origin: 'https://site.test', tab: { id: 1, url: 'https://site.test/' } }),
+    fromPage: (m, url = 'https://site.test/', tab = 1) => send(m, { id: OKEY_ID, url, origin: new URL(url).origin, tab: { id: tab, url } }),
     fire: async (name) => { alarms.delete(name); for (const f of on.alarm) await f({ name }); },
   };
 }

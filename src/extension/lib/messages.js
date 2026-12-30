@@ -26,7 +26,8 @@ export const MSG = Object.freeze({
   TOUCH_SESSION: 'TOUCH_SESSION',
   ADD_CREDENTIAL: 'ADD_CREDENTIAL',
 
-  // A generated password the user may still want to save (content script only)
+  // A generated or typed login the user may still want to save (content script only)
+  REMEMBER_TYPED: 'REMEMBER_TYPED',
   REMEMBER_GENERATED: 'REMEMBER_GENERATED',
   GET_GENERATED_OFFER: 'GET_GENERATED_OFFER',
   SAVE_GENERATED: 'SAVE_GENERATED',

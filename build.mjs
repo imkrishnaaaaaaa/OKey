@@ -16,6 +16,7 @@ import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { hashTree } from './build-id.mjs';
+import { buildPages } from './build-pages.mjs';
 import { localConfigPlugin, configInUse, firebaseAuthDomain, missingExtensionFiles } from './build-config.mjs';
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
@@ -27,7 +28,9 @@ const shared = {
   bundle: true,
   format: 'esm',
   target: ['chrome110', 'firefox115', 'safari16'],
-  sourcemap: true,
+  // Map files are for finding bugs in watch mode. In a release they are two thirds of the download.
+  minify: !watch,
+  sourcemap: watch,
   legalComments: 'none',
   logLevel: 'info',
   define: { 'process.env.NODE_ENV': '"production"' },
@@ -55,6 +58,7 @@ async function buildExtension() {
       'popup/popup': 'src/extension/popup/popup.js',
       'offscreen/offscreen': 'src/extension/offscreen/offscreen.js',
       'picker/picker': 'src/extension/picker/picker.js',
+      'unlock/unlock': 'src/extension/unlock/unlock.js',
     },
     outdir: out,
     splitting: false,
@@ -78,7 +82,6 @@ async function buildExtension() {
   await copyTree('src/extension/popup/popup.css', path.join(out, 'popup/popup.css'));
   await copyTree('src/extension/offscreen/offscreen.html', path.join(out, 'offscreen/offscreen.html'));
   await copyTree('src/extension/unlock/unlock.html', path.join(out, 'unlock/unlock.html'));
-  await copyTree('src/extension/unlock/unlock.js', path.join(out, 'unlock/unlock.js'));
   await copyTree('src/extension/picker/picker.html', path.join(out, 'picker/picker.html'));
   await copyTree('src/extension/picker/picker.css', path.join(out, 'picker/picker.css'));
   await copyTree('src/extension/content/content.css', path.join(out, 'content/content.css'));
@@ -126,6 +129,9 @@ async function buildPwa() {
   await copyTree('src/pwa/icons', path.join(out, 'icons'));
   await copyTree('src/pwa/fonts', path.join(out, 'fonts'));
   await copyTree('styles', path.join(out, 'styles'));
+
+  const left = await buildPages(ROOT, out);
+  if (left.length) console.log(`[build] not published, the text still has gaps: ${left.join(', ')}`);
 
   // The service worker is built last: its cache name carries a hash of everything
   // else, so any change to the app makes installed copies fetch the new files.

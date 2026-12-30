@@ -6,6 +6,8 @@
  * service worker directly; tells the host page only "unlocked".
  */
 
+import { unlockWait } from '../background/unlock-gate.js';
+
 const pin = /** @type {HTMLInputElement} */ (document.getElementById('pin'));
 const err = document.getElementById('err');
 let busy = false;
@@ -46,15 +48,19 @@ async function submit() {
   if (busy || pin.value.length < 4) return;
   busy = true;
   pin.disabled = true;
-  setStatus('Unlocking…', false);
-  // After wrong tries, the service worker intentionally slows down (4 s up to 60 s).
-  const slowNote = setTimeout(() => {
-    setStatus('Still checking… (slowed after wrong tries)', false);
-  }, 2500);
+  // From the third wrong PIN on the worker waits before the next try (4 s, up to 60 s). Count down, so it does not look stuck.
+  const until = Date.now() + await unlockWait(chrome.storage.session).catch(() => 0);
+  const say = () => {
+    const left = Math.ceil((until - Date.now()) / 1000);
+    if (left > 0) setStatus(`Wrong PIN before. Checking in ${left} s…`, false);
+    else setStatus(Date.now() - until > 3000 ? 'Still working. This computer is busy…' : 'Unlocking…', false);
+  };
+  say();
+  const slowNote = setInterval(say, 250);
   let ok = false;
   try {
     const res = await sendUnlock(pin.value);
-    clearTimeout(slowNote);
+    clearInterval(slowNote);
     if (res?.success) {
       ok = true;
       // Tell only the page that embeds this frame, not any window that might be listening.
@@ -71,7 +77,7 @@ async function submit() {
     setStatus(res?.error || 'Incorrect PIN', true);
     shake();
   } catch (e) {
-    clearTimeout(slowNote);
+    clearInterval(slowNote);
     setStatus(
       e?.message === 'TIMEOUT'
         ? 'Unlock took too long. Wait a moment and try again.'
@@ -80,7 +86,7 @@ async function submit() {
     );
     shake();
   } finally {
-    clearTimeout(slowNote);
+    clearInterval(slowNote);
     if (!ok) {
       busy = false;
       pin.disabled = false;

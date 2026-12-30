@@ -15,7 +15,7 @@ A page fails its test when it reports an error in the console or calls any addre
 
 ## Android
 
-You need the Android SDK and an emulator with a Google Play image of Android 16. The tests remove OKey from that emulator and set a screen lock (PIN 1111), so use one that you do not need for anything else.
+You need the Android SDK and an emulator with a Google Play image of Android 16. The tests remove OKey from that emulator and set a screen lock (PIN 1111), which they also type after a restart, so use one that you do not need for anything else.
 
 1. Start the emulators of Firebase: `npx firebase-tools@14.27.0 emulators:start --only auth,firestore --project demo-okey`
 2. Start the phone: `emulator -avd <name> -port 5580`

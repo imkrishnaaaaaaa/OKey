@@ -429,10 +429,13 @@ test('import: OKey\'s own CSV is detected, dropped rows are counted, and an empt
     setView('settings'); await flush();
     app.find((n) => n.tag === 'button' && n.textContent === 'From file…').click();
     await flush();
+    const lastToast = () => dom.body.findAll((n) => n.className?.startsWith?.('nb-toast ')).pop();
+    const before = lastToast();
     dom.body.find((n) => n.tag === 'input' && n.attrs.type === 'file').files = [{ text: async () => csv }];
     dom.body.find((n) => n.tag === 'button' && n.children.some((c) => c.text === 'Import')).click();
-    await new Promise((r) => setTimeout(r, 80));
-    return dom.body.findAll((n) => n.className?.startsWith?.('nb-toast ')).map(textOf).pop() || '';
+    // Wait for the message itself. A fixed wait is too short on a busy computer.
+    for (const end = Date.now() + 5000; Date.now() < end && (!lastToast() || lastToast() === before);) await flush();
+    return textOf(lastToast() || {});
   };
   const own = 'Site Name,Domain,Username,Password,TOTP Secret,Notes,Tags,Type\nGitHub,github.com,alice,-pw1,,,,password\n,,,,,,,password\nGitLab,gitlab.com,bob,pw2,,,,password\n';
   const msg = await run(own);

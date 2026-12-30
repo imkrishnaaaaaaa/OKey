@@ -52,6 +52,20 @@ export function listSiteCredentials(vault, url, { others = false } = {}) {
 }
 
 /**
+ * The saved login that a typed or generated one belongs to, or null. Only logins for this very site count,
+ * not those of a sibling subdomain. Without a user name (a "change password" page) it must be the only one.
+ * @param {import('../../core/vault.js').Vault} vault an unlocked vault
+ * @param {{ hostname: string, username: string }} draft
+ */
+export function savedLoginFor(vault, { hostname, username }) {
+  const all = vault.getEntries({ type: 'password' });
+  const here = matchDomain(`https://${hostname}`, all).filter((m) => m.confidence >= 80).map((m) => all.find((e) => e.id === m.id));
+  const name = username.trim().toLowerCase();
+  if (name) return here.find((e) => e.username.trim().toLowerCase() === name) || null;
+  return here.length === 1 ? here[0] : null;
+}
+
+/**
  * @param {import('../../core/vault.js').Vault} vault an unlocked vault
  * @param {string} url the page asking
  * @param {string} id the login the user clicked

@@ -54,7 +54,7 @@ The version comes from `package.json`. Version `2.3.0` becomes version code `203
 | `saveFile` | Web downloads do nothing in an app. This opens the "Save as" screen. |
 | `copySecret` | A web page cannot hide a password from the clipboard preview, and cannot clear the clipboard from the background. |
 | `googleIdToken` | Google refuses its sign-in page in a web view. |
-| `scanQr` | Opens Google's scanner for 2FA codes. OKey needs no camera permission, and no photo of the code is stored. |
+| `scanQr` | Opens Google's scanner for 2FA codes, also for the export of Google Authenticator with many accounts. OKey needs no camera permission, and no photo of the code is stored. |
 | `autofillRequest`, `autofillFinish`, `autofillStatus`, `autofillEnable`, `autofillDisable` | Fill in other apps, see below. |
 
 Android can pause an app that is in the background. The clipboard is then cleared when the app wakes up or is opened again, which can be later than the time set in Settings.

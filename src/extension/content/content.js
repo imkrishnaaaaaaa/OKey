@@ -369,15 +369,34 @@ function rememberGenerated(passwordEl, pw) {
   window.addEventListener('pagehide', send, { once: true });
 }
 
-/** On the next page of this tab, offer once to save the generated password. Real clicks only. */
-async function offerGeneratedSave() {
-  const res = await sendMsg({ type: MSG.GET_GENERATED_OFFER });
-  const host = res?.success && res.offer?.hostname;
-  if (!host) return;
-  const t = document.createElement('div');
+/** Is a sign-in still going on? A page that is loading or shows a password box may be a refused login. */
+let signInSince = Date.now();
+const signingIn = () => document.readyState !== 'complete' || Date.now() - signInSince < 1500
+  || allInputs().some((el) => isPasswordField(el) && el.getClientRects().length > 0);
+
+let offerTimer = null;
+/** Ask the worker for a login to save. It answers "wait" while the sign-in is not over, for 30 seconds at most. */
+async function offerSave(tries = 40) {
+  clearTimeout(offerTimer);
+  if (!document.body) { document.addEventListener('DOMContentLoaded', () => offerSave(), { once: true }); return; }
+  const res = await sendMsg({ type: MSG.GET_GENERATED_OFFER, signingIn: signingIn() });
+  if (res?.offer) showSaveOffer(res.offer);
+  else if (res?.wait && tries > 1) {
+    clearTimeout(offerTimer); // a second call may have started its own while this one waited
+    offerTimer = setTimeout(() => offerSave(tries - 1), 750);
+  }
+}
+
+let offerBox = null;
+/** Real clicks only. The saved user name is never shown, because the page can read this box. */
+function showSaveOffer({ hostname: host, username, update, canStop }) {
+  offerBox?.remove();
+  const t = offerBox = document.createElement('div');
   t.className = 'okey-toast okey-toast-action';
+  t.setAttribute('role', 'status');
   const label = document.createElement('span');
-  label.textContent = `Save the new password for ${host}?`;
+  const who = username ? `${username} on ${host}` : host;
+  label.textContent = update ? `Update the saved password for ${who}?` : `Save this login for ${who}?`;
   const act = (text, handler) => {
     const b = document.createElement('button');
     b.type = 'button';
@@ -385,18 +404,69 @@ async function offerGeneratedSave() {
     b.addEventListener('click', (e) => { if (e.isTrusted) handler(); }); // the page cannot click it for the user
     return b;
   };
-  const save = act('Save', async () => {
+  const save = act(update ? 'Update' : 'Save', async () => {
     t.remove();
     const r = await sendMsg({ type: MSG.SAVE_GENERATED });
-    toast(r?.success ? `Saved a login for ${host}` : 'Could not save. Unlock OKey and try again.');
+    if (r?.success) toast(r.update ? `Updated the password for ${host}` : `Saved a login for ${host}`);
+    else toast(r && !r.locked ? `Could not save: ${r.error}` : 'Could not save. Unlock OKey and try again.');
   });
-  const no = act('No thanks', () => {
-    t.remove();
-    sendMsg({ type: MSG.DISMISS_GENERATED });
-  });
-  t.append(label, save, no);
+  const dismiss = (never) => { t.remove(); sendMsg({ type: MSG.DISMISS_GENERATED, never }); };
+  t.append(label, save, act('No thanks', () => dismiss(false)));
+  if (canStop) {
+    const never = act('Never', () => dismiss(true));
+    never.setAttribute('aria-label', `Never offer to save a login for ${host}`);
+    t.append(never);
+  }
   document.body.appendChild(t);
   setTimeout(() => t.remove(), 15000);
+}
+
+// Boxes of type "password" that hold something else: a card's security code, a short PIN, a one-time code.
+const isLoginPassword = (el) => isPasswordField(el) && el.value && !(el.maxLength > 0 && el.maxLength < 6)
+  && !/(^|\s)(cc-|one-time-code)/i.test(pageAutocomplete(el)) && isVisiblyFillable(el);
+
+let lastTyped = '';
+/** The user sends a form. If it holds a login, the worker decides whether it is one to save. */
+async function noteTypedLogin(anchor) {
+  const boxes = deepQueryAll(anchor.form || document, 'input');
+  const secrets = boxes.filter(isLoginPassword).map((el) => el.value);
+  const username = guessUsername(boxes.filter((el) => el.getClientRects().length > 0)) || guessUsername(boxes);
+  // Three boxes are old, new, new again. If the last two differ, the site will refuse the form.
+  if (secrets.length > 2 && secrets.at(-1) !== secrets.at(-2)) return;
+  const secret = secrets.at(-1) || '';
+  if (!secret && !(username && looksLikeLoginBox(anchor))) return; // no login, and not the first step of one
+  const seen = JSON.stringify([username, secret]);
+  if (seen === lastTyped) return; // Enter, click and submit all report the same login
+  lastTyped = seen;
+  setTimeout(() => { lastTyped = ''; }, 1000); // do not keep the password here
+  signInSince = Date.now();
+  const res = await sendMsg({ type: MSG.REMEMBER_TYPED, username, password: secret });
+  if (res?.remembered) offerSave(); // sites that sign in without loading a new page
+}
+
+/** Enter in a login box, the login button, or a form that is sent. Many sites use no real form. */
+function watchTypedLogins() {
+  const loginBox = (scope) => {
+    const boxes = deepQueryAll(scope, 'input').filter((el) => el.value && el.getClientRects().length > 0);
+    return boxes.find(isPasswordField) || boxes.find(looksLikeLoginBox);
+  };
+  const note = (box) => { if (box) noteTypedLogin(box).catch(() => {}); };
+  window.addEventListener('submit', (e) => {
+    const form = /** @type {any} */ (e.composedPath()[0]);
+    if (e.isTrusted && form?.tagName === 'FORM') note(loginBox(form));
+  }, true);
+  window.addEventListener('keydown', (e) => {
+    const box = /** @type {any} */ (e.composedPath()[0]);
+    if (e.isTrusted && e.key === 'Enter' && box?.tagName === 'INPUT' && (isPasswordField(box) || looksLikeLoginBox(box))) note(box);
+  }, true);
+  window.addEventListener('click', (e) => {
+    if (!e.isTrusted) return;
+    const button = e.composedPath().find((n) => /** @type {any} */ (n).matches?.('button, input[type="submit"], input[type="button"], input[type="image"], [role="button"]'));
+    if (!button) return;
+    const box = loginBox(document);
+    // Only the button that signs in. An eye icon or a menu is pressed while the login is half typed.
+    if (box && findSubmitButton(box, pageButtonApi()) === button) note(box);
+  }, true);
 }
 
 /**
@@ -953,7 +1023,10 @@ function bindContentActivityTracking() {
   });
 }
 
-if (window.top === window) offerGeneratedSave();
+if (window.top === window) {
+  offerSave();
+  watchTypedLogins();
+}
 scan();
 mo.observe(document.documentElement, { childList: true, subtree: true });
 bindContentActivityTracking();

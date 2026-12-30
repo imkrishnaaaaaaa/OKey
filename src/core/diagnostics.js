@@ -64,6 +64,7 @@ export async function clearDiagnosticsLog(store) {
 export async function buildDiagnosticsSnapshot({ store, entryCount = 0, settings = {} }) {
   const keys = [
     STORAGE_KEYS.BREACH_CACHE,
+    STORAGE_KEYS.FAVICON_CACHE,
     STORAGE_KEYS.VAULT_DATA,
     STORAGE_KEYS.DIAGNOSTICS_LOG,
   ];
@@ -76,7 +77,7 @@ export async function buildDiagnosticsSnapshot({ store, entryCount = 0, settings
     lastSyncErrorAt: log.lastSyncErrorAt || '',
     eventCount: log.events.length,
     vaultBytes: byteSize(raw[STORAGE_KEYS.VAULT_DATA]),
-    breachCacheBytes: byteSize(raw[STORAGE_KEYS.BREACH_CACHE]),
+    cacheBytes: byteSize(raw[STORAGE_KEYS.BREACH_CACHE]) + byteSize(raw[STORAGE_KEYS.FAVICON_CACHE]),
     breachCheckEnabled: !!settings.breachCheckEnabled,
     diagnosticsEnabled: !!settings.diagnosticsEnabled,
   };

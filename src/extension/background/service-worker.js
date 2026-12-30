@@ -15,9 +15,10 @@
 import { MSG } from '../lib/messages.js';
 import { SYNC, SECURITY, STORAGE_KEYS, DEFAULT_SETTINGS } from '../../core/constants.js';
 import { Vault } from '../../core/vault.js';
+import { bytesToBase64 } from '../../core/encoding.js';
 import { extractDomain } from '../../core/domain-matcher.js';
 import { captureTabFavicon } from '../../core/favicons.js';
-import { listSiteCredentials, getCredentialSecret, isSecurePage } from './credentials.js';
+import { listSiteCredentials, getCredentialSecret, isSecurePage, savedLoginFor } from './credentials.js';
 import { createFillSessions } from '../lib/fill-session.js';
 import { createGeneratedDrafts } from '../lib/generated-draft.js';
 import { createUnlockGate } from './unlock-gate.js';
@@ -103,6 +104,7 @@ async function route(message, sender) {
       if (isExtensionPageSender(sender, chrome.runtime.id)) return { success: false, error: 'Rejected sender' };
       if (typeof sender?.tab?.id === 'number') await pickers.close(sender.tab.id);
       return { success: true };
+    case MSG.REMEMBER_TYPED:
     case MSG.REMEMBER_GENERATED:
     case MSG.GET_GENERATED_OFFER:
     case MSG.SAVE_GENERATED:
@@ -163,6 +165,7 @@ const CONTENT_ONLY_TYPES = new Set([
   MSG.GET_SITE_CREDENTIALS,
   MSG.GET_CREDENTIAL_SECRET,
   MSG.ADD_CREDENTIAL,
+  MSG.REMEMBER_TYPED,
   MSG.REMEMBER_GENERATED,
   MSG.GET_GENERATED_OFFER,
   MSG.SAVE_GENERATED,
@@ -291,12 +294,7 @@ async function addCredential(data, tab = null) {
   try {
     const entry = await vault.addEntry(data);
     vault.lock();
-    if (tab?.favIconUrl) {
-      const settings = await getSettings();
-      if (settings.faviconsEnabled) {
-        captureTabFavicon({ store: local, enabled: true, tab, expectedDomain: entry.domain }).catch(() => {});
-      }
-    }
+    await keepSiteIcon(tab, entry.domain);
     // No secrets go back to the page. To fill it, the content script asks for
     // the secret of this one id (GET_CREDENTIAL_SECRET).
     const safeEntry = {
@@ -310,6 +308,12 @@ async function addCredential(data, tab = null) {
   } catch (err) {
     vault.lock();
     return { success: false, error: err.message };
+  }
+}
+
+async function keepSiteIcon(tab, domain) {
+  if (tab?.favIconUrl && (await getSettings()).faviconsEnabled) {
+    captureTabFavicon({ store: local, enabled: true, tab, expectedDomain: domain }).catch(() => {});
   }
 }
 
@@ -400,6 +404,9 @@ async function onAlarm(alarm) {
     case SYNC.ALARM_NAME:
       await backgroundSync();
       break;
+    case SYNC.DRAFT_ALARM:
+      if (!(await generatedDrafts.sweep())) await chrome.alarms.clear(SYNC.DRAFT_ALARM);
+      break;
     case SYNC.SOON_ALARM:
       if ((await backgroundSync()).skipped === 'popup-open') await syncSoon();
       break;
@@ -457,38 +464,132 @@ async function clearActiveFillingSession(sender) {
   return { success: true };
 }
 
-// ---- Generated passwords the user may still save ----
+// ---- Generated passwords and typed logins the user may still save ----
 const generatedDrafts = createGeneratedDrafts(chrome.storage.session);
+const sweepDrafts = () => chrome.alarms.create(SYNC.DRAFT_ALARM, { periodInMinutes: 1 });
+
+/** How "Never" remembers a site: a hash with this vault's salt, so the list on disk names no site. */
+async function siteMark(hostname) {
+  const { [STORAGE_KEYS.VAULT_SALT]: salt = '' } = await local.get(STORAGE_KEYS.VAULT_SALT);
+  const text = new TextEncoder().encode(`${salt}|${extractDomain(hostname) || hostname}`);
+  return bytesToBase64(new Uint8Array(await crypto.subtle.digest('SHA-256', text)));
+}
+const neverList = async () => (await local.get(STORAGE_KEYS.NEVER_SAVE))[STORAGE_KEYS.NEVER_SAVE] || [];
+
+/**
+ * The user signed in with a login they typed. Keep it only when OKey is open and the vault does not have it.
+ * A message without a password is the first step of a two-step login.
+ */
+async function rememberTyped(tabId, sender, { username, password }) {
+  const { hostname, title } = senderSite(sender, chrome.runtime.id);
+  if (!hostname || !isSecurePage(senderUrl(sender)) || !(await getSettings()).offerToSave) return { success: true };
+  if ((await neverList()).includes(await siteMark(hostname))) return { success: true };
+  const vault = await openTransientVault({ touch: false });
+  if (!vault) return { success: true };
+  try {
+    if (!password) {
+      if (username) await generatedDrafts.setName(tabId, { hostname, username });
+      await sweepDrafts();
+      return { success: true };
+    }
+    const step = username ? null : await generatedDrafts.getName(tabId);
+    const name = username || (step && extractDomain(step.hostname) === extractDomain(hostname) ? step.username : '');
+    const draft = { hostname, title, username: name, password, typed: true };
+    if (savedLoginFor(vault, draft)?.password === password) {
+      await generatedDrafts.clear(tabId);
+      return { success: true };
+    }
+    // A password OKey made itself is offered on any next page, also on a login page. Keep it that way.
+    const waiting = await generatedDrafts.get(tabId);
+    const generated = waiting && !waiting.typed && waiting.password === password;
+    await generatedDrafts.set(tabId, generated ? { ...waiting, username: waiting.username || name } : draft);
+    await sweepDrafts();
+    return { success: true, remembered: true };
+  } finally {
+    vault.lock();
+  }
+}
+
+/** What the page may show: the site, the name the user typed there, and whether a saved login changes. */
+async function offerDraft(tabId, signingIn) {
+  const draft = await generatedDrafts.get(tabId);
+  if (!draft) return { success: true, offer: null };
+  if (draft.typed) {
+    if (!(await getSettings()).offerToSave) {
+      await generatedDrafts.clear(tabId);
+      return { success: true, offer: null };
+    }
+    // The password box is still there: the site may have refused the password.
+    if (signingIn) return { success: true, offer: null, wait: true };
+  }
+  const offer = await generatedDrafts.offer(tabId);
+  if (!offer) return { success: true, offer: null };
+  const vault = await openTransientVault({ touch: false });
+  const update = !!vault && !!savedLoginFor(vault, draft);
+  vault?.lock();
+  return { success: true, offer: { ...offer, username: draft.username, update, canStop: !!draft.typed && !update } };
+}
+
+/** Save the draft: a new login, or the new password of a saved one. The old password stays in its history. */
+async function saveDraft(draft, tab) {
+  const vault = await openTransientVault();
+  if (!vault) return { success: false, locked: true, error: 'OKey is locked' }; // the draft stays, so the user can retry
+  let update = false;
+  try {
+    const saved = savedLoginFor(vault, draft);
+    if (saved) {
+      update = true;
+      if (saved.password !== draft.password) await vault.updateEntry(saved.id, { password: draft.password });
+    } else {
+      // addEntries, because it finds a free name when another account of this site is saved.
+      const { failed } = await vault.addEntries([{
+        siteName: draft.hostname, domain: draft.hostname, username: draft.username, password: draft.password, entryType: 'password',
+      }]);
+      if (failed.length) return { success: false, error: failed[0].message };
+    }
+  } catch (err) {
+    return { success: false, error: err.message };
+  } finally {
+    vault.lock();
+  }
+  await keepSiteIcon(tab, draft.hostname);
+  backgroundSync().catch(console.error);
+  return { success: true, update, hostname: draft.hostname };
+}
 
 async function handleGenerated(message, sender) {
   const tabId = sender?.tab?.id;
   if (typeof tabId !== 'number') return { success: false, error: 'No tab ID found' };
+  // A longer password is refused, because a cut one would be saved wrong.
+  const password = typeof message.password === 'string' && message.password.length <= 256 ? message.password : '';
+  const username = typeof message.username === 'string' ? message.username.slice(0, 200) : '';
   switch (message.type) {
+    case MSG.REMEMBER_TYPED:
+      if (message.password && !password) return { success: false, error: 'Nothing to remember' };
+      return rememberTyped(tabId, sender, { username, password });
     case MSG.REMEMBER_GENERATED: {
       const { hostname, title } = senderSite(sender, chrome.runtime.id);
-      const password = typeof message.password === 'string' ? message.password.slice(0, 256) : '';
-      const username = typeof message.username === 'string' ? message.username.slice(0, 200) : '';
       if (!hostname || !password) return { success: false, error: 'Nothing to remember' };
       await generatedDrafts.set(tabId, { hostname, title, username, password });
+      await sweepDrafts();
       return { success: true };
     }
     case MSG.GET_GENERATED_OFFER:
-      return { success: true, offer: await generatedDrafts.offer(tabId) };
+      return offerDraft(tabId, message.signingIn === true);
     case MSG.SAVE_GENERATED: {
       const draft = await generatedDrafts.get(tabId);
       if (!draft) return { success: false, error: 'Nothing to save' };
-      try {
-        const res = await addCredential({
-          siteName: draft.hostname, domain: draft.hostname, username: draft.username,
-          password: draft.password, entryType: 'password',
-        }, sender?.tab);
-        if (res.success) await generatedDrafts.clear(tabId);
-        return { success: res.success, error: res.error, hostname: draft.hostname };
-      } catch (err) {
-        return { success: false, error: err.message }; // locked: the draft stays so the user can retry
-      }
+      const res = await saveDraft(draft, sender?.tab);
+      if (res.success) await generatedDrafts.clear(tabId);
+      return res;
     }
     default: // DISMISS_GENERATED
+      if (message.never === true) {
+        const draft = await generatedDrafts.get(tabId);
+        const mark = draft?.typed && await siteMark(draft.hostname);
+        const list = await neverList();
+        if (mark && !list.includes(mark)) await local.set({ [STORAGE_KEYS.NEVER_SAVE]: [...list, mark].slice(-500) });
+      }
       await generatedDrafts.clear(tabId);
       return { success: true };
   }

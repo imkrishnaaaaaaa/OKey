@@ -416,6 +416,20 @@ body:has(.nb-overlay) .nb-toast-container { bottom: calc(20px + var(--inset-bott
 .nb-toast-icon { display: inline-flex; color: #b7abff; }
 .nb-toast-success .nb-toast-icon { color: #6fe0bb; }
 .nb-toast-error .nb-toast-icon { color: #ff9dab; }
+.nb-toast-action {
+  pointer-events: auto; /* the box around it lets clicks through */
+  min-height: 32px;
+  margin: -6px -10px -6px 4px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: var(--r-pill);
+  background: rgba(255, 255, 255, 0.16);
+  color: #fff;
+  font: inherit;
+  cursor: pointer;
+}
+.nb-toast-action:hover { background: rgba(255, 255, 255, 0.26); }
+.nb-toast-action:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
 .nb-toast-exit { animation: nb-toast-out var(--dur-fast) ease-in forwards; }
 @keyframes nb-toast-in { from { opacity: 0; transform: translateY(14px); } }
 @keyframes nb-toast-out { to { opacity: 0; transform: translateY(6px); } }

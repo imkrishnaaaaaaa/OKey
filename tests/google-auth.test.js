@@ -78,3 +78,13 @@ test('a token that Firebase refuses is a plain message, not a raw error', async 
   const { promise } = run({ signInWithToken: async () => { throw Object.assign(new Error('INVALID_IDP_RESPONSE'), { code: 'auth/invalid-credential' }); } });
   await assert.rejects(promise, (e) => /Google sign-in failed/.test(e.message) && !/INVALID_IDP/.test(e.message));
 });
+
+test('the message says what went wrong: network trouble in words, anything else with its short code only', async () => {
+  const refuse = (code) => run({ signInWithToken: async () => { throw Object.assign(new Error('secret me@example.com'), { code }); } }).promise;
+  await assert.rejects(refuse('auth/network-request-failed'), { message: 'Network trouble. Check your connection and try again' });
+  await assert.rejects(refuse('auth/internal-error'), { message: 'Google sign-in failed. Try again, or use email and password (auth/internal-error)' });
+  await assert.rejects(refuse(undefined), { message: 'Google sign-in failed. Try again, or use email and password' });
+  await assert.rejects(refuse('me@example.com token'), (e) => !/example/.test(e.message));
+  const { promise } = run({ launchWebAuthFlow: async () => { throw new Error('Authorization page could not be loaded.'); } });
+  await assert.rejects(promise, { message: 'Network trouble. Check your connection and try again' });
+});

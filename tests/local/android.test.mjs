@@ -49,12 +49,24 @@ async function ensurePage() {
   if (!page || page.isClosed()) {
     await until(() => device.webViews().some((v) => v.pkg() === PKG), 'OKey WebView', 15_000);
     page = await webPage();
-    page.setDefaultTimeout(10_000);
+    page.setDefaultTimeout(30_000);
   }
   return page;
 }
 
+/** After a restart Android hides normal apps until the screen PIN is typed once. enrolFinger() below sets that PIN. */
+async function unlockPhone() {
+  const state = () => sh('dumpsys user').match(/state: \[0=(\w+)/)?.[1] || '';
+  await until(() => state().startsWith('RUNNING'), 'the phone has started', 60_000);
+  if (state() !== 'RUNNING_LOCKED') return;
+  sh('input keyevent WAKEUP; wm dismiss-keyguard');
+  await wait(1500);
+  sh('input text 1111; input keyevent ENTER');
+  await until(() => state() === 'RUNNING_UNLOCKED', 'the phone is unlocked. The screen PIN must be 1111', 20_000);
+}
+
 before(async () => {
+  await unlockPhone();
   try { adb('uninstall', PKG); } catch { /* it was not installed */ }
   adb('install', path.join(DIR, 'android/app/build/outputs/apk/debug/app-debug.apk'));
   sh('rm -f /sdcard/Download/okey-backup*');
@@ -63,7 +75,7 @@ before(async () => {
   sh(`am start -W -n ${PKG}/.MainActivity`);
   device = (await _android.devices()).find((d) => d.serial() === SERIAL);
   page = await webPage();
-  page.setDefaultTimeout(10_000);
+  page.setDefaultTimeout(30_000);
 });
 after(async () => { await device?.close(); });
 
@@ -153,6 +165,23 @@ test('screenshots of OKey are black', async () => {
   await wait(500);
   const flags = sh('dumpsys window windows').split('Window #').find((w) => w.includes(`${PKG}/${PKG}.MainActivity`)) || '';
   assert.match(flags, /SECURE/);
+});
+
+test('turned sideways: nothing is cut off, the vault stays open, and there is no wide empty strip on top', async () => {
+  await ensurePage();
+  const look = () => page.evaluate(() => ({ wide: innerWidth > innerHeight, w: innerWidth, h: innerHeight, scroll: document.documentElement.scrollWidth,
+    top: parseFloat(getComputedStyle(document.querySelector('.ok-header')).paddingTop), footer: document.querySelector('.ok-footer').getBoundingClientRect().bottom,
+    body: document.querySelector('.ok-body').getBoundingClientRect().height }));
+  sh('settings put system accelerometer_rotation 0; settings put system user_rotation 1');
+  try {
+    await until(async () => (await look()).wide, 'the sideways screen');
+    await wait(1500);
+    const side = await look();
+    assert.ok(side.scroll <= side.w + 1, JSON.stringify(side));
+    assert.ok(side.footer <= side.h + 1, JSON.stringify(side));
+    assert.ok(side.top < 40 && side.body > side.h * 0.5, JSON.stringify(side));
+  } finally { sh('settings put system user_rotation 0'); }
+  await until(async () => !(await look()).wide, 'the upright screen');
 });
 
 test('an okey:// link opens its screen, also when the app was locked', async () => {

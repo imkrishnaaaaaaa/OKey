@@ -9,8 +9,9 @@
 import { APP, ENTRY_TYPES } from './constants.js';
 import { MAX_NOTES, sanitizeAttachments } from './schema.js';
 import { cleanKdfParams } from './kdf.js';
+import { parseMigrationLink } from './otp-migration.js';
 import { parseOtpAuthUri, parseTotpInput, normalizeTotpParams, hasCustomTotp, buildOtpAuthUri } from './totp.js';
-import { normalizeDomain } from './domain-matcher.js';
+import { extractDomain, normalizeDomain } from './domain-matcher.js';
 import { nowIso } from './util.js';
 import { base64ToBytes } from './encoding.js';
 import { ValidationError } from './errors.js';
@@ -263,7 +264,7 @@ export function countCsvRows(csv) {
 export function sniffFormat(text) {
   if (/^\s*\{/.test(text)) return 'bitwarden';
   const header = String(text).trimStart().split(/\r?\n/, 1)[0].toLowerCase().replace(/\s+/g, ' ');
-  if (header.includes('otpauth://')) return 'otp';
+  if (header.includes('otpauth://') || header.includes('otpauth-migration://')) return 'otp';
   if (header.includes('site name') && header.includes('domain')) return 'okey';
   if (header.includes('grouping') && header.includes('extra')) return 'lastpass';
   if (header.includes('secretname') || header.includes('secreturl')) return 'zoho';
@@ -329,29 +330,104 @@ export function importBitwarden(jsonText) {
     .filter((e) => e.domain || e.siteName);
 }
 
-/** Any text containing otpauth:// URIs (e.g. Google Authenticator export). */
-export function importOtpAuthUris(text) {
-  const matches = String(text).match(/otpauth:\/\/totp\/[^\s"']+/g) || [];
-  return matches
-    .map((uri) => {
-      try {
-        const p = parseOtpAuthUri(uri);
-        return {
-          siteName: p.issuer || p.account || '',
-          domain: p.issuer ? normalizeDomain(p.issuer) : '',
-          username: p.account || '',
-          totpSecret: p.secret,
-          ...normalizeTotpParams(p),
-          entryType: ENTRY_TYPES.TOTP,
-          tags: tag('imported', 'authenticator'),
-          notes: p.issuer ? `Issuer: ${p.issuer}` : '',
-        };
-      } catch {
-        return null;
-      }
-    })
-    .filter(Boolean);
+const otpItem = (p) => ({
+  siteName: p.issuer || p.account || '',
+  domain: p.issuer ? normalizeDomain(p.issuer) : '',
+  username: p.account || '',
+  totpSecret: p.secret,
+  ...normalizeTotpParams(p),
+  entryType: ENTRY_TYPES.TOTP,
+  tags: tag('imported', 'authenticator'),
+  notes: p.issuer ? `Issuer: ${p.issuer}` : '',
+});
+
+/**
+ * All 2FA accounts in a text with otpauth:// links, Google Authenticator codes, or both.
+ * Google shows a big export as several QR codes. `missing` names the ones not in the text yet (1, 2, ...).
+ * @param {string} text
+ * @returns {{ items: object[], skipped: number, broken: number, parts: number, missing: number[] }}
+ */
+export function readOtpLinks(text) {
+  const found = new Map(); // by secret and account, so a code scanned twice counts once
+  const seen = new Map(); // export id and part -> accounts OKey cannot use
+  let broken = 0;
+  let parts = 0;
+  let exportId = null;
+  const have = new Set();
+  const add = (p) => found.set(`${p.secret}|${p.issuer}|${p.account}`, otpItem(p));
+  for (const link of new Set(String(text).match(/otpauth(?:-migration:\/\/offline|:\/\/totp\/)[^\s"'<>]+/gi) || [])) {
+    try {
+      if (/^otpauth:/i.test(link)) { add(parseOtpAuthUri(link)); continue; }
+      const code = parseMigrationLink(link);
+      code.accounts.forEach(add);
+      seen.set(`${code.id}|${code.part}`, code.skipped);
+      // Only the newest export is followed. The parts of an older one say nothing about it.
+      if (exportId !== code.id) { exportId = code.id; have.clear(); }
+      parts = code.parts;
+      have.add(code.part + 1);
+    } catch { broken++; }
+  }
+  return {
+    items: [...found.values()],
+    skipped: [...seen.values()].reduce((a, b) => a + b, 0),
+    broken,
+    parts,
+    missing: Array.from({ length: Math.min(parts, 100) }, (_, i) => i + 1).filter((n) => !have.has(n)),
+  };
 }
+
+const lower = (s) => String(s || '').trim().toLowerCase();
+const plainSecret = (s) => String(s || '').replace(/[\s=-]/g, '').toUpperCase();
+
+/** Is this login for the site a 2FA app calls `issuer`? Apps write "GitHub" where OKey has "github.com". */
+function isIssuer(login, issuer) {
+  if (lower(login.siteName) === lower(issuer)) return true;
+  const want = extractDomain(issuer);
+  const has = extractDomain(login.domain || '');
+  if (!want || !has) return false;
+  // A full address must be the same site. Only a plain name is compared with the first part of the address.
+  return want.includes('.') ? want === has : want === has.split('.')[0];
+}
+
+/**
+ * What to do with each 2FA account of an import:
+ *   'join' its key goes into the one saved login with the same site and user name, so OKey can fill the code there
+ *   'have' this key is saved already
+ *   'new'  it becomes an entry of its own. Also when two logins fit, or the login has another key: OKey does not guess.
+ * An entry of its own from an earlier import moves into the login (`replaces`).
+ * @param {object[]} items from readOtpLinks
+ * @param {object[]} entries every login in the vault
+ * @returns {{ item: object, state: 'join'|'have'|'new', id?: string, updates?: object, replaces?: string[], into?: string }[]}
+ */
+export function planOtpImport(items, entries) {
+  const live = entries.filter((e) => !e.isDeleted);
+  const taken = new Set(); // logins that already get a key from this import
+  return items.map((item) => {
+    const same = live.filter((e) => e.totpSecret && plainSecret(e.totpSecret) === plainSecret(item.totpSecret));
+    if (same.some((e) => e.entryType !== ENTRY_TYPES.TOTP)) return { item, state: 'have' };
+    const fits = item.domain && item.username
+      ? live.filter((e) => e.entryType === ENTRY_TYPES.PASSWORD && lower(e.username) === lower(item.username) && isIssuer(e, item.siteName))
+      : [];
+    const login = fits.length === 1 && !fits[0].totpSecret && !taken.has(fits[0].id) ? fits[0] : null;
+    if (login) {
+      try {
+        let merged = { ...login, totpSecret: item.totpSecret, totpDigits: item.totpDigits, totpPeriod: item.totpPeriod, totpAlgorithm: item.totpAlgorithm };
+        // What the user added to the separate entry stays. What the import wrote there does not.
+        for (const e of same) {
+          merged = mergeDuplicateEntries(merged, { ...e, notes: e.notes === item.notes ? '' : e.notes, tags: (e.tags || []).filter((x) => !item.tags.includes(x)) });
+        }
+        taken.add(login.id);
+        return { item, state: 'join', id: login.id, updates: merged, replaces: same.map((e) => e.id), into: login.siteName };
+      } catch { /* the notes or files do not fit in one login, so both stay */ }
+    }
+    if (same.length) return { item, state: 'have' };
+    // The vault refuses a second entry with the same site and user name. Without the site the code is still saved.
+    const clash = live.some((e) => lower(e.domain) === lower(item.domain) && lower(e.username) === lower(item.username));
+    return { item: clash ? { ...item, domain: '' } : item, state: 'new' };
+  });
+}
+
+export const importOtpAuthUris = (text) => readOtpLinks(text).items;
 
 /**
  * Read an OKey backup file (made by exportOkeyBackup). Checks everything the

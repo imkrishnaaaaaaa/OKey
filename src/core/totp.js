@@ -7,6 +7,7 @@
 
 import { TOTP as CFG } from './constants.js';
 import { ValidationError } from './errors.js';
+import { isMigrationLink, onlyAccount } from './otp-migration.js';
 
 const BASE32_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
 
@@ -139,12 +140,17 @@ export function hasCustomTotp(entry) {
 
 /**
  * Read what a user pasted into a TOTP field: a bare Base32 secret, or a whole
- * otpauth:// URI (which also carries digits, period and algorithm).
+ * otpauth:// URI (which also carries digits, period and algorithm), or a Google
+ * Authenticator code with one account in it.
  * @returns {{secret:string, params:null|{totpDigits:number,totpPeriod:number,totpAlgorithm:string}}}
  * @throws {ValidationError} on a broken otpauth URI
  */
 export function parseTotpInput(text) {
   const t = String(text || '').trim();
+  if (isMigrationLink(t)) {
+    const one = onlyAccount(t);
+    return { secret: one.secret, params: normalizeTotpParams(one) };
+  }
   if (/^otpauth:\/\//i.test(t)) {
     const p = parseOtpAuthUri(t);
     return { secret: p.secret, params: normalizeTotpParams(p) };

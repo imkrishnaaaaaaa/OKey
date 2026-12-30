@@ -15,6 +15,11 @@ const { closeModal } = await import('../src/ui/kit.js');
 
 const flush = (ms = 30) => new Promise((r) => setTimeout(r, ms));
 const app = () => dom.getElementById('app');
+/** Wait until something is true. A fixed wait is too short on a busy computer. */
+async function until(check, what) {
+  for (const end = Date.now() + 5000; Date.now() < end; await flush(5)) if (check()) return;
+  assert.fail(`never happened: ${what}`);
+}
 const texts = (n = app()) => n.findAll((x) => x.textContent).map((x) => x.textContent);
 const shows = (text) => texts().some((x) => x.includes(text));
 const button = (label, root = app()) => root.find((n) => n.tag === 'button' && n.textContent === label);
@@ -111,45 +116,42 @@ test('breach check slow: it says it is checking, and a second click sends nothin
   await open('health', [login('One')]);
   const btn = button('Turn on and check');
   btn.dispatch('click'); btn.dispatch('click');
-  await flush();
+  await until(() => waiting.length, 'the first request');
+  await flush(); // time for a second request, which must not come
   assert.ok(shows('Checking hashes privately'));
   assert.equal(waiting.length, 1);
   waiting[0].ok();
-  await flush();
-  assert.ok(shows('None found in known breaches'));
+  await until(() => shows('None found in known breaches'), 'the result');
 });
 
 test('breach check failed: it says so, and Retry runs it again', async () => {
   const waiting = slowFetch();
   await open('health', [login('One')], { breachCheckEnabled: true });
   button('Run check').dispatch('click');
-  await flush();
+  await until(() => waiting.length === 1, 'the first request');
   waiting[0].status(503);
-  await flush();
-  assert.ok(shows('Breach check failed (HTTP 503)'));
+  await until(() => shows('Breach check failed (HTTP 503)'), 'the error');
   assert.ok(!shows('None found'));
   button('Retry').dispatch('click');
-  await flush();
+  await until(() => waiting.length === 2, 'the second request');
   waiting[1].ok();
-  await flush();
-  assert.ok(shows('None found in known breaches'));
+  await until(() => shows('None found in known breaches'), 'the result');
 });
 
 test('breach check that breaks off half way keeps the answers it already has', async () => {
   const waiting = slowFetch();
   await open('health', [login('One'), login('Two', { password: 'Another#Pass22xy' })], { breachCheckEnabled: true });
   button('Run check').dispatch('click');
-  await flush();
+  await until(() => waiting.length === 1, 'the first request');
   waiting[0].ok();
-  await flush();
+  await until(() => waiting.length === 2, 'the second request');
   waiting[1].fail();
-  await flush();
+  await until(() => button('Retry'), 'the Retry button');
   button('Retry').dispatch('click');
-  await flush();
+  await until(() => waiting.length === 3, 'the third request');
   waiting[2].ok();
-  await flush();
+  await until(() => shows('Checked 2 unique passwords'), 'the result');
   assert.equal(waiting.length, 3, 'only the missing one is asked again');
-  assert.ok(shows('Checked 2 unique passwords'));
 });
 
 test('health: only 2FA is missing, so the screen says all clear and shows the tip last', async () => {

@@ -11,7 +11,7 @@ const ROOT = path.resolve(import.meta.dirname, '../..');
 
 export function prepare(dir) {
   mkdirSync(dir, { recursive: true });
-  for (const name of ['src', 'styles', 'android', 'package.json', 'capacitor.config.json', 'build.mjs', 'build-config.mjs', 'build-id.mjs']) {
+  for (const name of ['src', 'styles', 'docs', 'android', 'package.json', 'capacitor.config.json', 'build.mjs', 'build-config.mjs', 'build-pages.mjs', 'build-id.mjs']) {
     cpSync(path.join(ROOT, name), path.join(dir, name), {
       recursive: true,
       filter: (file) => !file.endsWith('.local.js') && !/\/android\/(\.gradle|app\/build)(\/|$)/.test(file),

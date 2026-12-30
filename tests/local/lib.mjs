@@ -48,7 +48,11 @@ export async function openPage(context, url, { allow = [] } = {}) {
 
 export async function typePin(scope, pin = PIN) {
   const cells = scope.locator('.nb-pin-cell');
-  for (let i = 0; i < 4; i++) await cells.nth(i).pressSequentially(pin[i]);
+  for (let i = 0; i < 4; i++) {
+    await cells.nth(i).pressSequentially(pin[i]);
+    // A digit can get lost while one PIN screen replaces another. The fourth one sends the PIN and empties the boxes.
+    if (i < 3 && await cells.nth(i).inputValue({ timeout: 1000 }).catch(() => '') !== pin[i]) i = -1;
+  }
 }
 
 /** Read the 24 words from the screen, and answer the three questions about them. */

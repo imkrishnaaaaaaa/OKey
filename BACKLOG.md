@@ -2,7 +2,7 @@
 
 This is the single list of all pending work items for OKey. The findings of the last code review are in [review.md](review.md), with their own progress.
 
-Status date: `2026-12-24`. Active branch: `krishna/new-release`.
+Status date: `2026-12-30`. Active branch: `krishna/new-release`.
 
 ---
 
@@ -13,16 +13,18 @@ Status date: `2026-12-24`. Active branch: `krishna/new-release`.
 |---|---|---:|---:|---:|
 | Work list for 2026-12-24, part 1 (offline code work) | `####################` | 100% | 12 | 0 |
 | Work list for 2026-12-24, part 2 (web app and Android app) | `####################` | 100% | 17 | 0 |
-| Work list for 2026-12-24, part 3 (real tests, two features, new look) | `##################..` | 90% | 9 | 1 |
-| 1. Needs owner involvement (manual tests, console, decisions) | `#########...........` | 45% | 11 | 13 |
+| Work list for 2026-12-24, part 3 (real tests, two features, new look) | `####################` | 100% | 10 | 0 |
+| Work list for 2026-12-25 | `####################` | 100% | 7 | 0 |
+| Work list for 2026-12-30 | `###############.....` | 76% | 10 | 3 |
+| 1. Needs owner involvement (manual tests, console, decisions) | `##########..........` | 50% | 13 | 13 |
 | 2. Milestone 1 remaining (security and trust) | `##########..........` | 50% | 1 | 1 |
 | 3. Milestone 2 (PWA and Android / Capacitor release) | `######..............` | 33% | 3 | 6 |
 | 5. Engineering and cleanup | `####################` | 100% | 2 | 0 |
 | Done on 2026-12-21 | `####################` | 100% | 30 | 0 |
-| **Total** | `################....` | 80% | 85 | 21 |
+| **Total** | `################....` | 82% | 105 | 23 |
 <!-- progress:end -->
 
-The open items need a real phone, one of your accounts, or a decision by you.
+The open items need a real phone, one of your accounts, or a decision by you. The exceptions are the browser and Android tests for the work of 2026-12-30, and one feature for the Android app.
 
 ---
 
@@ -96,9 +98,41 @@ Checked with unit tests at first. Part 3 then ran it in a test browser and on an
 - [x] 7. A new icon set with one line weight, icons in Settings, and calm letter tiles.
 - [x] 8. New motion: the orb is a dial that opens, screens move in the direction you go, nothing loops while idle. 60 pictures a second with the processor slowed 4 times.
 - [x] 9. A new app icon for the extension, the web app and Android, drawn by `scripts/render-icons.mjs`.
-- [ ] 10. Findings of [review.md](review.md): 41 of 45 are verified (2026-12-24). N15, N16, S2 (language functions) and S13 need a decision or an upload, see "Decisions that are open" in [HANDOFF.md](HANDOFF.md).
+- [x] 10. Findings of [review.md](review.md): the second review has 55, and 50 are verified. N25, N26 and S17 are done since and wait for the reviewer. S18 needs the first store upload, S19 the owner details.
 
-Known limit: OKey does not offer to save a new login that you type in another Android app.
+Known limit: OKey does not offer to save a new login that you type in another Android app. It is item 13 of the work list for 2026-12-30.
+
+---
+
+## Work list for 2026-12-25
+
+- [x] 1. The panel on a page takes clicks again on login pop-ups that block the rest of the page (LeetCode).
+- [x] 2. Import 2FA codes from Google Authenticator: camera in the Android app, pictures, or text (`src/core/otp-migration.js`).
+- [x] 3. Phone screens are no longer 22 px too wide after a screen change.
+- [x] 4. The unlock window on a page says how long it waits after a wrong PIN, and Google sign-in says why it failed.
+- [x] 5. Tests that failed at random on a busy computer. The Android tests unlock the test phone themselves.
+- [x] 6. New tests: sync after the popup is closed, sync when the network is back, and the phone turned sideways.
+- [x] 7. Privacy text for site icons, no store zip without the real settings, unused language functions deleted.
+
+---
+
+## Work list for 2026-12-30
+
+All unit tests and the type check pass on this work. **The browser, Android and rules tests have not run on it yet**, as decided by Krishna. A tick here means written and unit tested.
+
+- [x] 1. An imported 2FA code joins the saved login of the same site and user name (`src/core/import-export.js`).
+- [x] 2. OKey offers to save a login typed on a web page, and to update a changed password. Switch in Settings, on by default.
+- [x] 3. No wait for the first two wrong PINs on a web page.
+- [x] 4. The build is compressed and has no map files. The popup is 520 KB instead of 897 KB.
+- [x] 5. Public pages for privacy, terms and account deletion. They appear once the owner details are filled in.
+- [x] 6. The privacy text describes the save offer.
+- [x] 7. Removed the step in the Cloudflare guide that could block sign-in.
+- [x] 8. Unit tests for items 1, 2 and 5 (`tests/otp-join.test.js`, `tests/save-offer.test.js`, `tests/build-pages.test.js`).
+- [x] 9. "Never" on the save offer, for sites where the user does not want it.
+- [x] 10. "Undo" for 8 seconds after deleting one or many logins (`tests/undo-delete.test.js`).
+- [ ] 11. Run the browser tests on this work, with new ones for the save offer, "Never" and "Undo".
+- [ ] 12. Run the Android tests on this work. They need memory for a second emulator.
+- [ ] 13. Android: offer to save a login typed in another app.
 
 ---
 
@@ -128,7 +162,7 @@ Known limit: OKey does not offer to save a new login that you type in another An
 
 ### Real account and device verification
 - [x] **Real cloud sync:** Sign in on both PWA and extension, add a login on one, verify it arrives on the other and appears under `users/<uid>/entries/...`. **Done 2026-12-24** with fake accounts, from web app to web app and from web app to extension.
-- [ ] **"Forgot your 24 words?" live:** Test with a throwaway Google account (it really deletes the cloud vault).
+- [x] **"Forgot your 24 words?" live:** Test with a throwaway account (it really deletes the cloud vault). **Done 2026-12-25** with an email account.
 - [ ] **In-app account deletion live:** Test with a throwaway account. Email/password passed on 2026-12-24 and left nothing in the cloud. Google is still open.
 - [x] **Rekey flow live:** Test with a throwaway account and confirm a second device restores with the new 24 words. **Done 2026-12-24.**
 - [ ] **Google sign-in inside extension:** Test after adding the OAuth Client ID below.
@@ -141,7 +175,9 @@ Known limit: OKey does not offer to save a new login that you type in another An
 - [x] Create Firestore database (region `asia-south1`). **Done 2026-12-24.**
 - [x] Publish the updated `firestore.rules`. **Done 2026-12-24:** the live database refuses a PIN wrap and an oversized setting, which the old rules allowed. Publish again after every change to the file.
 - [x] Enable Email/Password under Authentication. **Done 2026-12-24.**
-- [ ] Enable Google under Authentication and add the PWA domain to Authorized domains.
+- [x] Enable Google under Authentication. **Done**, checked on 2026-12-25.
+- [ ] Add the PWA domain to Authorized domains, after the Cloudflare deploy.
+- [ ] Set the app name to OKey under Google Auth Platform > Branding, so that Google's sign-in page stops saying `project-<number>`. Brand verification comes after the Cloudflare deploy.
 - [x] Limit the browser web API key to Firebase APIs. **Done 2026-12-24:** Firebase's own list is kept, and OKey itself needs only Identity Toolkit and Token Service. Do not add a website limit without testing it: OKey sends no Referer, so the limit could block its own sign-in.
 - [ ] Optional later: enable Firebase App Check.
 - [ ] Create Google Cloud OAuth Web client for `https://fmegecgpmghgnlbjfanplfnmeoodkcpk.chromiumapp.org/`, set `GOOGLE_EXTENSION_CLIENT_ID` in `src/lib/firebase-config.local.js`, and safelist it in Firebase Console if needed.

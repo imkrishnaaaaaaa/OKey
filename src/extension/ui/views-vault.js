@@ -14,7 +14,8 @@ import { formatTimeAgo } from '../../core/util.js';
 import { faviconKey, isSafeFaviconDataUrl, readFaviconCache, clearFaviconCache } from '../../core/favicons.js';
 import { analyzeVaultHealth } from '../../core/vault-health.js';
 import { isBiometricSupported, hasBiometricUnlock, enableBiometricUnlock, disableBiometricUnlock } from '../../core/biometric.js';
-import { isQrScanSupported, otpFromQrText, scanOtpQr } from '../../core/qr-scan.js';
+import { isQrScanSupported, otpFromQrText, readOtpQr, scanOtpQr } from '../../core/qr-scan.js';
+import { isMigrationLink } from '../../core/otp-migration.js';
 import { t } from '../../core/i18n.js';
 import * as IE from '../../core/import-export.js';
 import { saveFile } from '../../ui/save-file.js';
@@ -359,15 +360,25 @@ function toggleSelect(id) {
 /** For buttons that save: when the save fails, say so. Without this the user believes it worked. */
 const orSayWhy = (work) => async () => { try { await work(); } catch (e) { toast(e?.message || 'Could not save. Try again.', 'error'); } };
 
+/** "Deleted", with a button that takes it back for 8 seconds. Locking OKey ends that. */
+function deletedToast(old) {
+  toast(old.length > 1 ? `${old.length} items deleted` : 'Deleted', 'success', 8000, { text: 'Undo', run: orSayWhy(async () => {
+    await ctx.vault.undoDelete(old);
+    toast(old.length > 1 ? `${old.length} items are back` : 'It is back', 'success');
+    scheduleSync(); refreshVaultList();
+  }) });
+}
+
 function selectBar() {
   const del = h('button', { class: 'nb-btn nb-btn-danger nb-btn-sm', text: 'Delete (' + selected.size + ')', disabled: !selected.size,
     onclick: orSayWhy(async () => {
-      const okD = await confirmModal('Delete ' + selected.size + ' item' + (selected.size === 1 ? '' : 's') + '? This cannot be undone.', { danger: true, confirmLabel: 'Delete' });
+      const okD = await confirmModal('Delete ' + selected.size + ' item' + (selected.size === 1 ? '' : 's') + '? You can undo it for 8 seconds.', { danger: true, confirmLabel: 'Delete' });
       if (!okD) return;
       buzz(30);
+      const old = [...selected].map((id2) => getEntry(id2)).filter(Boolean);
       await ctx.vault.deleteEntries([...selected]);
       selectMode = false; selected.clear();
-      toast('Deleted', 'success'); scheduleSync(); refreshVaultList();
+      scheduleSync(); refreshVaultList(); deletedToast(old);
     }) });
   const exp = h('button', { class: 'nb-btn nb-btn-glass nb-btn-sm', text: 'Export (' + selected.size + ')', disabled: !selected.size,
     onclick: async () => {
@@ -538,11 +549,12 @@ export function renderDetail(c, root, id) {
   if (e.isPinned) pinB.style.color = 'var(--nb-cyan)';
   const del = iconBtn(I.trash, 'Delete', orSayWhy(async () => {
     const name = e.nickname || e.siteName || getDisplayDomain(e.domain) || 'this item';
-    const okD = await confirmModal('Delete “' + name + '”? This cannot be undone.', { danger: true, confirmLabel: 'Delete' });
+    const okD = await confirmModal('Delete “' + name + '”? You can undo it for 8 seconds.', { danger: true, confirmLabel: 'Delete' });
     if (!okD) return;
     buzz(30);
+    const old = ctx.vault.getEntry(id);
     await ctx.vault.deleteEntry(id);
-    toast('Deleted', 'success'); scheduleSync(); setView('list');
+    scheduleSync(); setView('list'); deletedToast([old]);
   }));
 
   const { header, footer } = shell({
@@ -674,17 +686,9 @@ export function renderEdit(c, root, id) {
     if (!username.value.trim() && parsed.account) username.input.value = parsed.account;
     toast('QR code read', 'success');
   }
-  // The phone's own scanner. It needs no camera permission and leaves no photo of the secret behind.
-  const cameraBtn = nativePlugin()
-    ? h('button', { type: 'button', class: 'nb-btn nb-btn-ghost nb-btn-sm', text: t('qr.camera'), onclick: async () => {
-      let text;
-      try { ({ text } = await nativePlugin().scanQr()); } catch (e) {
-        if (e?.code !== 'CANCELLED') toast(t('qr.cameraFailed'), 'error');
-        return;
-      }
-      try { useOtp(otpFromQrText(text)); } catch (e) { toast(e.message, 'error'); }
-    } })
-    : null;
+  const cameraBtn = cameraButton((text) => {
+    try { useOtp(otpFromQrText(text)); } catch (e) { toast(e.message, 'error'); }
+  });
   const qrBtn = isQrScanSupported()
     ? h('button', { type: 'button', class: 'nb-btn nb-btn-glass nb-btn-sm', text: t('qr.scanImage'), onclick: () => qrInput.click() })
     : null;
@@ -760,7 +764,7 @@ export function renderEdit(c, root, id) {
     let typedTotp = { secret: '', params: null };
     if (isLogin) {
       try { typedTotp = parseTotpInput(totp.value); }
-      catch { return toast('That otpauth link is not valid', 'error'); }
+      catch (err) { return toast(isMigrationLink(totp.value) ? err.message : 'That otpauth link is not valid', 'error'); }
     }
     const customRows = [...customWrap.children].filter((r) => r.children[0].value.trim() || r.children[1].value);
     const noLabel = customRows.find((r) => !r.children[0].value.trim());
@@ -1102,6 +1106,13 @@ export function renderSettings(c, root) {
       toast(err?.message || 'Could not save the setting', 'error');
     });
   }, 'Press Next or Sign in after OKey fills. Works on two-step logins.', I.send);
+  const offerToggle = switchRow('Offer to save logins', settings().offerToSave, (v) => {
+    if (v) local().remove(STORAGE_KEYS.NEVER_SAVE).catch(() => {}); // the way back from "Never" on a site
+    saveSettings({ offerToSave: v }).catch((err) => {
+      offerToggle.input.checked = !v;
+      toast(err?.message || 'Could not save the setting', 'error');
+    });
+  }, 'After you sign in on a site, ask to save a new login or a changed password. Turn it off and on to ask again where you chose Never.', I.plus);
   const faviconsToggle = switchRow('Site icons (from visited tabs)', !!settings().faviconsEnabled, async (v) => {
     try {
       await saveSettings({ faviconsEnabled: v });
@@ -1172,7 +1183,7 @@ export function renderSettings(c, root) {
       settingRow('Recovery key', actionBtn('Make new', openNewRecoveryKey), I.key),
       settingRow('Encryption key', actionBtn('Rekey vault', openRekeyModal), I.lock),
       // Filling, submitting, and open-tab icon capture exist only in the extension.
-      ...(isWebApp() ? [] : [autoFillToggle, autoSubmitToggle, faviconsToggle])),
+      ...(isWebApp() ? [] : [autoFillToggle, autoSubmitToggle, offerToggle, faviconsToggle])),
   );
 
   /* sync */
@@ -1211,6 +1222,7 @@ export function renderSettings(c, root) {
       settingRow('Backup', actionBtn('Encrypted .json', exportEncrypted), I.archive),
       settingRow('Export', actionBtn('Bitwarden / CSV', openExport), I.exportIcon),
       settingRow('Import', actionBtn('From file…', openImport), I.importIcon),
+      settingRow('Import 2FA codes', actionBtn('From authenticator…', openOtpImport), I.clock),
       // A backup restore replaces this vault's key, so it is only offered while there is nothing in it.
       ...(entries().length === 0 ? [settingRow('Restore', actionBtn('From backup file…', () => setView('restore', { mode: 'backup', back: 'settings' })), I.refresh)] : []),
     ),
@@ -1538,6 +1550,101 @@ function openImport() {
       h('span', { html: I.importIcon }), 'Import'),
   ]);
 }
+
+/** "Scan with camera", or null outside the app. The phone's own scanner needs no camera permission and leaves no photo of the secret behind. */
+function cameraButton(onText) {
+  if (!nativePlugin()) return null;
+  return h('button', { type: 'button', class: 'nb-btn nb-btn-ghost nb-btn-sm', text: t('qr.camera'), onclick: async () => {
+    let text;
+    try { ({ text } = await nativePlugin().scanQr()); } catch (e) {
+      if (e?.code !== 'CANCELLED') toast(t('qr.cameraFailed'), 'error');
+      return;
+    }
+    onText(text);
+  } });
+}
+
+/** Many 2FA accounts at once: the QR codes of Google Authenticator by camera, as pictures, or as text. */
+function openOtpImport() {
+  const scanned = new Set();
+  const box = h('textarea', { class: 'nb-textarea', rows: 3, spellcheck: 'false', autocomplete: 'off', 'aria-label': '2FA links',
+    placeholder: 'otpauth-migration://… or otpauth://…' });
+  const status = h('div', { role: 'status', style: { fontSize: 'var(--nb-fs-sm)', lineHeight: '1.5', margin: '10px 0' } });
+  const go = h('button', { type: 'button', class: 'nb-btn nb-btn-primary nb-btn-block' });
+  const read = () => {
+    const found = IE.readOtpLinks([...scanned, box.value].join('\n'));
+    return { ...found, plan: IE.planOtpImport(found.items, entries()) };
+  };
+  let busy = false;
+
+  function paint() {
+    const { items, plan, skipped, broken, parts, missing } = read();
+    const n = plan.filter((p) => p.state !== 'have').length; // what the button does
+    const what = { join: (p) => `joins your login ${p.into}`, have: () => 'already in OKey', new: () => 'new' };
+    clear(status);
+    if (items.length) status.append(
+      h('strong', { text: `${items.length} account${items.length === 1 ? '' : 's'} found` }),
+      h('div', { class: 'nb-muted', style: { maxHeight: '96px', overflowY: 'auto', margin: '2px 0 8px' } },
+        ...plan.map((p) => h('div', { text: `${[p.item.siteName, p.item.username !== p.item.siteName && p.item.username].filter(Boolean).join(' · ')} (${what[p.state](p)})` }))));
+    if (missing.length) status.append(h('div', { text: `Google split your accounts into ${parts} QR codes. Still missing: number ${missing.join(', ')}.` }));
+    if (skipped) status.append(h('div', { text: `${skipped} account${skipped === 1 ? '' : 's'} left out: OKey only has codes that change with the clock.` }));
+    if (broken) status.append(h('div', { text: 'One code is not complete. Copy or scan it again.' }));
+    go.textContent = n ? `Import ${n} account${n === 1 ? '' : 's'}` : 'Import';
+    go.disabled = busy || !n;
+  }
+  /** @returns {boolean} was there a 2FA code in it? */
+  function add(text) {
+    const one = IE.readOtpLinks(text);
+    if (!one.items.length && !one.skipped) return false;
+    scanned.add(text);
+    paint();
+    return true;
+  }
+
+  const camera = cameraButton((text) => { if (!add(text)) toast('That is not a 2FA code', 'error'); });
+  const pictures = h('input', { type: 'file', accept: 'image/*', multiple: true, hidden: true });
+  pictures.addEventListener('change', async () => {
+    const files = [...(pictures.files || [])];
+    pictures.value = '';
+    let none = 0;
+    for (const file of files) if (!add(await readOtpQr(file).catch(() => ''))) none++;
+    if (none) toast(files.length === 1 ? 'No 2FA code found in that picture' : `No 2FA code found in ${none} of ${files.length} pictures`, 'error');
+  });
+  const pick = isQrScanSupported()
+    ? h('button', { type: 'button', class: 'nb-btn nb-btn-glass nb-btn-sm', text: 'Choose pictures', onclick: () => pictures.click() })
+    : null;
+  box.addEventListener('input', paint);
+  go.addEventListener('click', async () => {
+    const { plan } = read();
+    const joins = plan.filter((p) => p.state === 'join');
+    const fresh = plan.filter((p) => p.state === 'new').map((p) => p.item);
+    if (busy || !(joins.length + fresh.length)) return;
+    busy = true; go.disabled = true; // a second click would import everything twice
+    try {
+      const { added, changed = 0, failed } = await ctx.vault.addEntries(fresh, joins);
+      const n = added + changed;
+      if (!n) throw new Error(failed[0]?.message || 'Nothing was added');
+      m.close();
+      const joined = changed ? `, ${changed} joined a saved login` : '';
+      toast(failed.length ? `Imported ${n} of ${n + failed.length}. ${failed.length} skipped: ${failed[0].message}` : `Imported ${n} account${n === 1 ? '' : 's'}${joined}`, failed.length ? 'error' : 'success');
+      scheduleSync(); setView('list');
+    } catch (e) {
+      busy = false; paint();
+      toast('Import failed: ' + e.message, 'error');
+    }
+  });
+  const m = openModal([
+    h('h3', { style: { fontFamily: 'var(--nb-font-display)', margin: '0 0 8px' }, text: 'Import 2FA codes' }),
+    h('p', { class: 'nb-muted', style: { fontSize: 'var(--nb-fs-sm)', lineHeight: '1.5', margin: '0 0 12px' },
+      text: 'In Google Authenticator open the menu, then Transfer accounts, Export accounts. Add every QR code it shows. They are read on this device only.' }),
+    h('div', { class: 'nb-row', style: { gap: '8px', marginBottom: '10px' } }, ...[camera, pick, pictures].filter(Boolean)),
+    labeledField('Or paste the text of the QR code', box),
+    status,
+    go,
+  ]);
+  paint();
+}
+
 async function resetVault() {
   const okD = await confirmModal(
     'Reset the vault on THIS DEVICE only? All local secrets are erased. Cloud copies and backups are untouched.',

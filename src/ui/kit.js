@@ -77,7 +77,8 @@ export function clearToast() {
   currentToast = null;
 }
 
-export function toast(msg, type = 'info', ms = 2400) {
+/** @param {{ text: string, run: () => any }} [action] a button in the message. It works once. */
+export function toast(msg, type = 'info', ms = 2400, action) {
   if (!toastBox) {
     toastBox = h('div', { class: 'nb-toast-container', role: 'status', 'aria-live': 'polite' });
     document.body.append(toastBox);
@@ -87,15 +88,20 @@ export function toast(msg, type = 'info', ms = 2400) {
   // A new message replaces the old one. The same message again only restarts its time.
   if (currentToast) {
     clearTimeout(currentToast.timer);
-    if (currentToast.msg === msg && currentToast.type === type) {
+    if (currentToast.msg === msg && currentToast.type === type && !action && !currentToast.action) {
       currentToast.timer = setTimeout(() => dismiss(currentToast), ms);
       return;
     }
   }
   toastBox.replaceChildren();
   const t = h('div', { class: 'nb-toast nb-toast-' + type }, h('span', { class: 'nb-toast-icon', html: TOAST_ICONS[type] || TOAST_ICONS.info }), msg);
+  const cur = { el: t, msg, type, action, timer: null };
+  if (action) t.append(h('button', { type: 'button', class: 'nb-toast-action', text: action.text, onclick: () => {
+    if (currentToast !== cur) return;
+    clearToast();
+    action.run();
+  } }));
   toastBox.append(t);
-  const cur = { el: t, msg, type, timer: null };
   currentToast = cur;
   cur.timer = setTimeout(() => dismiss(cur), ms);
 }

@@ -17,6 +17,9 @@ body {
   max-width: 480px;
   display: flex;
   flex-direction: column;
+  /* A new screen slides in from the side. Uncut, that makes the page wider than a phone, and taps miss. */
+  overflow-x: hidden;
+  overflow-x: clip;
 }
 .pwa-shell > .ok-body { flex: 1 1 auto; min-height: 0; }
 .pwa-shell > .ok-footer { flex: 0 0 auto; margin-top: auto; }

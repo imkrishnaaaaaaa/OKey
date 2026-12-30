@@ -188,6 +188,28 @@ test('two devices: the vault syncs both ways, and the cloud holds no readable te
   await a.context.close(); await b.context.close();
 });
 
+test('a login added offline is synced by itself when the network is back, and the auto-lock time stays', async () => {
+  const email = newEmail();
+  const { context, page } = await offlineVault();
+  await connect(page, email, true);
+  await page.getByText('Synced', { exact: true }).first().waitFor();
+  const uid = (await accounts()).find((u) => u.email === email).localId;
+  const count = async () => (await cloudDocs(uid, 'entries')).length;
+  await context.setOffline(true);
+  const chosen = page.locator('.nb-seg-btn', { hasText: /^30s$/ });
+  await chosen.click();
+  await page.goto(`${web.url}/#/`);
+  await addLogin(page, { site: 'Train', domain: 'train.example', user: 't', pass: 'tr-pass-1' });
+  await page.waitForTimeout(7000); // the sync after a change tries now, and fails
+  assert.equal(await count(), 0);
+  await context.setOffline(false);
+  for (const end = Date.now() + 10_000; Date.now() < end && !(await count());) await page.waitForTimeout(300);
+  assert.equal(await count(), 1, 'nobody pressed Sync');
+  await openSettings(page);
+  assert.equal(await chosen.getAttribute('aria-selected'), 'true');
+  await context.close();
+});
+
 test('rekey: a login made on the other device survives, and that device stops uploading', async () => {
   const email = newEmail();
   const a = await offlineVault();
@@ -307,6 +329,32 @@ test('a 2FA QR picture is read, with and without the browser\'s own detector', a
   }
 });
 
+test('20 accounts from Google Authenticator come in from two QR pictures, and give codes', async () => {
+  for (const own of [true, false]) {
+    const context = await chrome.newContext(PHONE);
+    if (!own) await context.addInitScript(() => { delete window.BarcodeDetector; }); // like the Android app
+    const page = await openPage(context, web.url);
+    await page.getByRole('button', { name: 'Use OKey offline for now' }).click();
+    await finishSetup(page);
+    await openSettings(page);
+    await page.getByRole('button', { name: 'From authenticator…' }).click();
+    const picture = (n) => path.join(import.meta.dirname, n);
+    const choose = (...names) => dialog(page).locator('input[type=file]').setInputFiles(names.map(picture));
+    await choose('otp-bulk-1.png');
+    await dialog(page).getByText('10 accounts found').waitFor();
+    await dialog(page).getByText('Still missing: number 2.').waitFor();
+    await choose('otp-bulk-2.png', 'otp-bulk-1.png');
+    await dialog(page).getByText('20 accounts found').waitFor();
+    assert.equal(await dialog(page).getByText('Still missing').count(), 0);
+    await dialog(page).getByRole('button', { name: 'Import 20 accounts' }).click();
+    await page.getByText('Imported 20 accounts').waitFor();
+    await page.getByRole('button', { name: 'Site20, ' }).click();
+    await page.getByText(/^\d{3}\s?\d{3}$/).first().waitFor();
+    assert.deepEqual(page.problems, []);
+    await context.close();
+  }
+});
+
 test('an update in one tab does not empty the form in the other', async () => {
   const { context, page } = await offlineVault();
   await page.waitForFunction(() => navigator.serviceWorker.controller);
@@ -321,6 +369,16 @@ test('an update in one tab does not empty the form in the other', async () => {
   else assert.fail('no update was offered');
   await other.waitForLoadState();
   assert.equal(await field(page, 'Site name').inputValue(), 'Half typed');
+  await context.close();
+});
+
+test('on a phone no screen gets wider than the phone, also not by the slide of a screen change', async () => {
+  const { context, page } = await offlineVault({ ...PHONE, isMobile: true });
+  for (const screen of ['settings', 'generator', 'health', 'edit', '']) {
+    await page.evaluate((to) => { location.hash = `#/${to}`; }, screen);
+    await page.waitForTimeout(700);
+    assert.deepEqual(await page.evaluate(() => [document.documentElement.scrollWidth, innerWidth]), [390, 390], `#/${screen}`);
+  }
   await context.close();
 });
 

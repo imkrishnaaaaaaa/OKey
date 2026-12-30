@@ -4,7 +4,8 @@
  * Android app have none, so the web app brings its own reader (src/pwa/lib/qr-reader.js).
  * The extension does not, to keep its popup small.
  */
-import { parseOtpAuthUri } from './totp.js';
+import { buildOtpAuthUri, parseOtpAuthUri } from './totp.js';
+import { isMigrationLink, onlyAccount } from './otp-migration.js';
 
 /** @type {((blob: Blob) => Promise<string|null>) | null} */
 let reader = null;
@@ -15,14 +16,14 @@ export function isQrScanSupported(win = globalThis) {
   return !!reader || typeof win?.BarcodeDetector === 'function';
 }
 
-const isOtp = (text) => /^otpauth:\/\/totp\//i.test(text || '');
+const isOtp = (text) => /^otpauth:\/\/totp\//i.test(text || '') || isMigrationLink(text);
 
 /**
- * Scan an ImageBitmap/HTMLImageElement/Blob source for an otpauth:// QR code.
+ * The text of the 2FA QR code in a picture, or '' when there is none.
  * @param {ImageBitmapSource} source
  * @param {{ BarcodeDetectorCtor?: new (opts?: { formats?: string[] }) => { detect: (s: ImageBitmapSource) => Promise<Array<{ rawValue?: string }>> }, decodeBlob?: (b: Blob) => Promise<ImageBitmapSource> }} [opts]
  */
-export async function scanOtpQr(source, {
+export async function readOtpQr(source, {
   BarcodeDetectorCtor = globalThis.BarcodeDetector,
   decodeBlob = (blob) => globalThis.createImageBitmap(blob),
 } = {}) {
@@ -42,11 +43,16 @@ export async function scanOtpQr(source, {
     }
   }
   if (!raw && reader && isBlob) raw = await reader(source) || '';
-  return otpFromQrText(raw);
+  return isOtp(raw) ? raw : '';
 }
+
+/** Read a picture with the 2FA code of one account. */
+export const scanOtpQr = async (source, opts) => otpFromQrText(await readOtpQr(source, opts));
 
 /** @param {string} raw the text of a QR code. Throws when it is not a 2FA code. */
 export function otpFromQrText(raw) {
   if (!isOtp(raw)) throw new Error('No otpauth:// QR code found in that image.');
-  return { rawUri: raw, ...parseOtpAuthUri(raw) };
+  if (!isMigrationLink(raw)) return { rawUri: raw, ...parseOtpAuthUri(raw) };
+  const one = onlyAccount(raw);
+  return { rawUri: buildOtpAuthUri(one), ...one };
 }

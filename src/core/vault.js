@@ -663,14 +663,26 @@ export class Vault {
   /**
    * Add many entries and save once (an import of 4,000 rows took 9 s one by one).
    * A row that is refused is reported and the rest still go in.
-   * @returns {Promise<{added: number, failed: {index: number, message: string}[]}>}
+   * @param {object[]} list
+   * @param {{ id: string, updates: object, replaces?: string[] }[]} [changes] changes to saved logins that belong to
+   *   the same save. They run first, because a login that is replaced gives its name free.
+   * @returns {Promise<{added: number, changed?: number, failed: {index: number, message: string}[]}>} index is -1 for a change
    */
-  async addEntries(list) {
+  async addEntries(list, changes = []) {
     this._assertUnlocked();
     const failed = [];
     const by = await this._deviceId();
     const before = new Map();
     let added = 0;
+    let changed = 0;
+    for (const c of changes) {
+      try {
+        this._applyUpdate(c.id, c.updates, c.replaces || [], by, before);
+        changed++;
+      } catch (e) {
+        failed.push({ index: -1, message: e?.message || 'unknown error' });
+      }
+    }
     for (let index = 0; index < list.length; index++) {
       try {
         if (this._entries.filter((e) => !e.isDeleted).length >= APP.MAX_ENTRIES) throw new ValidationError(`Maximum of ${APP.MAX_ENTRIES} entries reached`);
@@ -690,8 +702,8 @@ export class Vault {
         failed.push({ index, message: e?.message || 'unknown error' });
       }
     }
-    if (added) await this._persistOrUndo(before);
-    return { added, failed };
+    if (added || changed) await this._persistOrUndo(before);
+    return changes.length ? { added, changed, failed } : { added, failed };
   }
 
   /**
@@ -701,6 +713,16 @@ export class Vault {
    */
   async updateEntry(id, updates, { replaces = [] } = {}) {
     this._assertUnlocked();
+    const before = new Map();
+    const e = this._applyUpdate(id, updates, replaces, await this._deviceId(), before);
+    await this._persistOrUndo(before);
+    return deepClone(e);
+  }
+
+  /**
+   * @private Change one login in memory. Nothing changes when it throws. `before` gets what a failed save must restore.
+   */
+  _applyUpdate(id, updates, replaces, by, before) {
     const e = this._entries.find((x) => x.id === id && !x.isDeleted);
     if (!e) throw new ValidationError('Entry not found');
     assertNothingCut(updates);
@@ -709,21 +731,20 @@ export class Vault {
       merged.passwordHistory = [{ password: e.password, changedAt: nowIso() }, ...(e.passwordHistory || [])].slice(0, APP.MAX_PASSWORD_HISTORY);
     }
     merged.updatedAt = nowIso();
-    merged.updatedBy = await this._deviceId();
+    merged.updatedBy = by;
     merged.version = e.version + 1;
     validateEntry(merged);
     assertFitsInCloud(merged);
     this._checkDuplicateName(merged.siteName, [id, ...replaces]);
     this._checkDuplicateCredential(merged.domain, merged.username, [id, ...replaces]);
-    const before = new Map([[id, { ...e }]]);
+    before.set(id, { ...e });
     Object.assign(e, merged);
     for (const other of this._entries) {
       if (!replaces.includes(other.id) || other.isDeleted) continue;
       before.set(other.id, { ...other });
-      tombstone(other, merged.updatedBy);
+      tombstone(other, by);
     }
-    await this._persistOrUndo(before);
-    return deepClone(e);
+    return e;
   }
 
   /** Soft-delete (tombstone retained for sync). */
@@ -747,6 +768,26 @@ export class Vault {
         before.set(e.id, { ...e });
         tombstone(e, by);
       }
+    }
+    if (before.size) await this._persistOrUndo(before);
+  }
+
+  /**
+   * Take back a delete. The logins get a newer version than the delete, which may be in the cloud already.
+   * @param {object[]} entries what getEntry gave before the delete
+   */
+  async undoDelete(entries) {
+    this._assertUnlocked();
+    const by = await this._deviceId();
+    const before = new Map();
+    const back = entries.map((old) => ({ old, e: this._entries.find((x) => x.id === old.id && x.isDeleted) })).filter((x) => x.e);
+    for (const { old } of back) {
+      this._checkDuplicateName(old.siteName);
+      this._checkDuplicateCredential(old.domain, old.username);
+    }
+    for (const { old, e } of back) {
+      before.set(e.id, { ...e });
+      Object.assign(e, deepClone(old), { isDeleted: false, version: e.version + 1, updatedAt: nowIso(), updatedBy: by });
     }
     if (before.size) await this._persistOrUndo(before);
   }

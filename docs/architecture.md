@@ -160,7 +160,7 @@ See [firestore.rules](../firestore.rules) for the live ruleset tested by
 ## 10 · Bundle budget
 
 popup JS ≤ 900 KB including modular Firebase SDK (auth + firestore).
-CI fails above 900 KB. It was about 873,000 bytes on 2026-12-24.
+CI fails above 900 KB. It was about 897,000 bytes on 2026-12-25.
 
 
 ## 11 · PWA session key

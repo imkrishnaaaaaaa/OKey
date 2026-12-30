@@ -1,3 +1,6 @@
+# GitHub does not have src/lib/firebase-config.local.js, so a zip made here could never sync. The packaging
+# step therefore stops this workflow. The zip for the store is built on Krishna's own laptop, see
+# docs/chrome-web-store.md. To release from here one day, write that file from a GitHub secret before the build.
 name: Release
 
 on:

@@ -36,6 +36,12 @@ export function buildAuthUrl({ clientId, redirectUrl, nonce }) {
   return `https://accounts.google.com/o/oauth2/v2/auth?${p}`;
 }
 
+/** Say what went wrong. Only Firebase's short code is shown, never its message, which can hold an address or a token. */
+function signInError(code) {
+  if (code === 'auth/network-request-failed') return new Error('Network trouble. Check your connection and try again');
+  return new Error(`Google sign-in failed. Try again, or use email and password${/^auth\/[a-z-]+$/.test(code || '') ? ` (${code})` : ''}`);
+}
+
 const base64urlJson = (part) => JSON.parse(atob(part.replace(/-/g, '+').replace(/_/g, '/')));
 
 /** A token made for another sign-in is refused: its nonce is not the one we sent. */
@@ -96,12 +102,12 @@ export async function signInGoogleViaWindow({
   } catch (e) {
     // Closing the window rejects with "The user did not approve access."
     if (/did not approve|cancel/i.test(String(e?.message))) throw new Error('Google sign-in was cancelled');
-    throw new Error('Google sign-in failed. Try again, or use email and password');
+    throw signInError(/could not be loaded/i.test(String(e?.message)) ? 'auth/network-request-failed' : '');
   }
   const idToken = idTokenFromRedirect(responseUrl, nonce);
   try {
     return await signInWithToken(idToken);
-  } catch {
-    throw new Error('Google sign-in failed. Try again, or use email and password');
+  } catch (e) {
+    throw signInError(e?.code);
   }
 }

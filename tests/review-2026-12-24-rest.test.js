@@ -247,11 +247,16 @@ test('N24: _syncMeta refuses >10 valid-shape recovery jumps and rejects MAX_SAFE
   await assert.rejects(() => cs2._syncMeta('u1'), (e) => e.code === 'REMOTE');
 });
 
-test('N25: diagnostics snapshot omits faviconCacheBytes', async () => {
+test('N25: diagnostics counts the saved site icons, without naming a site', async () => {
   const store = new MemoryStorage();
-  await store.set({ [STORAGE_KEYS.FAVICON_CACHE]: { a: 'b' } });
-  const snap = await buildDiagnosticsSnapshot({ store, entryCount: 1, settings: DEFAULT_SETTINGS });
-  assert.equal('faviconCacheBytes' in snap, false);
+  const size = async () => (await buildDiagnosticsSnapshot({ store, entryCount: 1, settings: DEFAULT_SETTINGS })).cacheBytes;
+  assert.equal(await size(), 0);
+  const icons = { 'bank.com': 'data:image/png;base64,AAAA' };
+  await store.set({ [STORAGE_KEYS.FAVICON_CACHE]: icons });
+  assert.equal(await size(), JSON.stringify(icons).length);
+  await store.set({ [STORAGE_KEYS.BREACH_CACHE]: { AB: 1 } });
+  assert.equal(await size(), JSON.stringify(icons).length + '{"AB":1}'.length);
+  assert.doesNotMatch(JSON.stringify(await buildDiagnosticsSnapshot({ store, settings: DEFAULT_SETTINGS })), /bank/);
 });
 
 test('N27: firebaseAuthDomain helper ignores placeholder config', () => {

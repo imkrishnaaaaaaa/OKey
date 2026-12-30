@@ -224,3 +224,28 @@ test('in the app the camera reads the 2FA code into the form, and a cancel chang
   assert.match(secret().value, /^otpauth/, 'still there');
   assert.doesNotMatch(toastText(), /could not/i);
 });
+
+test('in the app many 2FA accounts come in with the camera, one QR code after the other', async () => {
+  const { vault } = await openVault();
+  const account = (n) => { const f = (no, t) => [no << 3 | 2, t.length, ...Buffer.from(t)]; const a = [...f(1, `secret-${n}`), ...f(2, `me${n}`), ...f(3, `Site${n}`), 48, 2]; return [10, a.length, ...a]; };
+  const code = (n) => ({ text: `otpauth-migration://offline?data=${Buffer.from([...account(n), 24, 2, 32, n - 1, 40, 5]).toString('base64')}` });
+  const answers = [code(1), { text: 'https://example.com' }, code(2)];
+  phone({ scanQr: async () => answers.shift() });
+  setView('settings');
+  await flush();
+  button(dom.getElementById('app'), 'From authenticator…').click();
+  const words = () => JSON.stringify(dom.body, (k, v) => (['parent', 'handlers'].includes(k) ? undefined : v));
+  const scan = async () => { button(dom.body, 'Scan with camera').click(); await flush(); };
+  await scan();
+  assert.match(words(), /1 account found/);
+  assert.match(words(), /2 QR codes\. Still missing: number 2/);
+  await scan();
+  assert.match(toastText(), /not a 2FA code/);
+  await scan();
+  assert.doesNotMatch(words(), /Still missing/);
+  const go = button(dom.body, 'Import 2 accounts');
+  go.click(); go.click();
+  const codes = () => vault.getEntries().filter((e) => e.siteName.startsWith('Site'));
+  for (const end = Date.now() + 5000; Date.now() < end && codes().length < 2;) await flush();
+  assert.deepEqual(codes().map((e) => [e.siteName, e.username, e.entryType]).sort(), [['Site1', 'me1', 'totp'], ['Site2', 'me2', 'totp']]);
+});

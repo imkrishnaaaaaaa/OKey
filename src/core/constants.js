@@ -72,6 +72,7 @@ export const SYNC = Object.freeze({
   AUTO_LOCK_ALARM: 'okey-auto-lock',
   CLIPBOARD_ALARM: 'okey-clipboard-clear',
   SOON_ALARM: 'okey-sync-soon', // one sync shortly after a change in the popup
+  DRAFT_ALARM: 'okey-draft-sweep', // drops logins the user did not answer about
 });
 
 /** TOTP defaults (RFC 6238). */
@@ -106,6 +107,7 @@ export const DEFAULT_SETTINGS = Object.freeze({
   diagnosticsEnabled: false,
   autoSubmitEnabled: true, // a click on the lock icon is a deliberate action, so OKey presses Next or Sign in after it fills
   autoFillSingleMatch: false,
+  offerToSave: true, // ask to save a login the user typed on a site. Nothing is saved without a click.
   faviconsEnabled: false,
   theme: 'light',
   passwordGeneratorDefaults: {
@@ -150,6 +152,7 @@ export const STORAGE_KEYS = Object.freeze({
   REKEY_PREVIOUS_KEYS: 'okey_rekey_previous_keys',
   KEY_CHECK: 'okey_key_check', // lets an old key be told from the right one
   SETTINGS_PENDING: 'okey_settings_pending', // a settings change the cloud does not have yet
+  NEVER_SAVE: 'okey_never_save', // hashes of the sites where the user wants no offer to save a login
   APP_LINKS: 'okey_app_links', // Android autofill: which login the user picked for which app
 });
 

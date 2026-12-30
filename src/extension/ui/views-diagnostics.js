@@ -60,7 +60,7 @@ export function renderDiagnostics(c, root) {
       [t('diagnostics.version'), snap.appVersion],
       [t('diagnostics.entries'), String(snap.entryCount)],
       [t('diagnostics.lastSyncError'), snap.lastSyncErrorCode || t('diagnostics.none')],
-      [t('diagnostics.cacheSize'), `${formatBytes(snap.breachCacheBytes)} (vault ${formatBytes(snap.vaultBytes)})`],
+      [t('diagnostics.cacheSize'), `${formatBytes(snap.cacheBytes)} (vault ${formatBytes(snap.vaultBytes)})`],
     ];
     for (const [label, value] of rows) {
       statsWrap.append(h('div', { class: 'ok-setting-row' },

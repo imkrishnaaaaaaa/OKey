@@ -15,7 +15,7 @@ function changed(target, addedNodes = []) {
   for (const o of observers) if (o.target === target || o.target.contains?.(target)) o.cb([{ addedNodes }]);
 }
 
-class FakeEvent {
+export class FakeEvent {
   constructor(type, opts = {}) { Object.assign(this, { bubbles: false, composed: false, isTrusted: false, defaultPrevented: false }, opts, { type }); }
   preventDefault() { this.defaultPrevented = true; }
   stopPropagation() { this.stopped = true; }
@@ -101,6 +101,7 @@ class Element extends Node {
   get placeholder() { return this.attrs.placeholder || ''; }
   get autocomplete() { return this.attrs.autocomplete || ''; }
   get type() { return this.attrs.type || (this.tagName === 'BUTTON' ? 'submit' : this.tagName === 'INPUT' ? 'text' : ''); }
+  set type(v) { this.attrs.type = v; }
   get disabled() { return 'disabled' in this.attrs; }
   get readOnly() { return 'readonly' in this.attrs; }
   get maxLength() { return this.attrs.maxlength ? Number(this.attrs.maxlength) : -1; }
@@ -192,9 +193,10 @@ let run = 0;
  * @param {import('node:test').TestContext} t its timers are faked, use `page.wait(ms)`
  * @param {() => Array<any>} build makes the page's elements
  * @param {{ login?: object|null, locked?: boolean, settings?: object, tab?: object }} [opts]
+ *   reply: answers a message itself, or returns nothing to leave it to the normal answers
  *   tab: pass the same object to a second page to act as the next page in the same tab
  */
-export async function openPage(t, build, { login = null, locked = false, settings = {}, tab = {} } = {}) {
+export async function openPage(t, build, { login = null, locked = false, settings = {}, tab = {}, reply = null } = {}) {
   observers = [];
   if (!tab.sessions) {
     t.mock.timers.enable({ apis: ['setTimeout', 'setInterval', 'Date'], now: 1_800_000_000_000 });
@@ -227,8 +229,12 @@ export async function openPage(t, build, { login = null, locked = false, setting
   });
 
   const asked = []; // message types the page sent to the worker, in order
+  const sent = []; // the same messages in full
   const answer = async (m) => {
     asked.push(m.type);
+    sent.push(m);
+    const own = reply?.(m);
+    if (own) return own;
     switch (m.type) {
       case 'GET_SETTINGS': return { success: true, settings: { autoSubmitEnabled: true, autoFillSingleMatch: false, ...settings } };
       case 'GET_SITE_CREDENTIALS': return { success: true, locked, matches: login && !locked ? [{ id: 'L1', exact: true, oneClick: true }] : [], others: [] };
@@ -259,7 +265,7 @@ export async function openPage(t, build, { login = null, locked = false, setting
     return badges().find((n) => { const r = n.getBoundingClientRect(); return n.style.display !== 'none' && r.top >= b.top && r.bottom <= b.bottom && r.right <= b.right && r.left >= b.left; }) || null;
   };
   return {
-    asked, wait, badgeOf,
+    asked, sent, wait, badgeOf,
     count: (type) => asked.filter((x) => x === type).length,
     toasts: () => doc.querySelectorAll('div').filter((d) => d.className === 'okey-toast').map((d) => d.textContent),
     /** The user clicks into the box and then on the lock icon in it. */

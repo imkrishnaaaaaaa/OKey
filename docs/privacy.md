@@ -15,6 +15,9 @@ device before leaving it. OKey cannot read your secrets.
 - Optional biometric unlock credential metadata and wrapped key (never uploaded).
 - Optional local diagnostics counters (off by default, no passwords or domains).
 - Optional cached breach-check hash results (off by default, cleared when turned off).
+- On Android, which login you picked for which app.
+- A login you just typed on a website, in memory for up to 10 minutes, so that OKey can offer to save it. It is deleted when you answer, when OKey locks, or when the browser closes. You can turn this off in Settings.
+- A scrambled mark for each site where you chose "Never" for saving logins. It does not contain the site's name.
 
 ## Data stored in cloud sync (only if you sign in)
 
@@ -27,7 +30,7 @@ If you sign in with Firebase Authentication (Email/Password or Google), OKey sto
 
 ## Optional network features (off by default)
 
-- **Favicons:** When enabled, OKey requests site icons from `https://www.google.com/s2/favicons` using the entry domain.
+- **Site icons:** When enabled, the extension saves the icon of a site when you save a login for it or visit it with a saved login. It loads the icon from the address the site gives, not from an icon service, and keeps it only on this device.
 - **Breach check:** When enabled, OKey sends only the first 5 characters of each password's SHA-1 hash to `https://api.pwnedpasswords.com/range/` with padding enabled. Full passwords and full hashes never leave your device.
 
 ## No tracking or ads

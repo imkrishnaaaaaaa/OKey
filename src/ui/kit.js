@@ -67,14 +67,17 @@ export function buzz(pattern = 10) {
 /* ---------- toast ---------- */
 let toastBox = null;
 let currentToast = null; // { el, timer }: only one toast is on screen
+let actionToast = null; // the one with a button (Undo). Other messages show below it, so the button stays for its full time.
 
 const TOAST_ICONS = { success: I.check, error: I.warn, info: I.sparkle };
 
 export function clearToast() {
-  if (!currentToast) return;
-  clearTimeout(currentToast.timer);
-  currentToast.el.remove();
-  currentToast = null;
+  for (const cur of [currentToast, actionToast]) {
+    if (!cur) continue;
+    clearTimeout(cur.timer);
+    cur.el.remove();
+  }
+  currentToast = actionToast = null;
 }
 
 /** @param {{ text: string, run: () => any }} [action] a button in the message. It works once. */
@@ -82,27 +85,27 @@ export function toast(msg, type = 'info', ms = 2400, action) {
   if (!toastBox) {
     toastBox = h('div', { class: 'nb-toast-container', role: 'status', 'aria-live': 'polite' });
     document.body.append(toastBox);
-  } else {
-    document.body.append(toastBox);
-  }
+  } else if (!toastBox.isConnected) document.body.append(toastBox);
   // A new message replaces the old one. The same message again only restarts its time.
+  if (action) clearToast();
   if (currentToast) {
     clearTimeout(currentToast.timer);
-    if (currentToast.msg === msg && currentToast.type === type && !action && !currentToast.action) {
+    if (currentToast.msg === msg && currentToast.type === type) {
       currentToast.timer = setTimeout(() => dismiss(currentToast), ms);
       return;
     }
   }
-  toastBox.replaceChildren();
+  // Only the old plain message goes. Moving the one with the button would drop the keyboard focus on it.
+  for (const el of [...toastBox.children]) if (el !== actionToast?.el) el.remove();
   const t = h('div', { class: 'nb-toast nb-toast-' + type }, h('span', { class: 'nb-toast-icon', html: TOAST_ICONS[type] || TOAST_ICONS.info }), msg);
-  const cur = { el: t, msg, type, action, timer: null };
+  const cur = { el: t, msg, type, timer: null };
   if (action) t.append(h('button', { type: 'button', class: 'nb-toast-action', text: action.text, onclick: () => {
-    if (currentToast !== cur) return;
+    if (actionToast !== cur) return;
     clearToast();
     action.run();
   } }));
   toastBox.append(t);
-  currentToast = cur;
+  if (action) actionToast = cur; else currentToast = cur;
   cur.timer = setTimeout(() => dismiss(cur), ms);
 }
 
@@ -112,6 +115,7 @@ function dismiss(cur) {
   // No animation (reduced motion, tests): remove after the exit time anyway.
   setTimeout(() => cur.el.remove(), 400);
   if (currentToast === cur) currentToast = null;
+  if (actionToast === cur) actionToast = null;
 }
 
 /* ---------- clipboard ---------- */
@@ -305,9 +309,11 @@ export function pinInput({ autoFocus = true, onSubmit, onChange, autoSubmit = tr
     });
   });
 
-  if (autoFocus) requestAnimationFrame(() => cells[0].focus());
+  // The boxes are not on the page yet. On a slow phone the user may type before the next frame: leave the cursor then.
+  const focusSoon = () => requestAnimationFrame(() => { if (!cells.some((c) => c === document.activeElement)) cells[0].focus(); });
+  if (autoFocus) focusSoon();
   return {
-    el: wrap, cells,
+    el: wrap, cells, focusSoon,
     get value() { return cells.map((c) => c.value).join(''); },
     setOnSubmit(fn) { opts.onSubmit = fn; },
     reset() { cells.forEach((c) => { c.value = ''; c.classList.remove('filled'); }); focusAt(0); report(); },

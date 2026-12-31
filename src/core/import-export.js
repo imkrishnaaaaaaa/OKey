@@ -7,10 +7,10 @@
  */
 
 import { APP, ENTRY_TYPES } from './constants.js';
-import { MAX_NOTES, sanitizeAttachments } from './schema.js';
+import { MAX_NOTES, MAX_PATTERNS, sanitizeAttachments } from './schema.js';
 import { cleanKdfParams } from './kdf.js';
 import { parseMigrationLink } from './otp-migration.js';
-import { parseOtpAuthUri, parseTotpInput, normalizeTotpParams, hasCustomTotp, buildOtpAuthUri } from './totp.js';
+import { parseOtpAuthUri, parseTotpInput, normalizeTotpParams, hasCustomTotp, buildOtpAuthUri, isValidTotpSecret } from './totp.js';
 import { extractDomain, normalizeDomain } from './domain-matcher.js';
 import { nowIso } from './util.js';
 import { base64ToBytes } from './encoding.js';
@@ -90,17 +90,16 @@ const LASTPASS_NOTE_URL = 'http://sn';
 /** LastPass CSV: url,username,password,totp,extra,name,grouping,fav. */
 export function importLastPass(csv) {
   return parseCsv(csv)
-    .map((r) => ({
+    .map((r) => withTotp({
       siteName: r.name || '',
       domain: r.url === LASTPASS_NOTE_URL ? '' : normalizeDomain(r.url || ''),
       username: r.username || '',
       password: r.password || '',
-      totpSecret: r.totp || '',
       entryType: r.url === LASTPASS_NOTE_URL ? ENTRY_TYPES.NOTE : ENTRY_TYPES.PASSWORD,
       tags: tag('imported', 'lastpass', r.grouping),
       notes: r.extra || '',
       isFavorite: r.fav === '1',
-    }))
+    }, r.totp))
     .filter((e) => e.domain || e.siteName);
 }
 
@@ -124,44 +123,51 @@ export function importOkeyCsv(csv) {
   // csvCell puts a ' before text that a spreadsheet would run. Take it off again.
   const plain = (s) => String(s || '').replace(/^'(?=[=+\-@\t\r])/, '');
   return parseCsv(csv)
-    .map((r) => ({
+    .map((r) => withTotp({
       siteName: plain(r['site name']),
       domain: normalizeDomain(plain(r.domain)),
       username: plain(r.username),
       password: r.password || '',
-      ...readTotp(r['totp secret']),
       notes: plain(r.notes),
       tags: plain(r.tags).split(';').map((t) => t.trim()).filter(Boolean),
       entryType: Object.values(ENTRY_TYPES).includes(r.type) ? r.type : ENTRY_TYPES.PASSWORD,
-    }))
+    }, r['totp secret']))
     .filter((e) => e.domain || e.siteName);
 }
 
-/** The secret and its settings from a bare secret or an otpauth link. A broken link gives no secret. */
-function readTotp(value) {
-  if (typeof value !== 'string' || !value) return { totpSecret: '' };
+/**
+ * Add the 2FA key of an imported login, from a bare key or an otpauth link. A key OKey cannot use (Steam, one that
+ * counts up, a damaged one) goes to the notes, and `lostTotp` makes the import screen say so. Otherwise the user
+ * could delete the only copy of it in the old app.
+ */
+function withTotp(entry, value) {
+  if (typeof value !== 'string' || !value.trim()) return { ...entry, totpSecret: '' };
   try {
     const { secret, params } = parseTotpInput(value);
-    return { totpSecret: secret, ...(params || {}) };
-  } catch {
-    return { totpSecret: '' };
-  }
+    if (isValidTotpSecret(secret)) return { ...entry, totpSecret: secret, ...(params || {}) };
+  } catch { /* not usable either */ }
+  return { ...entry, totpSecret: '', lostTotp: true, notes: addNote(entry.notes, `2FA key that OKey cannot use: ${value.trim()}`) };
+}
+
+/** Add a line to the notes, unless they would get too long to be saved. */
+function addNote(notes, line) {
+  const all = [notes, line].filter(Boolean).join('\n\n');
+  return all.length > MAX_NOTES ? notes : all;
 }
 
 function importTypedCsv(csv, { totpKey, urlKeys, tagsFor }) {
   return parseCsv(csv)
     .map((r) => {
       const rawUrl = urlKeys.map((k) => r[k]).find(Boolean) || '';
-      return {
+      return withTotp({
         siteName: r.title || '',
         domain: normalizeDomain(rawUrl),
         username: r.username || '',
         password: r.password || '',
-        ...readTotp(r[totpKey]),
         entryType: ENTRY_TYPES.PASSWORD,
         tags: tagsFor(r),
         notes: r.notes || '',
-      };
+      }, r[totpKey]);
     })
     .filter((e) => e.domain || e.siteName);
 }
@@ -281,6 +287,21 @@ const BITWARDEN = { LOGIN: 1, NOTE: 2, CARD: 3, IDENTITY: 4 };
 const asList = (v) => (Array.isArray(v) ? v.filter((x) => x && typeof x === 'object') : []);
 const asText = (v) => (typeof v === 'string' ? v : '');
 
+// How Bitwarden compares an address with the page: 4 is a regular expression, 5 means never.
+const BITWARDEN_MATCH = { REGEX: 4, NEVER: 5 };
+
+/** All websites of a Bitwarden login: the first is its domain, the others become address patterns. `rest` has no place in OKey. */
+function bitwardenSites(uris) {
+  const all = asList(uris).filter((u) => asText(u.uri).trim() && u.match !== BITWARDEN_MATCH.NEVER);
+  const isWeb = (u) => u.match !== BITWARDEN_MATCH.REGEX && (/^https?:\/\//i.test(u.uri) || !u.uri.includes('://'));
+  const [domain = '', ...others] = new Set(all.filter(isWeb).map((u) => normalizeDomain(u.uri)).filter(Boolean));
+  return {
+    domain,
+    matchPatterns: others.slice(0, MAX_PATTERNS).map((host) => `${host}/*`),
+    rest: [...others.slice(MAX_PATTERNS), ...all.filter((u) => !isWeb(u)).map((u) => u.uri)],
+  };
+}
+
 /** Bitwarden unencrypted JSON export. */
 export function importBitwarden(jsonText) {
   let data;
@@ -317,15 +338,18 @@ export function importBitwarden(jsonText) {
         } };
       }
       const login = it.login || {};
-      return {
+      const { domain, matchPatterns, rest } = bitwardenSites(login.uris);
+      // Bitwarden stores an otpauth:// URI in totp when the account is not 6 digits / 30 s / SHA-1.
+      return withTotp({
         ...common,
-        domain: normalizeDomain(asText(asList(login.uris)[0]?.uri)),
+        domain,
+        matchPatterns,
+        notes: rest.length ? addNote(common.notes, `More addresses from Bitwarden: ${rest.join(', ')}`) : common.notes,
         username: asText(login.username),
         password: asText(login.password),
-        // Bitwarden stores an otpauth:// URI here when the account is not 6 digits / 30 s / SHA-1.
-        ...readTotp(login.totp),
+        passwordHistory: asList(it.passwordHistory).map((x) => ({ password: asText(x.password), changedAt: asText(x.lastUsedDate) })).filter((x) => x.password),
         entryType: ENTRY_TYPES.PASSWORD,
-      };
+      }, login.totp);
     })
     .filter((e) => e.domain || e.siteName);
 }
@@ -354,8 +378,10 @@ export function readOtpLinks(text) {
   let parts = 0;
   let exportId = null;
   const have = new Set();
+  let counting = 0; // links that count up instead of using the clock
   const add = (p) => found.set(`${p.secret}|${p.issuer}|${p.account}`, otpItem(p));
-  for (const link of new Set(String(text).match(/otpauth(?:-migration:\/\/offline|:\/\/totp\/)[^\s"'<>]+/gi) || [])) {
+  for (const link of new Set(String(text).match(/otpauth(?:-migration:\/\/offline|:\/\/[th]otp\/)[^\s"'<>]+/gi) || [])) {
+    if (/^otpauth:\/\/hotp/i.test(link)) { counting++; continue; }
     try {
       if (/^otpauth:/i.test(link)) { add(parseOtpAuthUri(link)); continue; }
       const code = parseMigrationLink(link);
@@ -369,7 +395,7 @@ export function readOtpLinks(text) {
   }
   return {
     items: [...found.values()],
-    skipped: [...seen.values()].reduce((a, b) => a + b, 0),
+    skipped: [...seen.values()].reduce((a, b) => a + b, counting),
     broken,
     parts,
     missing: Array.from({ length: Math.min(parts, 100) }, (_, i) => i + 1).filter((n) => !have.has(n)),

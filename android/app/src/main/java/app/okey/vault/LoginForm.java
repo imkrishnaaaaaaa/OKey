@@ -71,6 +71,8 @@ class LoginForm {
         if (screen == null || screen.getActivityComponent() == null) return null;
         String pkg = screen.getActivityComponent().getPackageName();
         if (pkg == null || pkg.equals(context.getPackageName())) return null;
+        // Android's own screens, signed with the key of the phone's system. Settings asks for the phone's PIN there.
+        if (context.getPackageManager().checkSignatures("android", pkg) == PackageManager.SIGNATURE_MATCH) return null;
         LoginForm form = new LoginForm();
         form.packageName = pkg;
 

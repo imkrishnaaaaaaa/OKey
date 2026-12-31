@@ -97,6 +97,39 @@ test('the user name of the first step is used on the next page of the same site 
   assert.equal((await page('https://pay.shop.test/pw')(ask())).offer.username, 'me@x.com');
 });
 
+test('a 2FA code saved without a password becomes a full login', async () => {
+  const { w, page, saved } = await worker({ logins: [{ siteName: 'Shop', domain: 'shop.test', username: 'me@x.com', totpSecret: 'JBSWY3DPEHPK3PXP', entryType: 'totp' }] });
+  await page(SHOP)(typed('Me@x.com', 'typed-pass'));
+  assert.equal((await page(SHOP)(ask())).offer.update, true);
+  assert.equal((await page(SHOP)(SAVE)).success, true);
+  assert.deepEqual((await saved()).map((e) => [e.site, e.user, e.pw]), [['Shop', 'me@x.com', 'typed-pass']]);
+  const v = new Vault(w.chrome.storage.local);
+  await v.unlock('4242');
+  const [e] = v.getEntries({ type: 'password' });
+  assert.equal(e.totpSecret, 'JBSWY3DPEHPK3PXP');
+});
+
+test('a sign-in without a readable name never changes the login of somebody', async () => {
+  const { page, saved } = await worker({ logins: [mine, { ...mine, siteName: 'shop.test', domain: 'other.test', username: 'x' }] });
+  await page(SHOP)(typed('', 'bobs-pass'));
+  assert.equal((await page(SHOP)(ask())).offer.update, false);
+  assert.equal((await page(SHOP)(SAVE)).success, true);
+  const now = (await saved()).filter((e) => e.domain === 'shop.test').map((e) => [e.site, e.user, e.pw]).sort();
+  assert.deepEqual(now, [['Shop', 'me@x.com', 'old-pass'], ['shop.test (2)', '', 'bobs-pass']]);
+  assert.equal((await page(SHOP)(typed('', 'bobs-pass'))).remembered, undefined, 'known by now');
+  assert.equal((await page(SHOP)(typed('', 'old-pass'))).remembered, undefined, 'this one too');
+  await page(SHOP)(typed('', 'bobs-next'));
+  assert.equal((await page(SHOP)(ask())).offer.update, true, 'the one without a name');
+});
+
+test('a typed new password on a page that changes it updates the only login of the site', async () => {
+  const { page, saved } = await worker({ logins: [mine] });
+  await page(SHOP)({ ...typed('', 'new-pass'), changing: true });
+  assert.equal((await page(SHOP)(ask())).offer.update, true);
+  await page(SHOP)(SAVE);
+  assert.deepEqual((await saved()).map((e) => [e.user, e.pw, e.old]), [['me@x.com', 'new-pass', ['old-pass']]]);
+});
+
 test('nothing is kept while OKey is locked, when the switch is off, or on a page without https', async () => {
   for (const [options, url] of [[{ unlocked: false }, SHOP], [{ settings: { offerToSave: false } }, SHOP], [{}, 'http://shop.test/']]) {
     const { page, drafts } = await worker(/** @type {any} */ (options));

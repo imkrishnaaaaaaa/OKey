@@ -246,8 +246,6 @@ export class CloudStore {
           name: `${this.docsRoot}${this._userPath(uid)}/entries/${encodeURIComponent(rec.id)}`,
           fields: toFsFields({
             id: rec.id,
-            domain: rec.domain || '',
-            folder: rec.folder || '',
             entryType: rec.entryType || 'password',
             version: rec.version || 1,
             isDeleted: !!rec.isDeleted,
@@ -368,6 +366,7 @@ export class CloudStore {
     const f = fromFsFields(doc.fields);
     return {
       id: f.id ?? doc.name.split('/').pop(),
+      // Only documents of an older version have these two in the open.
       domain: f.domain || '',
       folder: f.folder || '',
       entryType: f.entryType || 'password',

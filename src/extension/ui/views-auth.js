@@ -377,7 +377,10 @@ export function renderOnboarding(c, root) {
             : 'Type the same four digits once more.' })),
       pin.el,
       h('div', { style: { height: '18px' } }),
-      cta);
+      cta,
+      // The typo can be in the first one, which nobody can see any more.
+      ...(isCreate ? [] : [h('button', { type: 'button', class: 'nb-btn nb-btn-ghost nb-btn-block', style: { marginTop: '10px' }, text: 'Choose another PIN',
+        onclick: () => { if (!creating) go(0); } })]));
   }
 
   /* step 2: recovery key reveal. "Continue" turns on only after 3 of the words are typed back. */

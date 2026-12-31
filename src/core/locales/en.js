@@ -3,24 +3,12 @@
  * Keep strings plain, short, and free of secret values.
  */
 export const EN = Object.freeze({
-  'app.name': 'OKey',
-  'nav.settings': 'Settings',
-  'nav.health': 'Vault health',
-  'nav.diagnostics': 'Diagnostics',
-  'nav.generator': 'Generator',
-  'nav.back': 'Back',
-  'settings.security': 'Security',
-  'settings.sync': 'Sync',
-  'settings.data': 'Your data',
-  'settings.danger': 'Danger zone',
   'settings.biometric': 'Biometric unlock',
   'settings.autofill': 'Fill in other apps',
   'settings.autofill.hint': 'Android shows "Fill with OKey" at login boxes, and asks to save a login you typed. In Chrome, also turn on Settings > Autofill services > Autofill using another service.',
   'settings.biometric.hint': 'Quick unlock using your device fingerprint or face (PIN stays fallback).',
-  'settings.diagnostics': 'Diagnostics',
   'health.title': 'Vault health',
   'health.allClear': 'All clear',
-  'health.issues': '{count} issue{suffix}',
   'health.duplicates': 'Duplicate logins',
   'diagnostics.title': 'Diagnostics',
   'diagnostics.optInHint': 'Local-only counters on this device. Passwords, secrets, and domains are never recorded.',
@@ -32,7 +20,6 @@ export const EN = Object.freeze({
   'diagnostics.cacheSize': 'Local cache size',
   'diagnostics.none': 'None',
   'type.password': 'Login',
-  'type.totp': '2FA',
   'type.note': 'Note',
   'type.card': 'Card',
   'type.identity': 'Identity',
@@ -40,5 +27,4 @@ export const EN = Object.freeze({
   'qr.camera': 'Scan with camera',
   'qr.cameraFailed': 'The camera scanner could not start. Use a picture of the code instead.',
   'qr.noCode': 'No otpauth:// QR code found in that image.',
-  'qr.unsupported': 'Your browser cannot scan QR images directly. Paste the otpauth:// link instead.',
 });

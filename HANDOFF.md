@@ -4,10 +4,10 @@
 
 OKey is a zero-knowledge password and 2FA manager: a Chrome extension (MV3), a PWA and an Android app that share one core. Local-first, cloud sync optional, end-to-end encrypted (Argon2id PIN wrap, AES-256-GCM, 24-word recovery key). The cloud only ever sees ciphertext.
 
-- Status date: `2026-12-30`
+- Status date: `2026-12-31`
 - Version: `2.3.0` (unified across `package.json`, `APP.VERSION` in `src/core/constants.js`, and `src/extension/manifest.json`)
-- Active branch: `krishna/new-release`. The last commit is `a8e5c73`. The browser tests and the Android save offer of 2026-12-30 came after it and are not committed yet.
-- **The Android tests have not run on the work of 2026-12-30.** All 755 unit tests, 30 browser tests, the type check, the contrast check and the builds pass, the Android debug APK included. See "Fifth part" below.
+- Active branch: `krishna/new-release`. The last commit is `0a2d1ea`. The full test of 2026-12-31 and its fixes came after it and are not committed yet.
+- **Update every device that shares a vault.** Since 2026-12-31 the website and the folder are encrypted. A device with an older version still opens the logins, but shows no folders, and an edit there loses the folder.
 - Single task backlog, with the progress counts: [BACKLOG.md](BACKLOG.md)
 - Work laptop rule: nothing on this laptop may use an account, a key or a login over the network, and Krishna's own browser is not opened. On 2026-12-24 the tests used a separate test browser, a separate Android emulator and a fake Firebase on this laptop, with made-up accounts. Only packages and build tools were downloaded. `dist/` is built with the real Firebase settings, so load it only on the personal laptop.
 
@@ -15,7 +15,7 @@ OKey is a zero-knowledge password and 2FA manager: a Chrome extension (MV3), a P
 
 ## Verified Baseline (2026-12-25)
 
-These results are from before the changes of 2026-12-30. On that work these ran again: the unit tests (now 755), the browser tests (now 30: 18 for the web app and 12 for the extension), the type check, the contrast check and the builds. The Android and rules tests did not. All of this ran on 2026-12-25 on the code of that day, except the signed release build, which ran on 2026-12-24.
+The table shows the code of 2026-12-25, and the signed release build is from 2026-12-24. The newest results are in "Seventh part" below.
 
 | Check | Result |
 |---|---|
@@ -39,6 +39,8 @@ These results are from before the changes of 2026-12-30. On that work these ran 
 Everything that a test browser, an emulator and made-up accounts can prove is done. The items below need a real phone, a real website, one of Krishna's accounts, a signing key, or a decision.
 
 ### Decisions
+
+Decided by Krishna on 2026-12-31 and done: website addresses and folder names are encrypted in the cloud, on the disk and in the backup. See "Sixth part" below.
 
 Decided by Krishna on 2026-12-24 and done: the privacy text describes the new site icons, the store zip is built on the personal laptop (the packaging script refuses a build without the real settings, so the GitHub release workflow stops there), and the four unused functions for a second language are deleted. `t()` in `src/core/i18n.js` stays, because three screens use it.
 
@@ -84,7 +86,7 @@ To use it, the device needs the real settings in `src/lib/firebase-config.local.
 - [ ] **Deploy PWA to Cloudflare Pages:** Follow [docs/cloudflare-pages.md](docs/cloudflare-pages.md) (`npx wrangler pages deploy dist/pwa --project-name=okey`). Add the live domain to Firebase Authorized domains. Do not limit the API key to a website, because OKey sends no Referer and could block its own sign-in. Confirm `_headers` is active with `curl -I`.
 - [ ] **Test the Android app on a real phone:** It passes on an emulator. Follow [docs/android-setup.md](docs/android-setup.md): build the APK, do section B below, set up Google sign-in with the SHA-1 of your key, then make your signing key and the AAB.
 - [ ] **Fill placeholders and capture store assets:** Replace `[REPLACE_WITH_SECURITY_EMAIL]`, `[REPLACE_WITH_OWNER_NAME]`, `[REPLACE_WITH_EFFECTIVE_DATE]`, and `[REPLACE_WITH_PRIVACY_URL]` in `SECURITY.md`, `LICENSE`, `docs/privacy.md`, `docs/terms.md`, `docs/chrome-web-store.md`, and `docs/google-play.md`. The pictures are ready in `docs/store/`.
-- [ ] **Trigger first signed release workflow:** Push a `v*` tag to run `.github/workflows/release.yml` (keyless Sigstore `cosign sign-blob` signs `dist/SHA256SUMS.txt` and attaches `dist/okey-extension-v2.3.0.zip`).
+- [ ] **Trigger first signed release workflow:** `.github/workflows/release.yml` starts on a `v*` tag, but it stops at the packaging step on purpose, because GitHub does not have the real Firebase settings. Build the zip on the personal laptop with `npm run package:extension`. A signed release from GitHub needs a decision about where those settings may live.
 - [ ] **Upload store packs:** Submit Chrome Web Store zip ([docs/chrome-web-store.md](docs/chrome-web-store.md)) and Google Play AAB ([docs/google-play.md](docs/google-play.md)).
 
 ### 3. Optional follow-ups and repo cleanup
@@ -151,7 +153,7 @@ The list of all 17 items is in [BACKLOG.md](BACKLOG.md). The ones that matter mo
 
 ### Third part: real tests, two features, new look
 
-The list is part 3 in [BACKLOG.md](BACKLOG.md), and the 45 findings of the code review are in [review.md](review.md). 41 of them are marked as complete, and none is verified yet, because the review session ended before it checked them. Its progress table still shows 0 for that reason. What to know before you change this code:
+The list is part 3 in [BACKLOG.md](BACKLOG.md), and the findings of the code review of that day are in [docs/archive/review-2026-12-24-second.md](docs/archive/review-2026-12-24-second.md). What to know before you change this code:
 
 - **Filling in other Android apps.** `OKeyAutofillService` never sees a password. It offers one row, which opens `AutofillActivity`, OKey's own page with the normal lock screen. Only the browsers named in `LoginForm.java`, installed by the system or a store, may say which website is open. Any other app could lie about it, so there the user picks a login, and OKey remembers it for that package name and signing key.
 - **Android adds its own guess.** A box with the type "visible password" gets the hint `passwordAuto` from Android, also when it is a user name box. `LoginForm.java` ignores that hint.
@@ -169,7 +171,7 @@ The list is part 3 in [BACKLOG.md](BACKLOG.md), and the 45 findings of the code 
 - **Messages that say what happens.** The unlock window on a page counts down after a wrong PIN. Google sign-in tells network trouble apart from a refusal and shows Firebase's short code.
 - **Tests that failed at random** wait for the thing itself now, not for a fixed time.
 
-### Fifth part: 2026-12-30 (not run on Android yet)
+### Fifth part: 2026-12-30
 
 The unit and browser tests pass. The browser tests found one bug that the unit tests could not see: when the next page loaded very fast, it asked for the save offer before the worker had stored the login, so no offer showed. The worker now finishes storing first.
 
@@ -183,11 +185,82 @@ The unit and browser tests pass. The browser tests found one bug that the unit t
 - **"Never" on the save offer.** It covers the whole site. `okey_never_save` holds hashes made with the vault's salt, so the list on disk names no site. A rekey changes the salt and so forgets the list. Turning the switch off and on also clears it. A password that OKey generated is always offered.
 - **Undo after a delete.** The message stays for 8 seconds with an Undo button. `Vault.undoDelete()` gives the login a newer version than the delete, because the delete may be in the cloud already. Locking OKey ends it.
 
-- **Saving a login typed in another Android app.** Android itself asks "Save to OKey?" after the login screen is gone. A yes opens OKey's own screen, which asks for the PIN and shows what will be saved. The password waits in `PendingSave.java`, in the memory of the app, for 10 minutes at most. It is never put in an Intent, because that passes through other parts of Android. In a known browser the website decides which login is updated. Any other app can only update the login that OKey filled there before, because an app can call itself anything. This compiles, and the screen passes in Node and in a browser with a fake phone. The Java part has not run on Android.
+- **Saving a login typed in another Android app.** Android itself asks "Save to OKey?" after the login screen is gone. A yes opens OKey's own screen, which asks for the PIN and shows what will be saved. The password waits in `PendingSave.java`, in the memory of the app, for 10 minutes at most. It is never put in an Intent, because that passes through other parts of Android. In a known browser the website decides which login is updated. Any other app can only update the login that OKey filled there before, because an app can call itself anything. It passes on an Android 16 emulator: no, yes, and a changed password.
 
 Known limit: a login from another site's entry is offered as a new login for this site.
 
-What to test first: run `npm run test:android`. Then on a real phone type a login in an app that has none saved, answer "Save to OKey?" with yes, and check that the app gets it filled the next time. On a real site, lock OKey while an offer is open.
+Still to test on a real phone: type a login in an app that has none saved, answer "Save to OKey?" with yes, and check that the app gets it filled the next time. On a real site, lock OKey while an offer is open.
+
+### Sixth part: 2026-12-31, full test of the web app
+
+Two new test files try to break the web app: `tests/local/web-more.test.mjs` (24 tests) and `tests/local/web-cloud.test.mjs` (12 tests). What they and the look at the code found:
+
+| Problem | Now |
+|---|---|
+| The arrow keys did not move through the list of logins | They do, also from a copy button in a row |
+| A folder called "all", "favorites" or "card" showed the wrong logins | Any name works |
+| After a typo in the repeat of a new PIN, the wrong digits stayed and the last box took no new one | The boxes are emptied |
+| The cursor could jump back to the first PIN box while someone typed on a slow device | It stays |
+| A 2FA link that counts up (`hotp`) was accepted, and its codes would always be wrong | It is refused, and an import says so |
+| Recovery words with the numbers of a list ("1. word") were refused | They work |
+| Any other message removed the Undo button before its 8 seconds were over | Both show |
+| On a 320 px phone the auto-lock choices ran out of the card | They get their own line |
+
+Import, search and opening stay quick with 2,000 logins (1.4 s, 0.1 s and 0.3 s on this laptop).
+
+**Android.** Two problems came up there:
+
+- OKey offered itself on Android's own "Re-enter your PIN" screen, and could have asked to save the phone's PIN. `LoginForm.java` now ignores every app that is signed with the key of the phone's system.
+- With large text the label of the 2FA box ran out of the box. It is cut with dots now.
+
+The other failures were weak spots in the tests. `input text` loses letters while OKey's row opens, so the tests look at the box and type again. Playwright's pictures of the web view squeeze the header. A picture taken by the phone itself shows it is fine.
+
+**Website and folder are encrypted.** `META_KEYS` in `src/core/vault.js` no longer has them, and `payloadFields()` seals both. A vault of an older version is converted at the next unlock, and its cloud copy with the next sync. The conversion raises the version but keeps the date. On a tie the later date wins, so a real change that another device has not sent yet is not lost (`tests/sealed-names.test.js`). This was also checked with a real update of the Android app over an old vault.
+
+### Seventh part: 2026-12-31, the review
+
+A new review found 21 problems, and 18 are fixed ([review.md](review.md) names the files and tests of each). The other three wait for Krishna or the first store upload. What to know before you change this code:
+
+- **Every change reads the disk first.** Two tabs, the service worker and the Android save screen each hold their own copy of the vault. `Vault.refreshFromDisk()` runs before each change and each sync, and when a window is shown again. Without it, an old copy wins and a new password is lost.
+- **Keys are written only over their own salt.** `_assertSameKey()` runs in the same lock as the write. After a rekey the other windows are locked too.
+- **A rekey raises the version but keeps the date**, like the conversion of an old vault. The date shows which copy the user changed last.
+- **The edit form saves only what the user changed.** If another device changed the same field, OKey asks which version to keep.
+- **Site icons come from Chrome's own store** (`favicon` permission). Its answer has no content type, so `favicons.js` looks at the first bytes.
+
+| Check on this code | Result |
+|---|---|
+| Unit tests | 801 of 801 |
+| Web app in a test browser | 56 of 56 |
+| Extension in a test browser | 14 of 14 |
+| Type check, contrast | 0 errors, 10 of 10 |
+| Build and store zip | work, `popup.js` has 525,840 bytes |
+| Android, Firestore rules | not run again. The rules did not change |
+
+The Android tests were left out because the laptop had 1.4 GB of swap left and another emulator was running.
+
+### Testing rules and lessons
+
+Krishna works on this project on a work laptop, so tests must not touch his accounts or his own programs.
+
+- Everything runs on this laptop, against the fake Firebase, with made-up `@example.com` accounts. The real Firebase needs his yes first, and then only throwaway accounts.
+- Do not use an app or MCP server that is signed in to a Google account, and never add a Google account to an emulator.
+- Make your own emulator. `Pixel_9` and `avanti_test` are his and stay off limits, and so are his Brave and Chrome.
+- Keep the emulator off the internet during a test. Its Android image contains Google Play services, which can connect without an account. The runs of 2026-12-31 did not do this yet, so check first that OKey still reaches the fake Firebase.
+
+These mistakes cost time, and each one has a rule that prevents it:
+
+| Mistake | Rule |
+|---|---|
+| Three browser test files ran together on a busy laptop. The load went to 171 and tests timed out that pass alone | Run one browser test file at a time |
+| A fake answer hid that Chrome sends site icons without a content type | Ask the real browser once before writing the fake |
+| The emulator was started with the swap nearly full (25.5 of 26.6 GB), and everything timed out | Look at `sysctl vm.swapusage` and the load first. Run one heavy thing at a time |
+| Behavior that an old test describes as intended was called a bug | Search the tests before calling something wrong |
+| New tests looked for labels and buttons that do not exist | Read the real label or the test helper first |
+| The helper that types the PIN could repeat for ever and hang a run | Give every retry a limit |
+| `adb input text` lost letters while OKey's row opened | Read the box back and type again |
+| The test browser and emulator were gone, because the temp folder had been cleaned | Check that they exist before planning a run |
+| A squeezed header in Playwright's pictures looked like a bug in the app | Take a second picture with the phone itself before deciding |
+| A fact about Android was squeezed into an approved privacy sentence and made it wrong | Leave approved legal text alone and give the new fact its own line |
 
 ---
 
@@ -250,6 +323,8 @@ What to test first: run `npm run test:android`. Then on a real phone type a logi
 
 Run these tests in order before tagging `v2.3.0`. Use a **throwaway account** for any destructive cloud check.
 
+Automatic tests cover much of this on made-up pages and with a fake cloud. If time is short, do what they cannot: real websites (LeetCode, Google, ServiceNow, one built with web components), a real phone with its camera and fingerprint, a Google account, an iPhone, and a screen reader.
+
 ### A. Extension in Brave / Chrome (`dist/extension` reloaded on `brave://extensions`)
 - [ ] **Settings check:** Popup -> Settings -> confirm **Auto-submit after fill** is ON (old installs saved `false`).
 - [ ] **LeetCode login:** Confirm lock badge sits vertically centered on input, clicking while locked opens PIN iframe with NO Submit button, typing 4th digit auto-submits, wrong PIN shows error and slows retry, correct PIN opens saved logins and fills/submits (unless LeetCode shows a disabled/CAPTCHA-gated button).
@@ -257,7 +332,7 @@ Run these tests in order before tagging `v2.3.0`. Use a **throwaway account** fo
 - [ ] **Auto-detect & wildcards:** Open any HTTPS site -> Add item -> confirm Site name & Domain auto-fill, Site name caps at 30 chars, and saving `www.example.com/*` matches sub-pages.
 - [ ] **Keyboard & PIN navigation:** Check gap click focuses first empty PIN cell, `ArrowLeft`/`ArrowRight` moves between cells, `Enter` submits, `Escape` closes dropdown without closing parent modal, `Escape` closes in-page picker/unlock iframe, and `Escape` goes back on right-pane views.
 - [ ] **Item types & attachments:** Add a Note, an empty Card, an empty Identity, and a Login with a 32,000-byte attachment. Confirm all render in list, filter chips (`Notes`, `Cards`, `Identities`) work, card secret reveal/copy works, and attachment downloads cleanly.
-- [ ] **Breach check in the popup (B9 in [review.md](review.md)):** On 2026-12-24 the service allowed requests from any site (`access-control-allow-origin: *`), so no permission should be needed. Turn on Breach check in Vault health and verify `https://api.pwnedpasswords.com/range/` succeeds without CORS errors. Add `host_permissions` entry only if blocked.
+- [ ] **Breach check in the popup (B9 in [the review of 2026-12-24](docs/archive/review-2026-12-24-second.md)):** On 2026-12-24 the service allowed requests from any site (`access-control-allow-origin: *`), so no permission should be needed. Turn on Breach check in Vault health and verify `https://api.pwnedpasswords.com/range/` succeeds without CORS errors. Add `host_permissions` entry only if blocked.
 - [ ] **Vault health & duplicates:** Confirm `Duplicate logins` merge keeps unique tags/notes/custom fields and prepends duplicate password to history. Double-clicking `Turn on and check` sends only one run.
 - [ ] **1Password / KeePass CSV import:** Import a 1Password CSV without an `OTPAuth` column and confirm titles are preserved.
 - [ ] **Eye icon and shadow DOM (2026-12-24):** On a login page with an eye icon in the password box, confirm "Sign in" is pressed and the password stays hidden. On a site built with web components (Reddit's login is one to try), confirm the lock icon shows and both boxes fill.

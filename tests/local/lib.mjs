@@ -10,9 +10,10 @@ export const PIN = '4242';
 const TYPES = { html: 'text/html', js: 'text/javascript', css: 'text/css', svg: 'image/svg+xml', png: 'image/png', woff2: 'font/woff2', webmanifest: 'application/manifest+json' };
 
 /** Serve a folder on this computer only. `pages` are extra { '/path': html }. */
-export async function serve(root, port, pages = {}) {
+export async function serve(root, port, pages = {}, headers = {}) {
   const server = createServer(async (req, res) => {
     const url = decodeURIComponent(new URL(req.url, 'http://x').pathname);
+    for (const [name, value] of Object.entries(headers)) res.setHeader(name, value);
     if (pages[url]) { res.setHeader('content-type', TYPES[url.split('.').pop()] || 'text/html'); return res.end(pages[url]); }
     const file = path.join(root, path.normalize(url === '/' ? '/index.html' : url));
     try {
@@ -48,7 +49,9 @@ export async function openPage(context, url, { allow = [] } = {}) {
 
 export async function typePin(scope, pin = PIN) {
   const cells = scope.locator('.nb-pin-cell');
+  let starts = 0;
   for (let i = 0; i < 4; i++) {
+    if (i === 0 && ++starts > 8) throw new Error(`The PIN boxes do not take ${pin}`);
     await cells.nth(i).pressSequentially(pin[i]);
     // A digit can get lost while one PIN screen replaces another. The fourth one sends the PIN and empties the boxes.
     if (i < 3 && await cells.nth(i).inputValue({ timeout: 1000 }).catch(() => '') !== pin[i]) i = -1;

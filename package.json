@@ -19,7 +19,7 @@
     "watch": "node build.mjs --watch",
     "test": "node --test tests/*.test.js",
     "test:rules": "npx -y firebase-tools@14.27.0 emulators:exec --only firestore --project demo-okey \"node --test tests/rules/*.test.mjs\"",
-    "test:local": "npx -y firebase-tools@14.27.0 emulators:exec --only auth,firestore --project demo-okey \"node --test --test-concurrency=1 tests/local/web.test.mjs tests/local/extension.test.mjs\"",
+    "test:local": "npx -y firebase-tools@14.27.0 emulators:exec --only auth,firestore --project demo-okey \"node --test --test-concurrency=1 tests/local/web.test.mjs tests/local/web-more.test.mjs tests/local/web-cloud.test.mjs tests/local/extension.test.mjs\"",
     "test:android": "node tests/local/prepare.mjs .test-build && cd .test-build && cap sync android && cd android && ./gradlew assembleDebug && cd ../.. && tests/local/login-app/build.sh .test-build/login && OKEY_LOGIN_APK=.test-build/login/login.apk node --test tests/local/android.test.mjs"
   },
   "keywords": [

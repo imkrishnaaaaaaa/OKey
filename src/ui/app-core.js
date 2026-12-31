@@ -66,20 +66,26 @@ export function applyTheme() {
 let settingsEdits = 0; // counts changes, so a pull that is already running can see it is out of date
 
 export async function saveLocalSettings(patch) {
+  await storeSettings(patch);
+}
+
+/** Save the settings with `patch`, and take it back when that fails. Otherwise a switch shows something that is not saved. */
+async function storeSettings(patch, extra = {}) {
   settingsEdits++;
-  ctx.settings = sanitizeSettings(patch, ctx.settings);
-  await local.set({ [STORAGE_KEYS.SETTINGS]: ctx.settings });
+  const before = ctx.settings;
+  const next = ctx.settings = sanitizeSettings(patch, before);
+  try {
+    await local.set({ [STORAGE_KEYS.SETTINGS]: next, ...extra });
+  } catch (err) {
+    if (ctx.settings === next) ctx.settings = before;
+    throw err;
+  }
 }
 
 export async function saveSettings(patch) {
-  settingsEdits++;
-  ctx.settings = sanitizeSettings(patch, ctx.settings);
   const uid = ctx.user?.uid;
   // The mark stays until the cloud has the change. Tie it to the uid so another account never pushes it.
-  await local.set({
-    [STORAGE_KEYS.SETTINGS]: ctx.settings,
-    ...(uid ? { [STORAGE_KEYS.SETTINGS_PENDING]: { uid, mark: `${Date.now()}-${settingsEdits}` } } : {}),
-  });
+  await storeSettings(patch, uid ? { [STORAGE_KEYS.SETTINGS_PENDING]: { uid, mark: `${Date.now()}-${settingsEdits + 1}` } } : {});
   if (uid) layout.onChange?.();
   pushPendingSettings().catch(() => {}); // the next sync tries again
 }
@@ -476,8 +482,11 @@ const lockChannel = typeof BroadcastChannel === 'function' ? new BroadcastChanne
 /** @type {any} */ (lockChannel)?.unref?.(); // Node only: do not keep a test running
 if (lockChannel) lockChannel.onmessage = () => { if (ctx.vault?.isUnlocked()) lockNow({ tell: false }); };
 
+/** After a rekey: every other open window still holds the old key, so it has to ask for the PIN again. */
+export const lockOtherWindows = () => lockChannel?.postMessage('lock');
+
 export async function lockNow({ tell = true } = {}) {
-  if (tell) lockChannel?.postMessage('lock');
+  if (tell) lockOtherWindows();
   buzz([10, 30, 10]);
   resetIdle.cancel();
   await clearSession();
@@ -491,7 +500,7 @@ export async function lockNow({ tell = true } = {}) {
 
 /** Erase the local vault, session key and sync memory on this device (keeps Settings). */
 export async function eraseLocalVault({ tell = true } = {}) {
-  if (tell) lockChannel?.postMessage('lock');
+  if (tell) lockOtherWindows();
   resetIdle.cancel();
   await clearSession();
   ctx.vault.lock();
@@ -515,9 +524,17 @@ export const resetIdle = createIdleTimer({
 ['pointerdown', 'keydown'].forEach((ev) =>
   document.addEventListener(ev, () => { resetIdle(); }, { passive: true }));
 
+/** Another window, or "Save to OKey?" on Android, may have saved something while this one was in the background. */
+async function showNewest() {
+  if (!ctx.vault?.isUnlocked() || !await ctx.vault.refreshFromDisk()) return;
+  refreshVaultList();
+  if (currentView === 'detail' && !isModalOpen()) rerender();
+}
+
 // Shown again after a sleep or from the background: lock before the user can read anything.
 for (const ev of ['visibilitychange', 'resume']) document.addEventListener(ev, () => {
   if (resetIdle.check() || document.visibilityState === 'hidden') return;
+  showNewest().catch(() => {});
   if (ctx.user && Date.now() - ctx.lastSyncAt > SYNC_AFTER_AWAY_MS) trySync().catch(() => {});
 });
 // The footer promises a retry when the network is back.

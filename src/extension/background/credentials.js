@@ -8,6 +8,7 @@
  *      picked it by hand from the "other logins" list.
  */
 
+import { ENTRY_TYPES } from '../../core/constants.js';
 import { matchDomain } from '../../core/domain-matcher.js';
 import { generateTOTP, isValidTotpSecret, totpOptions } from '../../core/totp.js';
 
@@ -53,16 +54,36 @@ export function listSiteCredentials(vault, url, { others = false } = {}) {
 
 /**
  * The saved login that a typed or generated one belongs to, or null. Only logins for this very site count,
- * not those of a sibling subdomain. Without a user name (a "change password" page) it must be the only one.
+ * not those of a sibling subdomain. A 2FA code saved without a password counts too: the password goes into it.
+ *
+ * Without a user name OKey cannot know the account. On a sign-in page it can be anyone's, so only a login
+ * that has no name either fits. On a page that changes a password it is the only login of the site.
  * @param {import('../../core/vault.js').Vault} vault an unlocked vault
- * @param {{ hostname: string, username: string }} draft
+ * @param {{ hostname: string, username: string, password?: string, changing?: boolean }} draft
  */
-export function savedLoginFor(vault, { hostname, username }) {
-  const all = vault.getEntries({ type: 'password' });
+export function savedLoginFor(vault, { hostname, username, password = '', changing = false }) {
+  const all = vault.getEntries().filter((e) => e.entryType === ENTRY_TYPES.PASSWORD || e.entryType === ENTRY_TYPES.TOTP);
   const here = matchDomain(`https://${hostname}`, all).filter((m) => m.confidence >= 80).map((m) => all.find((e) => e.id === m.id));
+  const logins = here.filter((e) => e.entryType === ENTRY_TYPES.PASSWORD);
   const name = username.trim().toLowerCase();
-  if (name) return here.find((e) => e.username.trim().toLowerCase() === name) || null;
-  return here.length === 1 ? here[0] : null;
+  const called = (list) => list.filter((e) => e.username.trim().toLowerCase() === name);
+  if (name) return called(logins)[0] || called(here)[0] || null;
+  const known = password && logins.find((e) => e.password === password);
+  if (known) return known;
+  const fits = changing ? logins : called(logins);
+  return fits.length === 1 ? fits[0] : null;
+}
+
+/** Put a typed password into a saved login. The old password stays in its history. */
+export const updatePassword = (vault, id, password) => vault.updateEntry(id, { password, entryType: ENTRY_TYPES.PASSWORD });
+
+/** Save a typed login as a new entry. addEntries finds a free name when there is a user name to add to it. */
+export async function addTypedLogin(vault, { siteName, username, ...rest }) {
+  const taken = new Set(vault.getEntries().map((e) => e.siteName.trim().toLowerCase()));
+  let name = siteName;
+  if (!username) for (let n = 2; taken.has(name.toLowerCase()); n++) name = `${siteName} (${n})`;
+  const { failed } = await vault.addEntries([{ ...rest, siteName: name, username, entryType: ENTRY_TYPES.PASSWORD }]);
+  if (failed.length) throw new Error(failed[0].message);
 }
 
 /**

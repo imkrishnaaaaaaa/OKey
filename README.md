@@ -9,7 +9,7 @@ Version: `2.3.0` (single source across `package.json`, `src/core/constants.js`, 
 - **On-device encryption:** Each login payload is encrypted with AES-256-GCM under a random 256-bit data encryption key (DEK).
 - **PIN wrapping stays local:** Your 4-digit PIN derives a key through Argon2id (64 MiB, 3 iterations, 1 lane, PBKDF2-SHA256 fallback) to wrap the DEK. That wrap (`wrappedMaster`) never leaves the device and Firestore rules reject it.
 - **Recovery key:** A 24-word BIP-39 recovery key wraps the same DEK for cloud restore and encrypted backups.
-- **Untrusted cloud:** Firestore holds ciphertext plus minimal metadata (`domain`, `folder`, `entryType`, `version`, `isDeleted`, `updatedAt`, `updatedBy`, `displayOrder`, `isPinned`). Each entry also seals `id` and `domain` inside its ciphertext, so tampered metadata cannot swap records.
+- **Untrusted cloud:** Firestore holds ciphertext plus minimal metadata (`entryType`, `version`, `isDeleted`, `updatedAt`, `updatedBy`, `displayOrder`, `isPinned`). Website and folder are encrypted, so the cloud copy does not show which sites you use. Each entry also seals its `id` inside its ciphertext, so tampered metadata cannot swap records.
 - **Extension isolation:** Autofill badges live in a closed shadow root with visibility checks. PIN entry and the login picker run inside cross-origin extension iframes. TOTP codes are computed in the service worker.
 - **Android app:** Fingerprint unlock uses a key in the Android Keystore. When OKey fills in another app, the vault opens on OKey's own lock screen, and the other app gets only the login you pick.
 

@@ -30,9 +30,9 @@ export function generateRecoveryMnemonic() {
   return generateMnemonic(wordlist, 256);
 }
 
-/** @param {string} mnemonic @returns {string[]} */
+/** All words are a to z, so the numbers and dots of a written list can go. @param {string} mnemonic @returns {string[]} */
 export function mnemonicWords(mnemonic) {
-  return mnemonic.trim().toLowerCase().split(/\s+/);
+  return mnemonic.toLowerCase().match(/[a-z]+/g) || [];
 }
 
 /** Normalize spacing/case for comparison & validation. */

@@ -13,7 +13,8 @@
     "tabs",
     "offscreen",
     "clipboardWrite",
-    "identity"
+    "identity",
+    "favicon"
   ],
   "action": {
     "default_popup": "popup/popup.html",

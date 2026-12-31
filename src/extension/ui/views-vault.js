@@ -15,7 +15,6 @@ import { faviconKey, isSafeFaviconDataUrl, readFaviconCache, clearFaviconCache }
 import { analyzeVaultHealth } from '../../core/vault-health.js';
 import { isBiometricSupported, hasBiometricUnlock, enableBiometricUnlock, disableBiometricUnlock } from '../../core/biometric.js';
 import { isQrScanSupported, otpFromQrText, readOtpQr, scanOtpQr } from '../../core/qr-scan.js';
-import { isMigrationLink } from '../../core/otp-migration.js';
 import { t } from '../../core/i18n.js';
 import * as IE from '../../core/import-export.js';
 import { saveFile } from '../../ui/save-file.js';
@@ -26,7 +25,7 @@ import { h, clear, toast, buzz, openModal, confirmModal, copyValue, pinInput,
          dropdown, switchRow, segmented, strengthMeter, avatarImage, timeAgo } from '../../ui/kit.js';
 import { I } from '../../ui/icons.js';
 import { setView, guardLeaving, saveSettings, saveLocalSettings, trySync, scheduleSync,
-         syncLabel, eraseLocalVault, rerender, ctx, shell, isWebApp } from '../../ui/app-core.js';
+         syncLabel, eraseLocalVault, rerender, ctx, shell, isWebApp, lockOtherWindows } from '../../ui/app-core.js';
 import { cacheDek } from '../../ui/session-neutral.js';
 import { checkPin, showPinError } from '../../ui/pin-gate.js';
 
@@ -173,7 +172,7 @@ export function renderVaultList(c, root) {
       ...(hasType(ENTRY_TYPES.NOTE) ? [{ v: ENTRY_TYPES.NOTE, l: 'Notes' }] : []),
       ...(hasType(ENTRY_TYPES.CARD) ? [{ v: ENTRY_TYPES.CARD, l: 'Cards' }] : []),
       ...(hasType(ENTRY_TYPES.IDENTITY) ? [{ v: ENTRY_TYPES.IDENTITY, l: 'Identities' }] : []),
-      ...folders.map((f) => ({ v: f, l: f })),
+      ...folders.map((f) => ({ v: `folder:${f}`, l: f })), // a folder may be called "all" or "card"
     ];
     if (!defs.some((d) => d.v === currentTab)) currentTab = 'all'; // its folder or last item is gone
     clear(chipsRow);
@@ -194,7 +193,7 @@ export function renderVaultList(c, root) {
     else if (currentTab === ENTRY_TYPES.NOTE || currentTab === ENTRY_TYPES.CARD || currentTab === ENTRY_TYPES.IDENTITY) {
       items = items.filter((e) => e.entryType === currentTab);
     }
-    else if (currentTab !== 'all') items = items.filter((e) => e.folder === currentTab);
+    else if (currentTab !== 'all') items = items.filter((e) => `folder:${e.folder}` === currentTab);
 
     if (q) {
       const qs = q.trim().toLowerCase();
@@ -227,14 +226,14 @@ export function renderVaultList(c, root) {
 
   search.addEventListener('input', () => paintList(search.value));
   // Arrow keys move through the list. Enter opens the focused row (rows are buttons).
-  const rows = () => [...listEl.querySelectorAll('.ok-entry')];
+  const rows = () => [...listEl.querySelectorAll('.ok-entry-open')];
   search.addEventListener('keydown', (ev) => {
     if (ev.key === 'ArrowDown') { ev.preventDefault(); rows()[0]?.focus(); }
   });
   listEl.addEventListener('keydown', (ev) => {
     if (ev.key !== 'ArrowDown' && ev.key !== 'ArrowUp') return;
     const all = rows();
-    const at = all.indexOf(document.activeElement);
+    const at = all.indexOf(document.activeElement?.closest('.ok-entry')?.querySelector('.ok-entry-open')); // also from a copy button in the row
     if (at === 0 && ev.key === 'ArrowUp') { ev.preventDefault(); search.focus(); return; }
     const next = all[ev.key === 'ArrowDown' ? Math.min(at + 1, all.length - 1) : Math.max(at - 1, 0)];
     if (next) { ev.preventDefault(); next.focus(); }
@@ -753,22 +752,12 @@ export function renderEdit(c, root, id) {
   const save = h('button', { type: 'submit', class: 'nb-btn nb-btn-primary nb-btn-block',
     text: editing ? 'Save changes' : 'Add to vault' });
   let saved = false;
-  async function submit() {
-    let folderVal = folderDd.value;
-    if (folderVal === '__new__') {
-      const name = newFolder.value.trim();
-      if (!name) { toast('Name your new folder first', 'error'); save.disabled = false; return; }
-      folderVal = name;
-    }
+  const customRows = () => [...customWrap.children].filter((r) => r.children[0].value.trim() || r.children[1].value);
+  /** What the form holds now, as the fields of an entry. Throws when the 2FA box holds a broken link. */
+  function collect() {
     const isLogin = itemType === ENTRY_TYPES.PASSWORD;
-    let typedTotp = { secret: '', params: null };
-    if (isLogin) {
-      try { typedTotp = parseTotpInput(totp.value); }
-      catch (err) { return toast(isMigrationLink(totp.value) ? err.message : 'That otpauth link is not valid', 'error'); }
-    }
-    const customRows = [...customWrap.children].filter((r) => r.children[0].value.trim() || r.children[1].value);
-    const noLabel = customRows.find((r) => !r.children[0].value.trim());
-    if (noLabel) return markInvalid({ el: noLabel, input: noLabel.children[0] }, 'Give this field a name');
+    // A 2FA key that is saved but not usable must not stop the user from changing something else.
+    const typedTotp = !isLogin ? { secret: '', params: null } : totp.value === e.totpSecret ? { secret: e.totpSecret, params: null } : parseTotpInput(totp.value);
     const cardData = itemType === ENTRY_TYPES.CARD ? {
       holder: cardHolder.value.trim(),
       number: cardNumber.value.trim(),
@@ -786,7 +775,7 @@ export function renderEdit(c, root, id) {
       postalCode: idPostal.value.trim(),
       country: idCountry.value.trim(),
     } : null;
-    const data = {
+    return {
       siteName: siteName.value.trim(),
       domain: isLogin ? normalizeDomain(domain.value.trim()) : '',
       username: isLogin ? username.value.trim() : '',
@@ -797,14 +786,25 @@ export function renderEdit(c, root, id) {
       notes: notes.value,
       card: cardData,
       identity: identityData,
-      attachments: currentAttachments,
+      attachments: [...currentAttachments],
       tags: splitList(tagsIn.value),
       matchPatterns: isLogin ? splitList(patternsIn.value) : [],
-      folder: folderVal === '__new__' ? '' : folderVal,
+      folder: folderDd.value === '__new__' ? newFolder.value.trim() : folderDd.value,
       displayOrder: e.displayOrder || 0,
-      customFields: customRows.map((r) => ({ label: r.children[0].value.trim(), value: r.children[1].value, hidden: r.getAttribute('data-hidden') === '1' })),
+      customFields: customRows().map((r) => ({ label: r.children[0].value.trim(), value: r.children[1].value, hidden: r.getAttribute('data-hidden') === '1' })),
       entryType: isLogin ? (typedTotp.secret && !pw.value ? ENTRY_TYPES.TOTP : ENTRY_TYPES.PASSWORD) : itemType,
     };
+  }
+  const opened = editing ? collect() : null;
+
+  async function submit() {
+    if (folderDd.value === '__new__' && !newFolder.value.trim()) return toast('Name your new folder first', 'error');
+    const noLabel = customRows().find((r) => !r.children[0].value.trim());
+    if (noLabel) return markInvalid({ el: noLabel, input: noLabel.children[0] }, 'Give this field a name');
+    const isLogin = itemType === ENTRY_TYPES.PASSWORD;
+    let data;
+    try { data = collect(); }
+    catch (err) { return toast(err.message, 'error'); }
     // Mark the first box that is wrong, and put the cursor in it.
     if (isLogin && !data.siteName && !data.domain) return markInvalid(siteName, 'Add a site name or a domain');
     if (itemType === ENTRY_TYPES.NOTE && !data.siteName && !data.notes.trim()) {
@@ -827,14 +827,21 @@ export function renderEdit(c, root, id) {
     if (data.siteName.length > APP.MAX_SITE_NAME_LENGTH && (!editing || data.siteName !== e.siteName)) {
       return markInvalid(siteName, `Site name can be at most ${APP.MAX_SITE_NAME_LENGTH} characters`);
     }
-    if (isLogin && data.totpSecret && !isValidTotpSecret(data.totpSecret)) return markInvalid(totp, 'That secret is not valid Base32');
+    if (isLogin && data.totpSecret && data.totpSecret !== e.totpSecret && !isValidTotpSecret(data.totpSecret)) return markInvalid(totp, 'That secret is not valid Base32');
     // Another type has no place for these, so they would be erased, and not even kept in the history.
-    const erased = editing && itemType !== (e.entryType === ENTRY_TYPES.TOTP ? ENTRY_TYPES.PASSWORD : e.entryType) ? filledParts(e) : [];
-    if (erased.length && !await confirmModal(`Saving as another type will erase the ${joinWords(erased)} of this item. This cannot be undone.`, { danger: true, confirmLabel: 'Erase and save' })) return;
+    const otherType = editing && itemType !== (e.entryType === ENTRY_TYPES.TOTP ? ENTRY_TYPES.PASSWORD : e.entryType);
     save.disabled = true;
     try {
-      if (editing) await ctx.vault.updateEntry(id, data);
-      else await ctx.vault.addEntry(data);
+      if (editing) {
+        await ctx.vault.refreshFromDisk();
+        const now = getEntry(id);
+        if (!now) throw new Error('That login no longer exists.');
+        const erased = otherType ? filledParts(now) : [];
+        if (erased.length && !await confirmModal(`Saving as another type will erase the ${joinWords(erased)} of this item. This cannot be undone.`, { danger: true, confirmLabel: 'Erase and save' })) { save.disabled = false; return; }
+        const changes = otherType ? data : await changesFor(e, opened, data, now);
+        if (!changes) { save.disabled = false; return; }
+        if (Object.keys(changes).length) await ctx.vault.updateEntry(id, changes);
+      } else await ctx.vault.addEntry(data);
       if (isLogin && data.domain && settings().faviconsEnabled && typeof chrome !== 'undefined' && chrome.runtime?.sendMessage) {
         Promise.resolve(chrome.runtime.sendMessage({ type: 'GET_CURRENT_SITE', captureFor: data.domain })).catch(() => {});
       }
@@ -892,6 +899,51 @@ export function renderEdit(c, root, id) {
       if (untouched) start = written(); // OKey filled these in, not the user
     }).catch(() => {});
   }
+}
+
+const TOTP_KEYS = ['totpSecret', 'totpDigits', 'totpPeriod', 'totpAlgorithm'];
+const FIELD_NAMES = { siteName: 'site name', domain: 'domain', username: 'username', password: 'password', totpSecret: '2FA key', notes: 'notes',
+  card: 'card details', identity: 'identity details', attachments: 'attachments', tags: 'tags', matchPatterns: 'match URLs', folder: 'folder', customFields: 'custom fields' };
+
+/**
+ * Only the fields the user changed in the form, so a change that a sync or another window brought in meanwhile
+ * stays. When both changed the same field, the user picks.
+ * @param {object} before the login when the form was opened
+ * @param {object} opened what the form held then
+ * @param {object} data the form now
+ * @param {object} now the login as it is saved now
+ * @returns {Promise<object|null>} null: the user went back to the form
+ */
+async function changesFor(before, opened, data, now) {
+  const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+  const { entryType, ...fields } = data;
+  // The code settings belong to the 2FA key, so they travel together.
+  const withKey = (keys) => (keys.some((k) => TOTP_KEYS.includes(k)) ? [...new Set([...keys, ...TOTP_KEYS])] : keys);
+  let mine = withKey(Object.keys(fields).filter((k) => !same(fields[k], opened[k])));
+  const both = withKey(mine.filter((k) => !same(now[k], before[k]) && !same(now[k], fields[k])));
+  if (both.length) {
+    const pick = await pickVersion(joinWords([...new Set(both.map((k) => FIELD_NAMES[k] || FIELD_NAMES.totpSecret))]));
+    if (!pick) return null;
+    if (pick === 'other') mine = mine.filter((k) => !both.includes(k));
+  }
+  const changes = Object.fromEntries(mine.map((k) => [k, fields[k]]));
+  if (!mine.length || (entryType !== ENTRY_TYPES.PASSWORD && entryType !== ENTRY_TYPES.TOTP)) return changes;
+  const after = { ...now, ...changes };
+  return { ...changes, entryType: after.totpSecret && !after.password ? ENTRY_TYPES.TOTP : ENTRY_TYPES.PASSWORD };
+}
+
+/** @returns {Promise<'mine'|'other'|null>} */
+function pickVersion(what) {
+  return new Promise((resolve) => {
+    const text = `The ${what} of this item changed somewhere else while you were editing. Which version do you want to keep?`;
+    const choose = (v) => () => { resolve(v); m.close(); };
+    const m = openModal([
+      h('div', { style: { lineHeight: '1.55', marginBottom: '16px' }, text }),
+      h('button', { type: 'button', class: 'nb-btn nb-btn-primary nb-btn-block', text: 'Keep what I typed', onclick: choose('mine') }),
+      h('button', { type: 'button', class: 'nb-btn nb-btn-glass nb-btn-block', style: { marginTop: '8px' }, text: 'Keep the other version', onclick: choose('other') }),
+      h('button', { type: 'button', class: 'nb-btn nb-btn-ghost nb-btn-block', style: { marginTop: '8px' }, text: 'Back to the form', 'data-autofocus': true, onclick: () => m.close() }),
+    ], { onClose: () => resolve(null), label: text });
+  });
 }
 
 /** What an item holds that only its own type can show. */
@@ -1440,14 +1492,15 @@ function renderChangePin() {
           if (stage === 'current') {
             await checkPin(cur.value);
             stage = 'new';
-            clear(content); content.append(...bodyFor()); requestAnimationFrame(() => pin1.cells[0].focus());
+            clear(content); content.append(...bodyFor()); pin1.focusSoon();
           } else if (stage === 'new') {
             if (pin1.value.length < 4) return toast('4 digits needed', 'error');
             first.v = pin1.value;
             stage = 'confirm';
-            clear(content); content.append(...bodyFor()); requestAnimationFrame(() => pin2.cells[0].focus());
+            backBtn.hidden = false;
+            clear(content); content.append(...bodyFor()); pin2.focusSoon();
           } else {
-            if (pin2.value !== first.v) { pin2.shake(); return toast('PINs do not match', 'error'); }
+            if (pin2.value !== first.v) { pin2.shake(); pin2.reset(); return toast('PINs do not match', 'error'); }
             await ctx.vault.changeMasterPassword(pin2.value);
             await cacheDek(ctx.vault.exportDek(), ctx.settings.autoLockTimeout);
             buzz([10, 30, 10]);
@@ -1458,12 +1511,21 @@ function renderChangePin() {
         } catch (e2) { if (stage === 'current') cur.reset(); await showPinError(e2); }
         finally { busy = false; }
       } });
+  // The typo can be in the first one, which nobody can see any more.
+  const backBtn = h('button', { type: 'button', class: 'nb-btn nb-btn-ghost nb-btn-block', style: { marginTop: '8px' }, text: 'Choose another PIN', hidden: true, onclick: () => {
+    if (busy) return;
+    stage = 'new'; first.v = '';
+    pin1.reset(); pin2.reset();
+    backBtn.hidden = true;
+    clear(content); content.append(...bodyFor()); pin1.focusSoon();
+  } });
   const m = openModal([
     h('h3', { style: { fontFamily: 'var(--nb-font-display)', margin: '0 0 10px', textAlign: 'center' }, text: 'Change master PIN' }),
     content,
     goBtn,
+    backBtn,
   ]);
-  requestAnimationFrame(() => cur.cells[0].focus());
+  cur.focusSoon();
 }
 
 function exportEncrypted() {
@@ -1526,8 +1588,13 @@ function openImport() {
             okey: IE.importOkeyCsv, chrome: IE.importChrome, bitwarden: IE.importBitwarden,
             lastpass: IE.importLastPass, zoho: IE.importZohoVault,
             '1password': IE.importOnePasswordCsv, keepass: IE.importKeePassCsv,
-            otp: IE.importOtpAuthUris,
           };
+          if (kind === 'otp') {
+            const found = IE.readOtpLinks(text);
+            const done = await saveOtpPlan(IE.planOtpImport(found.items, entries()), leftOut(found));
+            if (done) { m.close(); scheduleSync(); setView('list'); } else btn.disabled = false;
+            return;
+          }
           const items = (parserMap[kind] || IE.importChrome)(text);
           // Rows the file parser dropped (no name and no site) count as skipped too.
           const isCsv = ['okey', 'chrome', 'lastpass', 'zoho', '1password', 'keepass'].includes(kind);
@@ -1540,15 +1607,51 @@ function openImport() {
           const { added: n, failed } = await ctx.vault.addEntries(items); // one save for the whole file
           const skipped = dropped + failed.length;
           const total = items.length + dropped;
-          if (!n) { btn.disabled = false; return toast(`No logins imported. ${failed[0]?.message || 'Check the file.'}`, 'error'); }
+          const refused = new Set(failed.map((f) => f.index));
+          const lost = items.filter((it, i) => it.lostTotp && (!n || !refused.has(i))).length;
+          const noCode = lost ? `. The 2FA key of ${lost} could not be used, so keep it in the old app` : '';
+          const time = lost ? 8000 : undefined;
+          if (!n) { btn.disabled = false; return toast(`No logins imported. ${String(failed[0]?.message || 'Check the file').replace(/\.$/, '')}${noCode}`, 'error', time); }
           m.close();
-          if (skipped) toast(`Imported ${n} of ${total}. ${skipped} skipped: ${failed[0]?.message || 'no name or site'}`, 'error');
-          else toast('Imported ' + n + ' item' + (n === 1 ? '' : 's'), 'success');
+          if (skipped) toast(`Imported ${n} of ${total}. ${skipped} skipped: ${failed[0]?.message || 'no name or site'}${noCode}`, 'error', time);
+          else toast('Imported ' + n + ' item' + (n === 1 ? '' : 's') + noCode, lost ? 'info' : 'success', time);
           scheduleSync(); setView('list');
         } catch (e2) { btn.disabled = false; toast('Import failed: ' + e2.message, 'error'); }
       } },
       h('span', { html: I.importIcon }), 'Import'),
   ]);
+}
+
+/** What an import of 2FA codes had to leave out, as sentences. */
+function leftOut({ skipped, broken }) {
+  return [
+    skipped && `${skipped} account${skipped === 1 ? '' : 's'} left out: OKey only has codes that change with the clock.`,
+    broken && `${broken === 1 ? 'One code is' : `${broken} codes are`} not complete. Copy or scan ${broken === 1 ? 'it' : 'them'} again.`,
+  ].filter(Boolean);
+}
+
+/**
+ * Save an import of 2FA codes and say what happened.
+ * @param {ReturnType<typeof IE.planOtpImport>} plan
+ * @param {string[]} [notes] what was left out before the plan was made
+ * @returns {Promise<boolean>} was anything saved?
+ */
+async function saveOtpPlan(plan, notes = []) {
+  const joins = plan.filter((p) => p.state === 'join');
+  const fresh = plan.filter((p) => p.state === 'new').map((p) => p.item);
+  const say = (text, type) => toast([text, ...notes].join(' '), type, notes.length ? 8000 : undefined);
+  if (!joins.length && !fresh.length) {
+    say(plan.length ? 'These 2FA codes are in OKey already.' : 'No 2FA codes were imported.', plan.length ? 'info' : 'error');
+    return false;
+  }
+  const { added, changed = 0, failed } = await ctx.vault.addEntries(fresh, joins);
+  const n = added + changed;
+  if (!n) throw new Error(failed[0]?.message || 'Nothing was added');
+  const joined = changed ? `, ${changed} joined a saved login` : '';
+  const dot = notes.length ? '.' : '';
+  if (failed.length) say(`Imported ${n} of ${n + failed.length}. ${failed.length} skipped: ${failed[0].message}${dot}`, 'error');
+  else say(`Imported ${n} account${n === 1 ? '' : 's'}${joined}${dot}`, notes.length ? 'info' : 'success');
+  return true;
 }
 
 /** "Scan with camera", or null outside the app. The phone's own scanner needs no camera permission and leaves no photo of the secret behind. */
@@ -1587,8 +1690,7 @@ function openOtpImport() {
       h('div', { class: 'nb-muted', style: { maxHeight: '96px', overflowY: 'auto', margin: '2px 0 8px' } },
         ...plan.map((p) => h('div', { text: `${[p.item.siteName, p.item.username !== p.item.siteName && p.item.username].filter(Boolean).join(' · ')} (${what[p.state](p)})` }))));
     if (missing.length) status.append(h('div', { text: `Google split your accounts into ${parts} QR codes. Still missing: number ${missing.join(', ')}.` }));
-    if (skipped) status.append(h('div', { text: `${skipped} account${skipped === 1 ? '' : 's'} left out: OKey only has codes that change with the clock.` }));
-    if (broken) status.append(h('div', { text: 'One code is not complete. Copy or scan it again.' }));
+    for (const text of leftOut({ skipped, broken })) status.append(h('div', { text }));
     go.textContent = n ? `Import ${n} account${n === 1 ? '' : 's'}` : 'Import';
     go.disabled = busy || !n;
   }
@@ -1616,17 +1718,11 @@ function openOtpImport() {
   box.addEventListener('input', paint);
   go.addEventListener('click', async () => {
     const { plan } = read();
-    const joins = plan.filter((p) => p.state === 'join');
-    const fresh = plan.filter((p) => p.state === 'new').map((p) => p.item);
-    if (busy || !(joins.length + fresh.length)) return;
+    if (busy || !plan.some((p) => p.state !== 'have')) return;
     busy = true; go.disabled = true; // a second click would import everything twice
     try {
-      const { added, changed = 0, failed } = await ctx.vault.addEntries(fresh, joins);
-      const n = added + changed;
-      if (!n) throw new Error(failed[0]?.message || 'Nothing was added');
+      await saveOtpPlan(plan);
       m.close();
-      const joined = changed ? `, ${changed} joined a saved login` : '';
-      toast(failed.length ? `Imported ${n} of ${n + failed.length}. ${failed.length} skipped: ${failed[0].message}` : `Imported ${n} account${n === 1 ? '' : 's'}${joined}`, failed.length ? 'error' : 'success');
       scheduleSync(); setView('list');
     } catch (e) {
       busy = false; paint();
@@ -1689,6 +1785,7 @@ export function openRekeyModal() {
         onConfirmed: async () => {
           await commit();
           pendingRekey = null;
+          lockOtherWindows(); // they hold the old key
           await cacheDek(ctx.vault.exportDek(), ctx.settings.autoLockTimeout);
           const hadBio = !!ctx.settings.biometricEnabled;
           if (hadBio) await saveSettings({ biometricEnabled: false }).catch(() => {});

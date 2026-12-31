@@ -35,5 +35,6 @@ and fills login forms only when the user asks.
 - [ ] At the first upload, check whether the store accepts the `key` line in the manifest. If it is refused, remove it only in `scripts/package-extension.mjs`, and add the new extension id to the Google sign-in address, because that id then changes.
 - [x] Three 1280x800 pictures are in `docs/store/`.
 - [ ] Publish `docs/privacy.md` at a public HTTPS URL.
+- [ ] Open a developer account. It costs 5 US dollars once ([Google's page](https://developer.chrome.com/docs/webstore/register)).
 - [ ] Replace `[REPLACE_WITH_SECURITY_EMAIL]` and `[REPLACE_WITH_OWNER_NAME]`.
 - [ ] Upload `dist/okey-extension-v2.3.0.zip` in Chrome Web Store Developer Dashboard.

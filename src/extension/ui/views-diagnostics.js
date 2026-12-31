@@ -21,8 +21,10 @@ export function renderDiagnostics(c, root) {
     t('diagnostics.enable'),
     !!ctx.settings.diagnosticsEnabled,
     async (enabled) => {
-      await saveSettings({ diagnosticsEnabled: enabled });
-      if (!enabled) await clearDiagnosticsLog(ctx.store);
+      try {
+        await saveSettings({ diagnosticsEnabled: enabled });
+        if (!enabled) await clearDiagnosticsLog(ctx.store);
+      } catch (e) { toast(e.message || 'Could not save the setting', 'error'); }
       rerender();
     },
     t('diagnostics.optInHint'),

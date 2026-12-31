@@ -49,50 +49,42 @@ test('saveFavicon caches safely, trims oldest entries past cap, and clearFavicon
   assert.equal((await store.get(STORAGE_KEYS.FAVICON_CACHE))[STORAGE_KEYS.FAVICON_CACHE], undefined);
 });
 
-test('captureTabFavicon stays off by default, checks domain, handles CORS/SVG/oversized, and skips cached sites', async () => {
+const iconUrl = (page) => `icon:${page}`;
+// As the real Chrome answers (seen on 2026-12-31): a PNG with no content type, and a grey globe for a page it does not know.
+const png = (...more) => [0x89, 0x50, 0x4e, 0x47, ...more];
+const answer = (bytes) => ({ ok: true, headers: { get: () => null }, arrayBuffer: async () => new Uint8Array(bytes).buffer });
+
+test('captureTabFavicon asks only the browser, once per site, and only when it is on', async () => {
   const store = new MemoryStorage();
   const tab = { url: 'https://www.github.com/login', favIconUrl: 'https://github.com/favicon.png' };
+  const asked = [];
+  const fetchFn = async (url) => { asked.push(url); return answer(url.includes('github') ? png(1, 2) : png(9)); };
+  const capture = (more) => captureTabFavicon({ store, enabled: true, tab, fetchFn, iconUrl, ...more });
 
-  assert.equal(await captureTabFavicon({ store, enabled: false, tab }), false);
-  assert.equal(await captureTabFavicon({ store, enabled: true, tab, expectedDomain: 'gitlab.com' }), false);
+  assert.equal(await capture({ enabled: false }), false);
+  assert.equal(await capture({ expectedDomain: 'gitlab.com' }), false);
+  assert.equal(await capture({ tab: { url: tab.url } }), false, 'the page has no icon');
+  assert.equal(await capture({ tab: { ...tab, url: 'chrome://settings' } }), false);
+  assert.deepEqual(asked, []);
+  assert.equal(await capture({ expectedDomain: 'github.com' }), true);
+  assert.equal(asked.every((u) => u.startsWith('icon:')), true, 'never the address of the site');
+  assert.equal((await readFaviconCache(store))['github.com'], `data:image/png;base64,${btoa(String.fromCharCode(...png(1, 2)))}`);
+  const n = asked.length;
+  assert.equal(await capture(), false);
+  assert.equal(asked.length, n, 'it is in the cache already');
+});
 
-  // Reject SVG content type
-  const svgFetch = async () => ({
-    ok: true,
-    headers: { get: (k) => (k === 'content-type' ? 'image/svg+xml' : '10') },
-    arrayBuffer: async () => new Uint8Array([1, 2, 3]).buffer,
-  });
-  assert.equal(await captureTabFavicon({ store, enabled: true, tab, fetchFn: svgFetch }), false);
-
-  // Reject oversized response
-  const bigFetch = async () => ({
-    ok: true,
-    headers: { get: (k) => (k === 'content-type' ? 'image/png' : String(MAX_FAVICON_BYTES + 1)) },
-    arrayBuffer: async () => new Uint8Array(MAX_FAVICON_BYTES + 1).buffer,
-  });
-  assert.equal(await captureTabFavicon({ store, enabled: true, tab, fetchFn: bigFetch }), false);
-
-  // Reject fetch/CORS failure silently
-  assert.equal(await captureTabFavicon({ store, enabled: true, tab, fetchFn: async () => { throw new Error('CORS'); } }), false);
-
-  // Accept valid PNG and skip duplicate fetches once cached
-  let calls = 0;
-  const okFetch = async () => {
-    calls++;
-    return {
-      ok: true,
-      headers: { get: (k) => (k === 'content-type' ? 'image/png; charset=utf-8' : '4') },
-      arrayBuffer: async () => new Uint8Array([137, 80, 78, 71]).buffer,
-    };
+test('captureTabFavicon keeps nothing but a PNG, no oversized answer, no error and not the grey globe', async () => {
+  const store = new MemoryStorage();
+  const tab = { url: 'https://github.com/', favIconUrl: 'x' };
+  const refused = {
+    svg: async () => answer([...new TextEncoder().encode('<svg/>')]),
+    big: async () => answer(png(...new Uint8Array(MAX_FAVICON_BYTES))),
+    error: async () => { throw new Error('no'); },
+    globe: async () => answer(png(9)), // the same picture for every page
   };
-  assert.equal(await captureTabFavicon({ store, enabled: true, tab, expectedDomain: 'github.com', fetchFn: okFetch }), true);
-  assert.equal(await captureTabFavicon({ store, enabled: true, tab, fetchFn: okFetch }), false);
-  assert.equal(calls, 1, 'does not re-fetch once cached');
-
-  // Accepts safe data: URL directly with zero fetch calls
-  const dataTab = { url: 'https://example.org', favIconUrl: PNG_DATA_URL };
-  assert.equal(await captureTabFavicon({ store, enabled: true, tab: dataTab, fetchFn: () => { throw new Error('no fetch'); } }), true);
-  assert.equal((await readFaviconCache(store))['example.org'], PNG_DATA_URL);
+  for (const [name, fetchFn] of Object.entries(refused)) assert.equal(await captureTabFavicon({ store, enabled: true, tab, fetchFn, iconUrl }), false, name);
+  assert.deepEqual(await readFaviconCache(store), {});
 });
 
 test('faviconsEnabled defaults to false and stays device-only', () => {

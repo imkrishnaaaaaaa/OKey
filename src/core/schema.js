@@ -12,11 +12,11 @@ import { normalizeTotpParams } from './totp.js';
 /**
  * @typedef {Object} VaultEntry
  * @property {string} id              UUID v4
- * @property {string} domain          normalized domain (cleartext metadata, searchable)
+ * @property {string} domain          normalized domain
  * @property {string} siteName
  * @property {string} nickname
  * @property {string} entryType       'password' | 'totp' | 'note' | 'card' | 'identity'
- * @property {string} folder          folder name (cleartext metadata, searchable)
+ * @property {string} folder          folder name
  * @property {string[]} tags
  * @property {string[]} matchPatterns glob URL patterns, e.g. "site.com/login/*"
  * @property {boolean} isFavorite
@@ -52,6 +52,7 @@ const LIMITS = {
   username: ['Username', 1000], password: ['Password', 10_000], totpSecret: ['2FA secret', 1000], notes: ['Notes', MAX_NOTES],
 };
 const MAX_CUSTOM_FIELDS = 50;
+export const MAX_PATTERNS = 20;
 
 const isString = (v) => typeof v === 'string';
 const clampStr = (v, max) => (isString(v) ? v.slice(0, max) : '');
@@ -77,7 +78,7 @@ export function createEntry(data, genId, nowIso) {
     entryType,
     folder: clampStr(data.folder, LIMITS.folder[1]),
     tags: sanitizeStringArray(data.tags, 30, 50),
-    matchPatterns: sanitizeStringArray(data.matchPatterns, 20, 300),
+    matchPatterns: sanitizeStringArray(data.matchPatterns, MAX_PATTERNS, 300),
     isFavorite: !!data.isFavorite,
     isPinned: !!data.isPinned,
     displayOrder: Number.isFinite(data.displayOrder) ? data.displayOrder : 0,
@@ -215,7 +216,7 @@ export function tooLong(data) {
     if (isString(t) && t.length > 50) return `Each tag can hold at most 50 characters. This has ${count(t.length)}.`;
   }
   const patterns = Array.isArray(data.matchPatterns) ? data.matchPatterns : [];
-  if (patterns.length > 20) return `A login can have at most 20 address patterns. This has ${patterns.length}.`;
+  if (patterns.length > MAX_PATTERNS) return `A login can have at most ${MAX_PATTERNS} address patterns. This has ${patterns.length}.`;
   for (const p of patterns) {
     if (isString(p) && p.length > 300) return `Each address pattern can hold at most 300 characters. This has ${count(p.length)}.`;
   }

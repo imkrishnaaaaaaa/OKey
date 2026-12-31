@@ -18,7 +18,7 @@ import { Vault } from '../../core/vault.js';
 import { bytesToBase64 } from '../../core/encoding.js';
 import { extractDomain } from '../../core/domain-matcher.js';
 import { captureTabFavicon } from '../../core/favicons.js';
-import { listSiteCredentials, getCredentialSecret, isSecurePage, savedLoginFor } from './credentials.js';
+import { listSiteCredentials, getCredentialSecret, isSecurePage, savedLoginFor, updatePassword, addTypedLogin } from './credentials.js';
 import { createFillSessions } from '../lib/fill-session.js';
 import { createGeneratedDrafts } from '../lib/generated-draft.js';
 import { createUnlockGate } from './unlock-gate.js';
@@ -481,7 +481,7 @@ const neverList = async () => (await local.get(STORAGE_KEYS.NEVER_SAVE))[STORAGE
  * The user signed in with a login they typed. Keep it only when OKey is open and the vault does not have it.
  * A message without a password is the first step of a two-step login.
  */
-async function rememberTyped(tabId, sender, { username, password }) {
+async function rememberTyped(tabId, sender, { username, password, changing }) {
   const { hostname, title } = senderSite(sender, chrome.runtime.id);
   if (!hostname || !isSecurePage(senderUrl(sender)) || !(await getSettings()).offerToSave) return { success: true };
   if ((await neverList()).includes(await siteMark(hostname))) return { success: true };
@@ -495,7 +495,7 @@ async function rememberTyped(tabId, sender, { username, password }) {
     }
     const step = username ? null : await generatedDrafts.getName(tabId);
     const name = username || (step && extractDomain(step.hostname) === extractDomain(hostname) ? step.username : '');
-    const draft = { hostname, title, username: name, password, typed: true };
+    const draft = { hostname, title, username: name, password, typed: true, changing };
     if (savedLoginFor(vault, draft)?.password === password) {
       await generatedDrafts.clear(tabId);
       return { success: true };
@@ -541,13 +541,9 @@ async function saveDraft(draft, tab) {
     const saved = savedLoginFor(vault, draft);
     if (saved) {
       update = true;
-      if (saved.password !== draft.password) await vault.updateEntry(saved.id, { password: draft.password });
+      if (saved.password !== draft.password) await updatePassword(vault, saved.id, draft.password);
     } else {
-      // addEntries, because it finds a free name when another account of this site is saved.
-      const { failed } = await vault.addEntries([{
-        siteName: draft.hostname, domain: draft.hostname, username: draft.username, password: draft.password, entryType: 'password',
-      }]);
-      if (failed.length) return { success: false, error: failed[0].message };
+      await addTypedLogin(vault, { siteName: draft.hostname, domain: draft.hostname, username: draft.username, password: draft.password });
     }
   } catch (err) {
     return { success: false, error: err.message };
@@ -568,7 +564,7 @@ async function handleGenerated(message, sender) {
   switch (message.type) {
     case MSG.REMEMBER_TYPED: {
       if (message.password && !password) return { success: false, error: 'Nothing to remember' };
-      const work = rememberTyped(tabId, sender, { username, password });
+      const work = rememberTyped(tabId, sender, { username, password, changing: message.changing === true });
       storing.set(tabId, work.catch(() => {}));
       return work;
     }

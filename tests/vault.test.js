@@ -42,7 +42,7 @@ test('payloads at rest are ciphertext (no plaintext secrets in storage)', async 
   v.lock();
   const raw = JSON.stringify([...v.storage.map.entries()]);
   assert.equal(raw.includes('SUPERSECRET'), false);
-  assert.equal(raw.includes('bank.com'), true); // domain is cleartext metadata by design
+  assert.equal(raw.includes('bank.com'), false, 'the website is a secret too');
 });
 
 test('recovery key unwraps the same vault', async () => {
@@ -291,7 +291,7 @@ test('an entry saved before this change (no domain in the payload) still opens a
   const plain = await decryptJson(rec.payload, dekKey);
   delete plain.id; delete plain.domain;
   v.lock();
-  await storage.set({ [STORAGE_KEYS.VAULT_DATA]: [{ ...rec, payload: await encryptJson(plain, dekKey) }] });
+  await storage.set({ [STORAGE_KEYS.VAULT_DATA]: [{ ...rec, domain: 'old.com', folder: '', payload: await encryptJson(plain, dekKey) }] });
   const again = new Vault(storage);
   await again.unlock(PIN);
   assert.equal(again.getEntry(e.id).domain, 'old.com');
@@ -421,7 +421,7 @@ test('older entries are re-sealed once at unlock, with a new version so sync pus
   const plain = await decryptJson(rec.payload, v._dekKey);
   delete plain.id; delete plain.domain;
   v.lock();
-  await storage.set({ [STORAGE_KEYS.VAULT_DATA]: [{ ...rec, payload: await encryptJson(plain, v._dekKey ?? (await (async () => { const t = new Vault(storage); await t.unlock(PIN); return t._dekKey; })())) }] });
+  await storage.set({ [STORAGE_KEYS.VAULT_DATA]: [{ ...rec, domain: 'old.com', folder: '', payload: await encryptJson(plain, v._dekKey ?? (await (async () => { const t = new Vault(storage); await t.unlock(PIN); return t._dekKey; })())) }] });
   const again = new Vault(storage);
   await again.unlock(PIN);
   const { [STORAGE_KEYS.VAULT_DATA]: [after] } = await storage.get(STORAGE_KEYS.VAULT_DATA);

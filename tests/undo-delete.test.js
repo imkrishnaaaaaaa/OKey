@@ -70,3 +70,17 @@ test('the message has an Undo button that works once, and a second delete gets i
   assert.deepEqual(undone, ['second']);
   clearToast();
 });
+
+test('another message does not take the Undo button away', () => {
+  const texts = () => dom.body.findAll((n) => /^nb-toast nb-toast-/.test(n.className)).map((n) => (n.children || []).map((c) => c.textContent || c.text || c).filter((x) => typeof x === 'string').join(''));
+  let undone = 0;
+  toast('Deleted', 'success', 8000, { text: 'Undo', run: () => { undone++; } });
+  toast('Synced', 'success');
+  toast('Password copied', 'success');
+  assert.deepEqual(texts(), ['DeletedUndo', 'Password copied'], 'one other message at a time');
+  dom.body.find((n) => n.tag === 'button' && n.textContent === 'Undo').click();
+  assert.equal(undone, 1);
+  toast('Deleted', 'success', 8000, { text: 'Undo', run: () => {} });
+  clearToast();
+  assert.deepEqual(texts(), [], 'a lock removes all of them');
+});

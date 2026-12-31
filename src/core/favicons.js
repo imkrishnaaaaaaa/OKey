@@ -1,8 +1,8 @@
 /**
  * OKey — Core: Device-only favicon cache.
  *
- * Stores site icons captured from open browser tabs (never fetched from a
- * third-party icon service). Icons stay only on this device in FAVICON_CACHE,
+ * Stores site icons of open browser tabs, read from Chrome's own icon store
+ * (never from the website or a third-party icon service). Icons stay only on this device in FAVICON_CACHE,
  * are capped in size and count, and allow only safe raster/icon data URLs.
  */
 
@@ -13,16 +13,6 @@ import { bytesToBase64 } from './encoding.js';
 export const MAX_FAVICON_BYTES = 18_000;
 export const MAX_FAVICON_DATA_URL = 24_500;
 export const MAX_FAVICON_ENTRIES = 150;
-
-const ALLOWED_MIME = new Set([
-  'image/png',
-  'image/jpeg',
-  'image/jpg',
-  'image/gif',
-  'image/webp',
-  'image/x-icon',
-  'image/vnd.microsoft.icon',
-]);
 
 const SAFE_DATA_URL = /^data:image\/(png|jpeg|jpg|gif|webp|x-icon|vnd\.microsoft\.icon);base64,[A-Za-z0-9+/=]+$/i;
 
@@ -72,10 +62,24 @@ export async function clearFaviconCache(store) {
   await store.remove(STORAGE_KEYS.FAVICON_CACHE);
 }
 
+/** Chrome's own store of site icons. Asking it makes no request to the website. Needs the "favicon" permission. */
+const chromeIconUrl = (pageUrl) => chrome.runtime.getURL(`/_favicon/?pageUrl=${encodeURIComponent(pageUrl)}&size=32`);
+
+const PNG = [0x89, 0x50, 0x4e, 0x47];
+
+/** The icon as a data URL, or '' when there is none. Chrome always sends a PNG, but no content type. */
+async function readIcon(url, fetchFn, signal) {
+  const res = await fetchFn(url, { signal });
+  if (!res?.ok) return '';
+  const buf = new Uint8Array(await res.arrayBuffer());
+  const fits = buf.byteLength <= MAX_FAVICON_BYTES && PNG.every((b, i) => buf[i] === b);
+  return fits ? `data:image/png;base64,${bytesToBase64(buf)}` : '';
+}
+
 /**
- * Capture an open tab's favIconUrl into device cache without third-party lookups.
+ * Keep the icon of an open tab in the device cache. No website or icon service is asked.
  * Returns true if a new icon was stored, false otherwise.
- * @param {{ store?: any, enabled?: boolean, tab?: { url?: string, favIconUrl?: string } | null, expectedDomain?: string, fetchFn?: Function, timeoutMs?: number }} [opts]
+ * @param {{ store?: any, enabled?: boolean, tab?: { url?: string, favIconUrl?: string } | null, expectedDomain?: string, fetchFn?: Function, iconUrl?: (pageUrl: string) => string, timeoutMs?: number }} [opts]
  */
 export async function captureTabFavicon({
   store,
@@ -83,6 +87,7 @@ export async function captureTabFavicon({
   tab,
   expectedDomain = '',
   fetchFn = globalThis.fetch,
+  iconUrl = chromeIconUrl,
   timeoutMs = 4000,
 } = {}) {
   if (!enabled || !store || !tab?.url || !tab?.favIconUrl) return false;
@@ -94,29 +99,15 @@ export async function captureTabFavicon({
   const existing = await readFaviconCache(store);
   if (existing[key]) return false;
 
-  const iconUrl = String(tab.favIconUrl);
-  if (iconUrl.startsWith('data:')) {
-    return saveFavicon(store, key, iconUrl);
-  }
-  if (!iconUrl.startsWith('https://') || typeof fetchFn !== 'function') return false;
-
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), timeoutMs);
-  let dataUrl = '';
   try {
-    const res = await fetchFn(iconUrl, { signal: ctrl.signal, credentials: 'omit' });
-    if (!res?.ok) return false;
-    const mime = String(res.headers?.get?.('content-type') || '').split(';')[0].trim().toLowerCase();
-    if (!ALLOWED_MIME.has(mime)) return false;
-    const lenHeader = Number(res.headers?.get?.('content-length') || 0);
-    if (lenHeader > MAX_FAVICON_BYTES) return false;
-    const buf = new Uint8Array(await res.arrayBuffer());
-    if (!buf.byteLength || buf.byteLength > MAX_FAVICON_BYTES) return false;
-    dataUrl = `data:${mime};base64,${bytesToBase64(buf)}`;
+    // Chrome answers with a grey globe for a page it has no icon for. A letter says more than that.
+    const [icon, globe] = await Promise.all([tab.url, 'https://no-icon.invalid/'].map((u) => readIcon(iconUrl(u), fetchFn, ctrl.signal)));
+    return !!icon && icon !== globe && await saveFavicon(store, key, icon);
   } catch {
     return false;
   } finally {
     clearTimeout(timer);
   }
-  return saveFavicon(store, key, dataUrl);
 }

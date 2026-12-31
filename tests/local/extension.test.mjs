@@ -2,11 +2,12 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import path from 'node:path';
-import { mkdtempSync } from 'node:fs';
+import { mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { chromium } from 'playwright';
 import { DIR, PIN, accounts, addLogin, build, cloudDocs, finishSetup, newEmail, serve, typePin } from './lib.mjs';
 
+const PNG = readFileSync(path.join(import.meta.dirname, '../../src/extension/icons/icon-32.png'));
 const done = '<p id="done"></p>';
 const PAGES = {
   // An eye button inside the password box: it must never be pressed.
@@ -34,6 +35,9 @@ const PAGES = {
   '/signin': `<form onsubmit="event.preventDefault(); if (p.value === 'wrong-pass') msg.textContent = 'Wrong password'; else location.href = '/welcome'">
     <input id=u name=username><input id=p type=password><button>Sign in</button></form><p id=msg></p>`,
   '/spa': `<form id=f onsubmit="event.preventDefault(); setTimeout(() => f.replaceWith('Welcome'), 300)"><input id=u name=username><input id=p type=password><button>Log in</button></form>`,
+  // A name box that says nothing about itself, and a page that changes a password.
+  '/nameless': '<form action="/welcome"><input id=a name=f1><input id=p type=password><button>Sign in</button></form>',
+  '/change': '<form action="/welcome"><input id=o type=password><input id=n type=password><input id=r type=password><button>Save changes</button></form>',
   '/welcome': '<h1>Welcome</h1>',
   '/plain': '<h1>No login here</h1><input type=search aria-label=Search>',
 };
@@ -41,10 +45,11 @@ let site, context, id;
 
 before(async () => {
   if (!process.env.OKEY_TEST_BUILT) build();
-  site = await serve(DIR, 0, Object.fromEntries(Object.entries(PAGES).map(([k, v]) => [k, `<!doctype html><title>Test site</title><body>${v}`])));
+  site = await serve(DIR, 0, { ...Object.fromEntries(Object.entries(PAGES).map(([k, v]) => [k, `<!doctype html><title>Test site</title><body>${v}`])), '/icon.png': PNG,
+    '/icon': '<!doctype html><title>Icon</title><link rel=icon type="image/png" href="/icon.png"><h1>Icon</h1>' });
   const ext = path.join(DIR, 'dist/extension');
   context = await chromium.launchPersistentContext(mkdtempSync(path.join(tmpdir(), 'okey-ext-')), {
-    channel: 'chromium', args: [`--disable-extensions-except=${ext}`, `--load-extension=${ext}`], permissions: ['clipboard-read', 'clipboard-write'],
+    channel: 'chromium', args: [`--disable-extensions-except=${ext}`, `--load-extension=${ext}`, '--host-resolver-rules=MAP *.test 127.0.0.1'], permissions: ['clipboard-read', 'clipboard-write'],
   });
   context.setDefaultTimeout(8000);
   const worker = context.serviceWorkers()[0] || await context.waitForEvent('serviceworker');
@@ -254,6 +259,48 @@ test('a site that signs in without a new page gets the offer too, and "Never" st
   await page.getByText('Welcome').waitFor();
   await noOffer(page, 'the user chose Never');
   await page.close();
+});
+
+test('a sign-in without a readable user name never touches the login of somebody else', { timeout: 60_000 }, async () => {
+  const page = await visit('/nameless');
+  await page.locator('#a').fill('bob');
+  await page.locator('#p').fill('bobs-pass-1');
+  await page.getByRole('button', { name: 'Sign in' }).click();
+  await page.getByText('Welcome').waitFor();
+  await offer(page).getByText(/Save this login for localhost/).waitFor();
+  await offer(page).getByRole('button', { name: 'No thanks' }).click();
+  await page.goto(`${site.url}/change`);
+  for (const [box, value] of [['#o', 'gh-pass-1'], ['#n', 'changed-1'], ['#r', 'changed-1']]) await page.locator(box).fill(value);
+  await page.getByRole('button', { name: 'Save changes' }).click();
+  await page.getByText('Welcome').waitFor();
+  await offer(page).waitFor();
+  const said = await offer(page).innerText();
+  assert.doesNotMatch(said, /octo/, 'the page can read this box');
+  await offer(page).getByRole('button', { name: 'No thanks' }).click();
+  await page.close();
+});
+
+test('site icons come from the browser, and a page without one keeps its letter', async () => {
+  const popup = await openPopup();
+  await popup.evaluate(async () => {
+    const { okey_settings: s } = await chrome.storage.local.get('okey_settings');
+    await chrome.storage.local.set({ okey_settings: { ...s, faviconsEnabled: true } });
+  });
+  const page = await context.newPage();
+  const saved = () => popup.evaluate(async () => Object.keys((await chrome.storage.local.get('okey_favicon_cache')).okey_favicon_cache || {}));
+  // Names with a dot, because "localhost" gets no icon. The browser maps *.test to this computer.
+  for (const where of ['none.test/welcome', 'icon.test/icon']) {
+    const host = where.split('/')[0];
+    await page.goto(site.url.replace('localhost', host) + where.slice(host.length));
+    await page.bringToFront();
+    for (let i = 0; i < 12 && !(await saved()).includes(host); i++) {
+      await popup.evaluate((captureFor) => chrome.runtime.sendMessage({ type: 'GET_CURRENT_SITE', captureFor }), host);
+      await page.waitForTimeout(250);
+    }
+  }
+  assert.deepEqual(await saved(), ['icon.test']);
+  await page.close();
+  await popup.close();
 });
 
 test('a page that was open while the extension was reloaded says to reload it', async () => {

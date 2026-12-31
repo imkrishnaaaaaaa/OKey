@@ -313,6 +313,11 @@
 }
 /* A choice of four beside a label needs room for the longest one. */
 .ok-setting-row .nb-seg { min-width: 192px; }
+/* On a very small phone the choices get a line of their own, or they run out of the card. */
+@media (max-width: 360px) {
+  .ok-setting-row:has(> .nb-seg) { flex-wrap: wrap; }
+  .ok-setting-row > .nb-seg { flex: 1 0 100%; }
+}
 /* The icon leads the eye down the list. It is plain, so the words stay the loudest. */
 .ok-row-icon { display: inline-flex; flex-shrink: 0; color: var(--accent); }
 .ok-row-icon svg { width: 21px; height: 21px; }

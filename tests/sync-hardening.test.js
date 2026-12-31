@@ -58,6 +58,7 @@ test('same version and updatedAt break ties deterministically by updatedBy devic
   // Set both local entries to version 2 at sameTime with their own device ids.
   v1._entries[0].version = 2; v1._entries[0].updatedAt = sameTime; v1._entries[0].updatedBy = 'device-a';
   v2._entries[0].version = 2; v2._entries[0].updatedAt = sameTime; v2._entries[0].updatedBy = 'device-z';
+  await v1._persist(); await v2._persist(); // a merge reads the disk first, so it must hold the same
 
   await v1.mergeRemoteRecords([tieZ]);
   await v2.mergeRemoteRecords([tieA]);

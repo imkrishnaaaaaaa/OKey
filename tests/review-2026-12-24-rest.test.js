@@ -93,7 +93,7 @@ test('N14, N15, N16, N20: UI safety guards in source', () => {
   const picker = read('src/extension/picker/picker.js');
   const health = read('src/extension/ui/views-health.js');
   assert.match(appCore, /disableBiometricUnlock\(ctx\.store\)/);
-  assert.match(appCore, /export async function eraseLocalVault[\s\S]*?lockChannel\?\.postMessage\('lock'\)/);
+  assert.match(appCore, /export async function eraseLocalVault[\s\S]*?lockOtherWindows\(\)/);
   assert.match(vaultViews, /async function resetVault[\s\S]*?saveLocalSettings[\s\S]*?signOutUser/);
   assert.match(vaultViews, /deleteAuthUser\(\);\s*await saveLocalSettings/);
   assert.match(vaultViews, /lockSeg = segmented\([\s\S]*?lockSeg\.set\(prev, \{ silent: true \}\)/);

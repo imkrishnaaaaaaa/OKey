@@ -12,12 +12,12 @@ import { isMigrationLink, onlyAccount } from './otp-migration.js';
 const BASE32_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
 
 /**
- * Decode Base32 (RFC 4648), tolerant of whitespace, padding and lowercase.
+ * Decode Base32 (RFC 4648), tolerant of whitespace, dashes, padding and lowercase.
  * @param {string} base32
  * @returns {Uint8Array}
  */
 export function base32Decode(base32) {
-  const cleaned = String(base32 || '').replace(/[\s=]/g, '').toUpperCase();
+  const cleaned = String(base32 || '').replace(/[\s=-]/g, '').toUpperCase();
   if (!cleaned.length) throw new ValidationError('TOTP secret is empty');
   let bits = 0;
   let value = 0;
@@ -155,7 +155,7 @@ export function parseTotpInput(text) {
     const p = parseOtpAuthUri(t);
     return { secret: p.secret, params: normalizeTotpParams(p) };
   }
-  return { secret: t.replace(/\s+/g, ''), params: null };
+  return { secret: t.replace(/[\s-]+/g, ''), params: null };
 }
 
 /**
@@ -164,36 +164,37 @@ export function parseTotpInput(text) {
  * @returns {{ type:string, label:string, issuer:string, account:string, secret:string, period:number, digits:number, algorithm:string }}
  */
 export function parseOtpAuthUri(uri) {
-  let url;
-  try {
-    url = new URL(uri);
-  } catch {
-    throw new ValidationError('Invalid otpauth URI');
-  }
-  if (url.protocol !== 'otpauth:') throw new ValidationError('Not an otpauth URI');
-  const type = url.hostname.toLowerCase();
+  // Not new URL(): Chrome before version 130 does not split such a link into host and path.
+  const parts = String(uri).trim().match(/^otpauth:\/\/([^/?#]*)\/?([^?#]*)(?:\?([^#]*))?/i);
+  if (!parts) throw new ValidationError('That otpauth link is not valid');
+  const type = parts[1].toLowerCase();
+  // "hotp" codes count up with every use. OKey would show the wrong one for ever.
+  if (type === 'hotp') throw new ValidationError('OKey only has 2FA codes that change with the clock');
   let label;
   try {
-    label = decodeURIComponent(url.pathname.replace(/^\//, ''));
+    label = decodeURIComponent(parts[2]);
   } catch {
-    throw new ValidationError('Invalid otpauth URI');
+    throw new ValidationError('That otpauth link is not valid');
   }
-  let issuer = url.searchParams.get('issuer') || '';
+  const query = new URLSearchParams(parts[3] || '');
+  let issuer = query.get('issuer') || '';
   let account = label;
   if (label.includes(':')) {
     const [a, ...rest] = label.split(':');
     if (!issuer) issuer = a.trim();
     account = rest.join(':').trim();
   }
+  const secret = (query.get('secret') || '').replace(/[\s-]+/g, '');
+  if (!secret) throw new ValidationError('There is no key in that 2FA link');
   return {
     type,
     label,
     issuer,
     account,
-    secret: (url.searchParams.get('secret') || '').replace(/\s+/g, ''),
-    period: parseInt(url.searchParams.get('period') || '30', 10),
-    digits: parseInt(url.searchParams.get('digits') || '6', 10),
-    algorithm: (url.searchParams.get('algorithm') || 'SHA1').toUpperCase(),
+    secret,
+    period: parseInt(query.get('period') || '30', 10),
+    digits: parseInt(query.get('digits') || '6', 10),
+    algorithm: (query.get('algorithm') || 'SHA1').toUpperCase(),
   };
 }
 
@@ -211,6 +212,6 @@ export function buildOtpAuthUri({ secret, issuer, account, period = CFG.DEFAULT_
 /** Lightweight validity check for a Base32 secret. */
 export function isValidTotpSecret(secret) {
   if (!secret || typeof secret !== 'string') return false;
-  const cleaned = secret.replace(/[\s=]/g, '').toUpperCase();
+  const cleaned = secret.replace(/[\s=-]/g, '').toUpperCase();
   return /^[A-Z2-7]+$/.test(cleaned) && cleaned.length >= 16;
 }

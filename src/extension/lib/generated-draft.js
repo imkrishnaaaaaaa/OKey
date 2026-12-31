@@ -19,10 +19,13 @@ export function createGeneratedDrafts(storage, { ttlMs = TTL_MS, now = Date.now 
   const key = (tabId) => `${PREFIX}${tabId}`;
 
   return {
-    /** `typed`: the user typed it. Then the offer waits until the sign-in is over (see the worker). */
-    async set(tabId, { hostname, title = '', username = '', password, typed = false }) {
+    /**
+     * `typed`: the user typed it. Then the offer waits until the sign-in is over (see the worker).
+     * `changing`: it is a new password for an account, not one to sign in with.
+     */
+    async set(tabId, { hostname, title = '', username = '', password, typed = false, changing = !typed }) {
       if (!hostname || !password) throw new Error('A draft needs a site and a password');
-      await storage.set({ [key(tabId)]: { hostname, title, username, password, typed, offers: 0, timestamp: now() } });
+      await storage.set({ [key(tabId)]: { hostname, title, username, password, typed, changing, offers: 0, timestamp: now() } });
     },
 
     /** The user name of the first step of a two-step login. */

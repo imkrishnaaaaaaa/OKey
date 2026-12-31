@@ -14,7 +14,7 @@ import { ENTRY_TYPES, STORAGE_KEYS } from '../core/constants.js';
 import { matchDomain } from '../core/domain-matcher.js';
 import { generateTOTP } from '../core/totp.js';
 import { generateUuid } from '../core/util.js';
-import { savedLoginFor } from '../extension/background/credentials.js';
+import { savedLoginFor, updatePassword, addTypedLogin } from '../extension/background/credentials.js';
 
 const links = async () => (await ctx.store.get(STORAGE_KEYS.APP_LINKS))[STORAGE_KEYS.APP_LINKS] || {};
 const link = async (appKey, id) => ctx.store.set({ [STORAGE_KEYS.APP_LINKS]: { ...await links(), [appKey]: id } });
@@ -123,24 +123,30 @@ export function autofillSaver(request, plugin) {
   const close = () => plugin.autofillFinish({});
   const closeBtn = (text) => h('button', { type: 'button', class: 'nb-btn nb-btn-ghost nb-btn-block', style: { marginTop: '10px' }, text, onclick: close });
 
+  /** The only saved login this can be when the page or app showed no user name. Its name goes into the box, so the user sees whose password changes. */
+  async function likelyName() {
+    const only = request.domain
+      ? savedLoginFor(ctx.vault, { hostname: request.domain, username: '', password, changing: true })
+      : appKey && ctx.vault.getEntry((await links())[appKey]);
+    return only?.username || '';
+  }
+
   /** The saved login that this one changes. For an app only the one OKey filled there before, because an app can call itself anything. */
   async function known() {
-    if (request.domain) return savedLoginFor(ctx.vault, { hostname: request.domain, username });
+    if (request.domain) return savedLoginFor(ctx.vault, { hostname: request.domain, username, password });
     const e = appKey && ctx.vault.getEntry((await links())[appKey]);
     const name = username.trim().toLowerCase();
-    return e && e.entryType === ENTRY_TYPES.PASSWORD && (!name || e.username.trim().toLowerCase() === name) ? e : null;
+    return e && e.entryType === ENTRY_TYPES.PASSWORD && e.username.trim().toLowerCase() === name ? e : null;
   }
 
   async function save() {
     const old = await known();
     let id = old?.id;
     if (old) {
-      if (old.password !== password) await ctx.vault.updateEntry(old.id, { password });
+      if (old.password !== password) await updatePassword(ctx.vault, old.id, password);
     } else {
       id = generateUuid();
-      // addEntries, because it finds a free name when another account of this app is saved.
-      const { failed } = await ctx.vault.addEntries([{ id, siteName: where, domain: request.domain, username: username.trim(), password, entryType: ENTRY_TYPES.PASSWORD }]);
-      if (failed.length) throw new Error(failed[0].message);
+      await addTypedLogin(ctx.vault, { id, siteName: where, domain: request.domain, username: username.trim(), password });
     }
     if (appKey) await link(appKey, id).catch(() => {}); // so OKey offers it in this app next time
     await close();
@@ -148,6 +154,7 @@ export function autofillSaver(request, plugin) {
 
   async function show(root) {
     if (!ctx.vault.isUnlocked()) { root.append(noVault(closeBtn('Close'))); return; }
+    username ||= await likelyName();
     const title = h('h1', { style: { fontSize: 'var(--nb-fs-lg)', margin: '0' } });
     const go = h('button', { type: 'button', class: 'nb-btn nb-btn-primary nb-btn-block', style: { marginTop: '18px' } });
     const name = h('input', { class: 'nb-input', id: 'ok-save-name', type: 'text', value: username, autocomplete: 'off', autocapitalize: 'none', spellcheck: 'false' });

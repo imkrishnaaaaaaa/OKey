@@ -1,923 +1,430 @@
 # Code diagnosis of OKey
 
-Date: 2026-12-24
-Branch: `krishna/new-release`, commit `4ac9b80` plus uncommitted edits in `src/core/breach-check.js` and `src/core/cloud.js`
-Scope: the whole code base (`src/`, `android/`, `firestore.rules`, build scripts, workflows, docs), not only the changes
+Date: 2026-12-31
+Branch: `krishna/new-release`, commit `0a2d1ea` plus the staged changes of 2026-12-31
+Scope: the whole code base (`src/`, `android/`, `firestore.rules`, build scripts, workflows, docs), with most time on what is new since the last list: 2FA import, the save offer, undo, saving on Android, and the encrypted website and folder
 
-**Verdict:** 7 must do, 29 worth noticing, 19 worth mentioning. Not ready to ship: fix the must do items first.
+**Verdict:** 4 must do, 10 worth noticing, 7 worth mentioning. Not ready to ship: M1 can lose a whole vault, and M2 can lose a password.
 
-Previous reviews: [docs/archive/review-2026-12-24.md](docs/archive/review-2026-12-24.md) (45 items from commit `a8b6594`) and [docs/archive/review-2026-12-21.md](docs/archive/review-2026-12-21.md).
+Older lists: [second list of 2026-12-24](docs/archive/review-2026-12-24-second.md), [first list of 2026-12-24](docs/archive/review-2026-12-24.md), [2026-12-21](docs/archive/review-2026-12-21.md). The numbers start again in each list.
 
 ## Progress
 
 <!-- progress:start (the reviewer writes this part) -->
-**Verified:** `##################..` 90% (50 of 55)
-
-| Group | Verified | | Verified | Marked as complete | Total |
-|---|---|---:|---:|---:|---:|
-| Must do | `####################` | 100% | 7 | 7 | 7 |
-| Worth noticing | `##################..` | 93% | 27 | 27 | 29 |
-| Worth mentioning | `################....` | 84% | 16 | 16 | 19 |
-| **All findings** | `##################..` | 90% | 50 | 50 | 55 |
-
-**Browser checks:** `#############.......` 66% (10 of 15)
 <!-- progress:end -->
-
-## Pending verification
-
-5 findings (waiting on Krishna's decisions, values, or Chrome Web Store upload) and 5 browser checks remain open. See R1 to R16 under **New findings from the browser** for issues found during live PWA, extension, and Android testing.
-
-- **Worth noticing (2):** N25, N26
-- **Worth mentioning (3):** S17, S18, S19
-- **Browser checks (5):** B2, B7, B9, B10, B11
 
 ## Rules for this file
 
 1. The worker takes the items from top to bottom: M first, then N, then S.
 2. For each fix, write a test that fails before the fix and passes after it. The reviewer runs it.
 3. When the fix is done, the worker ticks **Marked as complete** and writes one line after "Worker note": the files and the test.
-4. Only the reviewer ticks **Verified**, after re-checking the code and running the proof again. The reviewer then updates the progress table and the **Pending verification** list. If something is wrong, the reviewer clears **Marked as complete** and writes the reason after "Reviewer note".
+4. Only the reviewer ticks **Verified**, after running the proof again. The reviewer also updates the progress table. If something is wrong, the reviewer clears **Marked as complete** and writes the reason after "Reviewer note".
 5. Do not renumber or rewrite items, and change only your own lines, because two sessions write in this file. If an item is wrong or needs a decision by Krishna, leave the box empty and say so in the worker note.
 6. The browser checks (B) are done on the personal laptop. No browser was used for this diagnosis.
-7. Git tracks this file. Write no account names, passwords, or local paths in it.
+7. Git tracks this file. Write no account names, passwords or local paths in it.
 
-## Checks that were run (2026-12-24)
+## Checks that were run (2026-12-31)
 
 | Check | Result |
 |---|---|
-| `npm test` | 669 of 669 passed |
+| `npm test` | 766 of 766 passed |
 | `npm run typecheck` | 0 errors |
 | `npm run check:contrast` | 10 of 10 passed |
-| `npm run build`, `npm run test:rules`, `npm run test:local`, Android build | not run in this pass |
+| `node scripts/render-icons.mjs --check` | 33 icons present |
+| `npm run build`, `npm run test:rules`, `npm run test:local`, `npm run test:android` | not run in this pass. `HANDOFF.md` says that all passed on 2026-12-31 |
 | Real browser or phone | not used, see the B items |
 
-"Ran it" in a proof means the real module was executed directly in Node memory with stubbed I/O.
+"Ran it" in a proof means that the real module ran in Node with storage and network kept in memory. The new browser and Android tests were read by name, not line by line.
 
 ---
 
 ## Must do
 
-### M1. Pending offline settings leak into another account on the same device
+### M1. A second open tab can destroy the vault after a rekey
 
 - [x] Marked as complete
-- [x] Verified
-- **Where:** `src/ui/app-core.js:69-83` (`saveSettings`, `pushPendingSettings`), `src/ui/app-core.js:279-315` (`syncSettings`, `runSync`), `src/ui/app-core.js:468-475` (`onUserChanged`)
-- **Problem:** `SETTINGS_PENDING` stores a timestamp and edit count, not the `uid` that made the edit. `saveSettings()` also never calls `layout.onChange?.()`, so a setting changed in the popup before closing does not ask the worker to sync soon. During `runSync()`, `syncSettings()` applies a pulled cloud setting without checking whether `ctx.user?.uid` changed mid-flight, and `LAST_SYNC_AT` is saved under the current `ctx.user?.uid` instead of the `uid` that synced.
-- **Example:** User A sets auto-lock to 30 seconds while offline, signs out, and user B signs in. The next sync pushes user A's local settings into user B's cloud account.
-- **Fix:** Store `{ uid, mark }` in `SETTINGS_PENDING` and push only when `uid === ctx.user?.uid`. Capture `const uid = ctx.user?.uid` at the start of `runSync()` and skip applying settings or saving `LAST_SYNC_AT` if `ctx.user?.uid !== uid`. Call `layout.onChange?.()` inside `saveSettings()` when signed in. Clear `SETTINGS_PENDING` only after `pushSettings()` succeeds for that same `uid` and mark.
-- **Verify with:** Test: user A saves 30 offline, user B signs in and syncs, expect user B's cloud settings not to be overwritten by user A's mark. Also test that `saveSettings()` calls `onChange` in the popup, and that switching accounts during `pullSettings()` drops the stale result.
-- **Proof:** Read in the code.
-- **Worker note:** `src/ui/app-core.js` (`SETTINGS_PENDING` stores `{ uid, mark }`, `saveSettings` calls `layout.onChange?.()`, `runSync`/`syncSettings` capture and check `uid`). Test "M1" in `tests/review-2026-12-24-must.test.js`.
-- **Reviewer note:** Verified 2026-12-24: `npm test` 695/695 passed including M1. Checked `src/ui/app-core.js` (`saveSettings` stores `{ uid, mark }` and calls `layout.onChange?.()`; `runSync`/`syncSettings` capture and guard `uid`).
+- [ ] Verified
+- **Where:** `src/core/vault.js:371-384` (`changeMasterPassword`), `src/core/vault.js:395-410` (`prepareRecoveryKey`), `src/core/vault.js:434` (`prepareRekey`), `src/ui/app-core.js:475-480` (`lockChannel`)
+- **Problem:** A rekey in one tab gives the vault a new key and a new salt. Other open tabs are not locked and keep the old key. `_writeRecords` refuses to save under an old salt, but the three functions above do not check it. The PIN check in the dialogs passes, because it reads the new keys from storage. Then the old key is written over the new one.
+- **Example:** Two OKey tabs are open. The user runs Rekey in tab A, then Change PIN in tab B. After that the new PIN opens an empty vault, the old PIN is refused, and the 24 new words are refused too. Without a cloud copy every login is lost. With "Make new" recovery words in tab B, the PIN still works, but the words the user just wrote down open nothing. By reading: the next sync also sends that broken recovery wrap to the cloud, because its version is higher.
+- **Fix:** Add one check that compares the stored salt with `this._salt` and throws the same "changed in another window" error as `_writeRecords`. Use it in all three functions, for `prepareRecoveryKey` inside `commit()`, and in the same web lock (`okey-vault-save`) as the write. Also tell the other tabs to lock when a rekey has worked, over the existing `okey-lock` channel.
+- **Verify with:** Test with two `Vault` objects on one storage: A rekeys, then B calls each of the three. All three must refuse, and the PIN and the words from A must still open every login. Run Rekey in B also with `REKEY_PREVIOUS_KEYS` removed, as after a finished cloud sync. Browser: B1.
+- **Proof:** Ran it in Node. Change PIN: 0 logins readable, 3 unreadable, both the old PIN and the new words refused. New recovery key: the new words refused. Rekey after a finished cloud sync: 1 of 2 logins unreadable.
+- **Worker note:** `src/core/vault.js` (`_assertSameKey`, `inSaveLock`), `src/ui/app-core.js` (`lockOtherWindows`), `views-vault.js`. Tests: `tests/two-windows.test.js`, and two real tabs in `tests/local/web-more.test.mjs`.
+- **Reviewer note:**
 
-### M2. Android clipboard clear can wipe another app's clipboard in the background
-
-- [x] Marked as complete
-- [x] Verified
-- **Where:** `android/app/src/main/java/app/okey/vault/OKeyNativePlugin.java:91-101` (`clearClipboardNow`)
-- **Problem:** `if (now != null && !"OKey".contentEquals(String.valueOf(now.getLabel()))) return;` skips the label check whenever `getPrimaryClipDescription()` returns `null`. On Android 10 and newer, `getPrimaryClipDescription()` returns `null` while the app is in the background, so the timer still calls `clearPrimaryClip()`.
-- **Example:** Copy a password in OKey with a 30-second clear timer, switch to another app, copy a verification code there at second 15, and wait. At second 30, if the timer runs in the background, OKey clears the clipboard even though it could not check the label.
-- **Fix:** Change `clearClipboardNow()` to return without clearing when `now == null`, and keep `handleOnResume()` calling it when the user returns to OKey (where `now` is readable). If an empty clipboard should also stop the timer, treat `now == null` as "wait until resume" by leaving `clearAt` set.
-- **Verify with:** Test on Android 11+ (emulator or device): copy from OKey, switch apps, copy different text, wait past the timeout, and confirm the other text is still there. Also verify an OKey password is cleared when returning to OKey.
-- **Proof:** Read in the code. Runtime behavior on Android 10+ was not tested in this pass.
-- **Worker note:** `android/app/src/main/java/app/okey/vault/OKeyNativePlugin.java` (`clearClipboardNow` returns early keeping `clearAt` when `getPrimaryClipDescription()` is `null`). Compile-verified (`compileDebugJavaWithJavac` passed); needs Android 11+ device check.
-- **Reviewer note:** Verified 2026-12-24 on Android 17 (API 37) emulator: copied from OKey (2s timer), switched to `com.example.login`, copied text there, waited 3.5s, resumed OKey, and `dumpsys clipboard` confirmed `com.example.login` clip stayed untouched. `android.test.mjs` confirmed OKey's own clip clears on resume.
-
-### M3. A failed rekey deletes the biometric unlock keys anyway
+### M2. An open window overwrites a password that another window just saved
 
 - [x] Marked as complete
-- [x] Verified
-- **Where:** `src/core/vault.js:463-496` (`prepareRekey`)
-- **Problem:** `run()` calls `await this.storage.remove([STORAGE_KEYS.BIOMETRIC_CRED_ID, STORAGE_KEYS.BIOMETRIC_WRAPPED])` before checking `if (!this._unlocked)` and before `await this._persist(...)`. When `_persist()` fails or the vault auto-locked while waiting, the rollback restores the old DEK and entries, but the biometric keys stay deleted.
-- **Example:** Start a rekey on a device with fingerprint unlock enabled and a full disk. The rekey fails with `QuotaExceeded`, the vault stays on the old key, and fingerprint unlock is gone.
-- **Fix:** Move the removal of `BIOMETRIC_CRED_ID` and `BIOMETRIC_WRAPPED` to run only after `await this._persist(...)` succeeds, or guard `_unlocked` first and restore those two keys in the `catch` block if `_persist()` fails.
-- **Verify with:** Test: enable biometric keys in storage, call `prepareRekey().commit()` while `VAULT_DATA` writes throw, and expect both `BIOMETRIC_CRED_ID` and `BIOMETRIC_WRAPPED` to remain in storage.
-- **Proof:** Ran it in Node: `rekey commit failed: QuotaExceeded`, and `BIOMETRIC_CRED_ID in store` and `BIOMETRIC_WRAPPED in store` were both `false`.
-- **Worker note:** `src/core/vault.js` (`prepareRekey` removes biometric keys only after `_persist()` succeeds). Test "M3" in `tests/review-2026-12-24-must.test.js`.
-- **Reviewer note:** Verified 2026-12-24: `src/core/vault.js:525` removes biometric keys only after `_persist()` succeeds and `must.test.js` passed.
+- [ ] Verified
+- **Where:** `src/core/vault.js:721-745` (`_applyUpdate`), `src/core/vault.js:1080-1083` (`_writeRecords`), `src/pwa/views-autofill.js:134-149`
+- **Problem:** Every window has its own copy of the vault in memory and never reads newer records from the disk. When it changes a login, it raises its own old version by one. That is the same number as on the disk, and `_writeRecords` lets the own copy win on a tie. The other window's change is gone, and the lost password is not in the history either.
+- **Example:** On Android, OKey is open in the background. The user changes a password in another app and saves it with "Save to OKey?". That screen is a second OKey window. Back in OKey the login still shows the old password. The user presses the star. Now the old password is saved again and the new one is lost, so the user is locked out of that account. Two tabs of the web app do the same.
+- **Fix:** Take in newer records from the disk before a change is applied, as `prepareRekey` does already (`vault.js:467`), in every function that changes a login. Also do it when the window is shown again (`visibilitychange` and `resume` in `app-core.js`), so that the list is correct before the user acts.
+- **Verify with:** Test with two `Vault` objects on one storage: A changes the password, then B sets the star. The new password and the star must both be there. The same for delete, undo and import. Browser: B2.
+- **Proof:** Ran it in Node: after the star the disk held the old password, with 0 entries in the history. After a save in the other window the open one still listed the old password and did not list a new login.
+- **Worker note:** `src/core/vault.js` (`refreshFromDisk`, called by every change and by a sync), `src/ui/app-core.js` (`showNewest`). Tests: `tests/two-windows.test.js`, `tests/local/web-more.test.mjs`. `tests/sync-hardening.test.js` changed memory only, so it now saves that state too. B2 was not run on Android.
+- **Reviewer note:**
 
-### M4. `CloudStore._request()` has no timeout while reading an error response body
-
-- [x] Marked as complete
-- [x] Verified
-- **Where:** `src/core/cloud.js:89-111` (`_request`)
-- **Problem:** The `finally { clearTimeout(timer); }` block runs right after `res.text()` for OK responses, before `await res.json()` on line 106 for non-OK responses. A 4xx or 5xx response that sends headers and stalls its body hangs forever, blocking every later sync and the delete-account dialog.
-- **Example:** A proxy returns HTTP 500 with an incomplete JSON body that never closes. Sync stays stuck on `syncing` with no timeout error.
-- **Fix:** Read the response text (`text = await res.text()`) inside the `try` block for all responses, not only when `res.ok`, and parse `JSON.parse(text)` after the `try/finally` clears the timer. Also wrap `JSON.parse(text)` for OK responses so malformed JSON throws a `CloudError` with code `'REMOTE'`.
-- **Verify with:** Test: stub `fetch` to return `{ ok: false, status: 500, text: () => new Promise(() => {}) }` with `timeoutMs: 50` and expect `_request()` to reject with `NETWORK` within about 100 ms.
-- **Proof:** Ran it in Node with `timeoutMs: 50`: `cloud _request 500 hanging json(): HUNG_PAST_200MS`.
-- **Worker note:** `src/core/cloud.js` (`_request` reads `res.text()` inside the timeout `try/finally` for all responses and wraps OK `JSON.parse` as `REMOTE`). Test "M4" in `tests/review-2026-12-24-must.test.js`.
-- **Reviewer note:** Verified 2026-12-24: `src/core/cloud.js:97-115` reads `res.text()` (and fallback `res.json()`) inside the timeout `try/finally` and wraps OK `JSON.parse` as `REMOTE`. `must.test.js` passed.
-
-### M5. Android autofill can crash on empty fill contexts or a null activity component
+### M3. A full disk locks the user out after the update
 
 - [x] Marked as complete
-- [x] Verified
-- **Where:** `android/app/src/main/java/app/okey/vault/OKeyAutofillService.java:26-30` (`onFillRequest`), `android/app/src/main/java/app/okey/vault/LoginForm.java:60-63` (`read`)
-- **Problem:** `OKeyAutofillService.onFillRequest()` indexes `request.getFillContexts().get(size - 1)` without checking whether the list is empty. `LoginForm.read()` calls `screen.getActivityComponent().getPackageName()` without checking whether `getActivityComponent()` is `null`, which happens on some system overlays and dialogs.
-- **Example:** Android sends an autofill request from an overlay window whose `AssistStructure` has no activity component. `OKeyAutofillService` throws a `NullPointerException`.
-- **Fix:** Return `callback.onSuccess(null)` when `request.getFillContexts()` is null or empty. In `LoginForm.read()`, return `null` when `screen == null` or `screen.getActivityComponent() == null` (or when `getPackageName()` is null).
-- **Verify with:** Check with a unit test or emulator test passing an empty context list and a structure with a null activity component. Expect `onSuccess(null)` with no crash.
-- **Proof:** Read in the code. Not tested on Android in this pass.
-- **Worker note:** `android/app/src/main/java/app/okey/vault/OKeyAutofillService.java` and `LoginForm.java` guard null/empty fill contexts, null `screen`, null `getActivityComponent()`, and null package name. Compile-verified (`compileDebugJavaWithJavac` passed).
-- **Reviewer note:** Verified 2026-12-24: reviewed null/empty guards in both Java files; debug APK built cleanly (`assembleDebug`) and `android.test.mjs` passed 10/10 including autofill. Synthetic empty-context unit test not run.
+- [ ] Verified
+- **Where:** `src/core/vault.js:288` (`_activateWithDek`), `src/core/vault.js:308-314` (`_resealLegacy`)
+- **Problem:** The new version encrypts the website and folder of an old vault at the first unlock. When that save fails, `unlock()` throws, although the PIN was right and all logins are already open in memory. The restore path at line 189 ignores this error on purpose, but the unlock path does not. In the extension `openTransientVault` returns null, so OKey acts as if it were locked.
+- **Example:** A phone has no free space. OKey updates itself. The user types the right PIN and gets `QuotaExceededError`, every time. They cannot read one password until they free space, and the message does not say so.
+- **Fix:** Catch the error in `_activateWithDek` as line 189 does. The conversion then runs again at the next unlock. Nothing is lost, because the next save seals the entries anyway.
+- **Verify with:** Test: make an old style vault, let writes of `VAULT_DATA` throw, unlock. It must open, and a later unlock with working storage must seal the entries.
+- **Proof:** Ran it in Node: `unlock threw: QuotaExceededError`, the vault stayed open in memory with 1 login, and the next try failed the same way.
+- **Worker note:** `src/core/vault.js` (`_activateWithDek`). Test: `tests/sealed-names.test.js`.
+- **Reviewer note:**
 
-### M6. Resizing across 1000 px with a changed form duplicates the footer and changes Back
-
-- [x] Marked as complete
-- [x] Verified
-- **Where:** `src/ui/app-core.js:176-194` (`moveForm`), `src/extension/ui/views-vault.js:825` (`renderEdit`)
-- **Problem:** `renderEdit()` appends `[header, main, footer]` to `root`. When moving from narrow to two-pane, `moveForm()` moves all three into `split.right`, leaving a second footer inside `split.right` beside the window footer created by `buildSplit()`. When moving back to narrow, `moveForm()` replaces the header Back button with `onclick: () => setView('list')` instead of returning to `detail` when editing an existing item.
-- **Example:** Start editing a login on a phone width, widen past 1000 px (or rotate a tablet). Two footers appear on screen, and narrowing back drops the link to the item's detail view.
-- **Fix:** In `moveForm()`, keep only `[header, main]` in `split.right`, hide or reuse the single footer through `adoptFooter()`, and store the form's original Back handler so returning to narrow restores it.
-- **Verify with:** Test: open Edit for an existing item with unsaved text, resize narrow to wide to narrow, expect one footer at each step, the typed text preserved, and Back returning to the item detail after Discard.
-- **Proof:** Read in the code.
-- **Worker note:** `src/ui/app-core.js` (`moveForm` keeps only header + body in `split.right`, reuses the single window footer via `adoptFooter`, and restores `header._back`). Test "M6" in `tests/review-2026-12-24-must.test.js`.
-- **Reviewer note:** Verified 2026-12-24: passed in `must.test.js` AND live in Chromium (`1280 -> 500 -> 1280 -> 500` kept 1 footer, preserved `AcmeEdited`, and Back -> Discard returned to item detail).
-
-### M7. Locking while the account menu is open leaves it over the lock screen
+### M4. Saving a form wipes what a sync brought in meanwhile
 
 - [x] Marked as complete
-- [x] Verified
-- **Where:** `src/ui/app-core.js:375-417` (`buildAcctChip`, `openMenuShell`, `lockNow`)
-- **Problem:** `lockNow()` calls `closeModal()`, but does not close the account menu created by `openMenuShell()`. The overlay displaying the user's email, `Settings`, and `Sign out` stays visible on top of the lock screen, and clicking `Settings` calls `setView('settings')` while the vault is locked.
-- **Example:** Open the account menu on the vault list, wait for auto-lock (or lock from another tab). The menu stays over the lock screen, and tapping `Settings` opens the Settings screen behind the lock.
-- **Fix:** Keep a module-level `closeAcctMenu` function in `app-core.js`, call it inside `lockNow()` and `eraseLocalVault()`, and clear `acctOpen = false` there. Also guard `setView()` so `APP_VIEWS` cannot render when `!ctx.vault?.isUnlocked()`.
-- **Verify with:** Test: open the account menu, trigger `lockNow()`, expect the menu overlay to be removed from the DOM and `acctOpen` reset so it reopens cleanly after unlock.
-- **Proof:** Read in the code.
-- **Worker note:** `src/ui/app-core.js` (`closeAcctMenu` called in `lockNow`/`eraseLocalVault`; `setView` blocks `APP_VIEWS` while locked). Test "M7" in `tests/review-2026-12-24-must.test.js`.
-- **Reviewer note:** Verified 2026-12-24: passed in `must.test.js` AND live in Chromium (`Sign out` menu and `z-index: 900` overlay removed on lock).
+- [ ] Verified
+- **Where:** `src/extension/ui/views-vault.js:589-592` (`renderEdit` reads the login once), `src/extension/ui/views-vault.js:835`
+- **Problem:** The form keeps the values from the moment it was opened, and Save writes all of them back. A sync that runs meanwhile can bring a newer copy of the same login. Save then replaces every field with the old value, without a word. Only the password survives, in the history.
+- **Example:** The user adds backup codes to the notes of a login on the phone. Then they open OKey on the laptop, which starts a sync, and at once press Edit on that login and change its name. The notes are empty again on every device.
+- **Fix:** Remember the version of the login when the form opens. At Save, send only the fields that the user changed, compared with the values at the start. If the same field changed on both sides, ask which one to keep.
+- **Verify with:** UI test: open the form, change the notes in the vault, change only the name in the form, save. Both changes must be there.
+- **Proof:** Ran it with the real form in the fake DOM: after Save the notes and the folder were empty and the password was the old one. The newer password was only in the history.
+- **Worker note:** `src/extension/ui/views-vault.js` (`collect`, `changesFor`, `pickVersion`). Only changed fields are saved, and the user picks when both sides changed the same one. Test: `tests/review-screens.test.js`.
+- **Reviewer note:**
 
 ---
 
 ## Worth noticing
 
-### N1. `mergePreviousKeyRecords()` leaves `_undecryptable` populated, blocking future rekeys
-
-- [x] Marked as complete
-- [x] Verified
-- **Where:** `src/core/vault.js:526-540` (`mergePreviousKeyRecords`)
-- **Problem:** Unlike `mergeRemoteRecords()` (`vault.js:809`), `mergePreviousKeyRecords()` never calls `this._undecryptable.delete(rec.id)` after decrypting a record with a previous key. The count stays above zero, so `prepareRekey()` refuses every later rekey.
-- **Fix:** Delete `rec.id` from `this._undecryptable` when `mergePreviousKeyRecords()` decrypts and absorbs that record.
-- **Verify with:** Test: put an old-key record in `_undecryptable`, run `mergePreviousKeyRecords()`, expect `_undecryptable.size === 0` and a second `prepareRekey()` to succeed.
-- **Proof:** Ran it in Node: `undecryptable` stayed `1`, and the second `prepareRekey()` threw `Cannot rekey while 1 unreadable item(s) exist`.
-- **Worker note:** `src/core/vault.js` (`mergePreviousKeyRecords` calls `this._undecryptable.delete(rec.id)` after decrypting). Test "N1" in `tests/review-2026-12-24-must.test.js`.
-- **Reviewer note:** Verified 2026-12-24: `mergePreviousKeyRecords` calls `this._undecryptable.delete(rec.id)` and `must.test.js` passed.
-
-### N2. `confirmBoxFor()` stops at hidden password boxes and falls back to index 0
-
-- [x] Marked as complete
-- [x] Verified
-- **Where:** `src/extension/content/fill-targets.js:28-31` (`confirmBoxFor`)
-- **Problem:** If a hidden dummy password box sits between `new` and `confirm`, `.find(is.password)` picks the hidden box, fails `is.fillable(next)`, and returns `null` instead of skipping to `confirm`. If `passwordEl` is not found in `inputs`, `inputs.indexOf(passwordEl) + 1` becomes `0`, so it searches from the start of the form and can overwrite the current password box.
-- **Fix:** Return `null` when `idx < 0`, and search with `inputs.slice(idx + 1).find((el) => is.password(el) && is.fillable(el))`, then check `!next.value`.
-- **Verify with:** Test both cases: `[current, new, hidden, confirm]` returns `confirm`, and a `passwordEl` absent from `inputs` returns `null`.
-- **Proof:** Ran it in Node: hidden between new and confirm returned `null`; missing `passwordEl` returned `cur`.
-- **Worker note:** `src/extension/content/fill-targets.js` (`confirmBoxFor` returns `null` when `idx < 0` and filters by `is.password(el) && is.fillable(el)`). Test "N2" in `tests/review-2026-12-24-must.test.js`.
-- **Reviewer note:** Verified 2026-12-24: `must.test.js` passed AND live Chromium B5+N2 skipped `#hid` and `#cur`, filling `#nw` and `#cf` equally.
-
-### N3. `isNewPasswordField()` and `isOtpFieldLike()` miss multi-token `autocomplete` values
-
-- [x] Marked as complete
-- [x] Verified
-- **Where:** `src/extension/content/field-kinds.js:25,40`
-- **Problem:** Both functions compare `pageAutocomplete(el)` with exact equality (`=== 'one-time-code'` and `=== 'new-password'`). Valid HTML token lists such as `autocomplete="section-login new-password"` or `autocomplete="section-login one-time-code"` do not match, unlike `looksLikeLoginBox()` on line 57 which checks word boundaries.
-- **Fix:** Match `new-password` and `one-time-code` using `/(^|\s)new-password(\s|$)/i` and `/(^|\s)one-time-code(\s|$)/i` on `pageAutocomplete(el)`.
-- **Verify with:** Test both helpers with `section-login new-password` and `section-login one-time-code`, expecting `true`.
-- **Proof:** Ran it in Node: both returned `false`.
-- **Worker note:** `src/extension/content/field-kinds.js` (token-list regex for `new-password` and `one-time-code`). Test "N3" in `tests/review-2026-12-24-rest.test.js`.
-- **Reviewer note:** Verified 2026-12-24: `rest.test.js` passed AND live Chromium B4+N3 respected `autocomplete="section-login new-password"`.
-
-### N4. `isUsernameField()` lacks the `NOT_LOGIN_WORD` filter
-
-- [x] Marked as complete
-- [x] Verified
-- **Where:** `src/extension/content/content.js:104-112` (`isUsernameField`)
-- **Problem:** Unlike `looksLikeLoginBox()`, `isUsernameField()` matches any substring from `/user|email|login|account|phone|mobile|identifier/` with no exclusion for search, newsletter, coupon, or promo boxes. Single-match autofill or filling a form can pick `user_search` or `promo_email` ahead of the login field.
-- **Fix:** Reuse the `NOT_LOGIN_WORD` check (from `field-kinds.js`) inside `isUsernameField()`, and check word boundaries or exclude search/newsletter/promo inputs.
-- **Verify with:** Test on `tests/fake-page.js`: a form with `id="user_search"` and `name="username"` fills `username`, not `user_search`.
-- **Proof:** Read in the code.
-- **Worker note:** `src/extension/content/field-kinds.js` exports `NOT_LOGIN_WORD` and `words`; `src/extension/content/content.js` reuses them with word boundaries in `isUsernameField()`. Test "N4" in `tests/review-2026-12-24-rest.test.js`.
-- **Reviewer note:** Verified 2026-12-24: live Chromium ignored `user_search` and `promo_email` while filling real `username`.
-
-### N5. `ADD_CREDENTIAL` accepts messages from any content script, not only the picker frame
-
-- [x] Marked as complete
-- [x] Verified
-- **Where:** `src/extension/background/service-worker.js:153-173` (`CONTENT_ONLY_TYPES`, `isTrustedContentSender`)
-- **Problem:** Only `src/extension/picker/picker.js` sends `MSG.ADD_CREDENTIAL`, yet the service worker allows any content script in any tab to send it, with no restriction to `isPickerFrameSender(sender, chrome.runtime.id) && pickers.isOpen(sender.tab.id)`.
-- **Fix:** Gate `MSG.ADD_CREDENTIAL` specifically to `isPickerFrameSender(sender, chrome.runtime.id) && pickers.isOpen(sender.tab.id)` inside `route()`.
-- **Verify with:** Test: a content script sender sending `ADD_CREDENTIAL` is rejected; an open picker frame sender is accepted.
-- **Proof:** Grepped `src/` and `tests/` for `ADD_CREDENTIAL`: only `picker.js:213` sends it.
-- **Worker note:** `src/extension/background/service-worker.js` gates `MSG.ADD_CREDENTIAL` to `isPickerFrameSender(...) && await pickers.isOpen(...)`. Test "N5, N6, N7, N8, N9, N10, N11" in `tests/review-2026-12-24-rest.test.js`.
-- **Reviewer note:** Verified 2026-12-24: code check confirms `ADD_CREDENTIAL` requires `isPickerFrameSender(...) && await pickers.isOpen(...)`.
-
-### N6. Picker open-tab registry lives in service-worker RAM and leaks on error
-
-- [x] Marked as complete
-- [x] Verified
-- **Where:** `src/extension/background/service-worker.js:35,419`, `src/extension/lib/picker-registry.js:8-20`, `src/extension/content/content.js:595` (`showPickerError`)
-- **Problem:** MV3 can restart the service worker after roughly 30 seconds of idle time, while the picker registry TTL is 120 seconds. After a restart, the open picker frame gets `Rejected sender`. In addition, `chrome.tabs.onRemoved` never calls `pickers.close(tabId)`, and `showPickerError()` clears `panelFrame` without sending `PICKER_CLOSED`.
-- **Fix:** Back `createPickerRegistry()` with `chrome.storage.session` (like `fillSessions`), call `pickers.close(tabId)` in `tabs.onRemoved`, and send `MSG.PICKER_CLOSED` in `showPickerError()`.
-- **Verify with:** Test: create a second registry instance on the same session storage and confirm `isOpen(tabId)` survives a simulated worker restart. Confirm `showPickerError()` sends `PICKER_CLOSED`.
-- **Proof:** Read in the code.
-- **Worker note:** `src/extension/lib/picker-registry.js` (optional `storage` backing), `src/extension/background/service-worker.js` (session storage + `tabs.onRemoved` close), `src/extension/content/content.js` (`showPickerError` sends `PICKER_CLOSED`). Tests in `tests/picker-registry.test.js` and `tests/review-2026-12-24-rest.test.js`.
-- **Reviewer note:** Verified 2026-12-24: `picker-registry.test.js` simulates worker restart on shared storage; `tabs.onRemoved` closes tab; `showPickerError` sends `PICKER_CLOSED`.
-
-### N7. `scheduleClipboardClear()` races with `CANCEL_CLIPBOARD_CLEAR` across `await getSettings()`
-
-- [x] Marked as complete
-- [x] Verified
-- **Where:** `src/extension/background/service-worker.js:112-115,196-207`
-- **Problem:** `scheduleClipboardClear()` awaits `getSettings()` before creating the alarm and setting `clipboardTimer`. If `CANCEL_CLIPBOARD_CLEAR` runs during that wait (for example when copying recovery words right after a password), the password call finishes afterwards and schedules a clear that wipes the recovery words.
-- **Fix:** Increment a sequence counter in both `scheduleClipboardClear()` and `CANCEL_CLIPBOARD_CLEAR`. After `await getSettings()`, return without creating the alarm or timer if the counter changed.
-- **Verify with:** Test: delay `getSettings()`, call `COPY_TO_CLIPBOARD`, call `CANCEL_CLIPBOARD_CLEAR`, then resolve `getSettings()`. Expect no alarm and no timer created.
-- **Proof:** Read in the code.
-- **Worker note:** `src/extension/background/service-worker.js` (`clipboardSeq` counter checked across `await getSettings()` and `alarms.create()`). Guard checked in `tests/review-2026-12-24-rest.test.js`.
-- **Reviewer note:** Verified 2026-12-24: code check confirms `clipboardSeq` is checked across both `await getSettings()` and `await alarms.create()`.
-
-### N8. `onStorageChanged()` ignores `syncIntervalMinutes` and defaults missing `autoSubmitEnabled` to `false`
-
-- [x] Marked as complete
-- [x] Verified
-- **Where:** `src/extension/background/service-worker.js:186-194` (`onStorageChanged`)
-- **Problem:** `onStorageChanged()` converts `now.autoSubmitEnabled` with `!!now.autoSubmitEnabled`, turning `undefined` into `false` even though `DEFAULT_SETTINGS.autoSubmitEnabled` is `true`. It also never calls `scheduleSyncAlarm()` when `syncIntervalMinutes` changes, so a new interval waits until browser restart.
-- **Fix:** Compute `const merged = { ...DEFAULT_SETTINGS, ...now };` before broadcasting, and call `scheduleSyncAlarm()` when `changes[STORAGE_KEYS.SETTINGS]?.oldValue?.syncIntervalMinutes !== merged.syncIntervalMinutes`.
-- **Verify with:** Test: write settings without `autoSubmitEnabled` and expect `autoSubmitEnabled: true` sent to tabs. Change `syncIntervalMinutes` and expect `chrome.alarms.create` called with the new period.
-- **Proof:** Read in the code.
-- **Worker note:** `src/extension/background/service-worker.js` (merges `DEFAULT_SETTINGS` and reschedules `scheduleSyncAlarm()` when `syncIntervalMinutes` changes). Guard checked in `tests/review-2026-12-24-rest.test.js`.
-- **Reviewer note:** Verified 2026-12-24: code check confirms `merged = { ...DEFAULT_SETTINGS, ...now }` and `scheduleSyncAlarm()` runs on `syncIntervalMinutes` change.
-
-### N9. `unlockVault()` lets short PINs count toward the 30-try vault wipe
-
-- [x] Marked as complete
-- [x] Verified
-- **Where:** `src/extension/background/service-worker.js:336-353` (`unlockOnce`, `unlockVault`), `src/core/vault.js:185-210` (`unlock`)
-- **Problem:** `unlockOnce()` calls `vault.unlock(pin)` without rejecting PINs shorter than 4 digits or non-digit strings. `vault.unlock()` derives Argon2id and increments `FAILED_UNLOCK_ATTEMPTS` toward wiping the vault even for a 1-character input.
-- **Fix:** Reject `typeof pin !== 'string' || pin.length < SECURITY.MIN_MASTER_PASSWORD_LENGTH || !/^\d+$/.test(pin)` before calling `vault.unlock(pin)` in `unlockOnce()` (and guard `unlock()` itself if desired without breaking existing tests).
-- **Verify with:** Test: call `unlockVault('1')` or `vault.unlock('1')` and expect rejection with `FAILED_UNLOCK_ATTEMPTS` unchanged.
-- **Proof:** Ran `vault.unlock('1')` in Node: threw `DECRYPTION_FAILED` and set `FAILED_UNLOCK_ATTEMPTS` to `1`.
-- **Worker note:** `src/extension/background/service-worker.js` (`unlockOnce` rejects invalid PINs before `vault.unlock`) and `src/core/vault.js` (`assertStrongPassword` in `unlock`). Test "N9 & N29" in `tests/review-2026-12-24-rest.test.js`.
-- **Reviewer note:** Verified 2026-12-24: `rest.test.js` passed; `unlockOnce` and `vault.unlock` reject short/non-digit PINs before incrementing `FAILED_UNLOCK_ATTEMPTS`.
-
-### N10. `openTransientVault()` keeps a stale session DEK after `unlockWithDek()` fails
-
-- [x] Marked as complete
-- [x] Verified
-- **Where:** `src/extension/background/service-worker.js:304-314` (`openTransientVault`)
-- **Problem:** When `vault.unlockWithDek(dek)` throws (for example after a rekey in another window), `openTransientVault()` catches the error and returns `null` without calling `clearSession()`. The stale DEK remains in `chrome.storage.session` until auto-lock expires.
-- **Fix:** Call `await clearSession()` when `vault.unlockWithDek(dek)` fails with `DECRYPTION_FAILED`.
-- **Verify with:** Test: store an invalid DEK in session storage, run `openTransientVault()`, expect `null` and the session DEK removed.
-- **Proof:** Read in the code.
-- **Worker note:** `src/extension/background/service-worker.js` (`openTransientVault` calls `clearSession()` on `DECRYPTION_FAILED`). Guard checked in `tests/review-2026-12-24-rest.test.js`.
-- **Reviewer note:** Verified 2026-12-24: code check confirms `openTransientVault` calls `await clearSession()` when `err?.code === "DECRYPTION_FAILED"`.
-
-### N11. Split OTP polling keeps the fill session alive when `fetchSecret()` fails
-
-- [x] Marked as complete
-- [x] Verified
-- **Where:** `src/extension/content/content.js:839-849` (`startAutofillPolling`)
-- **Problem:** For a single TOTP box (`content.js:825-835`), `endFillSession()` runs whether `fetchSecret()` returns a code or `null`. For split OTP boxes (`content.js:839-849`), `endFillSession()` runs only when `fresh?.totpCode` fills successfully. If `fetchSecret()` returns `null` (locked vault), the boxes stay marked filled and polling keeps the plain password in memory for the full 60 seconds.
-- **Fix:** Call `endFillSession()` when `!fresh` in the split OTP branch too (or when the vault reports `locked: true`).
-- **Verify with:** Test on `tests/fake-page.js`: 6 split OTP boxes, `fetchSecret()` returns `null`, expect polling to stop and `activeSessionCred` to be cleared.
-- **Proof:** Read in the code.
-- **Worker note:** `src/extension/content/content.js` (`startAutofillPolling` calls `endFillSession()` when `!fresh` in the split OTP branch). Guard checked in `tests/review-2026-12-24-rest.test.js`.
-- **Reviewer note:** Verified 2026-12-24: code check confirms split OTP branch calls `endFillSession()` when `!fresh`.
-
-### N12. `tooLong()` misses card, identity, tags, matchPatterns, and custom field labels
-
-- [x] Marked as complete
-- [x] Verified
-- **Where:** `src/core/schema.js:185-197` (`tooLong`)
-- **Problem:** `LIMITS` covers `siteName`, `nickname`, `folder`, `domain`, `username`, `password`, `totpSecret`, and `notes`, plus custom field count and value length. It does not check `card.holder` (120), `card.number` (32), `identity` fields, `tags` (30 items, 50 chars), `matchPatterns` (20 items, 300 chars), or `customFields[].label` (200), so `createEntry()` still cuts them silently.
-- **Fix:** Add length and count checks for `card`, `identity`, `tags`, `matchPatterns`, and `customFields[].label` to `tooLong()`.
-- **Verify with:** Test: 150-char `card.holder`, 35 `tags`, and 250-char `customFields[0].label` are rejected by `tooLong()` and `vault.addEntry()`.
-- **Proof:** Ran it in Node: `tooLong()` returned `""`, and `createEntry()` silently cut `holder` to 120, `tags` to 30, and `label` to 200.
-- **Worker note:** `src/core/schema.js` (`tooLong` now checks `card`, `identity`, `tags`, `matchPatterns`, and `customFields[].label`). Test "N12 & N13" in `tests/review-2026-12-24-rest.test.js`.
-- **Reviewer note:** Verified 2026-12-24: `rest.test.js` passed for `card`, `identity`, `tags`, `matchPatterns`, and `customFields[].label`.
-
-### N13. `validateEntry()` rejects an identity entry that has only a nickname
-
-- [x] Marked as complete
-- [x] Verified
-- **Where:** `src/core/schema.js:200,211-213` (`validateEntry`)
-- **Problem:** Line 200 accepts `domain`, `siteName`, or `nickname` as the entry identifier, and both `NOTE` and `CARD` checks allow `nickname`. The `IDENTITY` check on line 211 omits `&& !entry.nickname`.
-- **Fix:** Add `&& !entry.nickname` to the `ENTRY_TYPES.IDENTITY` condition in `validateEntry()`.
-- **Verify with:** Test: `validateEntry(createEntry({ entryType: 'identity', nickname: 'Home' }, ...))` returns `true`.
-- **Proof:** Ran it in Node: threw `Identity entries require a name, email, or title`.
-- **Worker note:** `src/core/schema.js` (`validateEntry` allows `entry.nickname` for `IDENTITY`). Test "N12 & N13" in `tests/review-2026-12-24-rest.test.js`.
-- **Reviewer note:** Verified 2026-12-24: `rest.test.js` passed; `validateEntry` accepts nickname-only `identity`.
-
-### N14. `resetVault()` bounces straight back to restore and leaves biometric keys on Android
-
-- [x] Marked as complete
-- [x] Verified
-- **Where:** `src/extension/ui/views-vault.js:1475-1484` (`resetVault`), `src/extension/ui/views-vault.js:1580` (`openDeleteAccountModal`), `src/ui/app-core.js:420-429` (`eraseLocalVault`)
-- **Problem:** `resetVault()` does not call `signOutUser()`, so `renderWelcome()` immediately sees the signed-in user (`views-auth.js:147`) and redirects back to `restore`. It also calls `saveSettings({ biometricEnabled: false })`, which sets `SETTINGS_PENDING` and fires a cloud push right before erasing local storage. Neither `resetVault()`, `openDeleteAccountModal()`, nor `eraseLocalVault()` calls `disableBiometricUnlock()` (leaving the Android Keystore key behind) or posts `'lock'` on `lockChannel` to close other open web tabs. `openDeleteAccountModal()` line 1580 also calls `saveSettings()` after `deleteAuthUser()`, firing a failing cloud push.
-- **Fix:** Call `disableBiometricUnlock(ctx.store)` and `lockChannel?.postMessage('lock')` inside `eraseLocalVault()`. Update local settings without pushing to the cloud in `resetVault()` and `openDeleteAccountModal()`. Sign out in `resetVault()` (or tell the user clearly if keeping the session is desired).
-- **Verify with:** Test: reset a signed-in vault, expect welcome screen without auto-redirect, no `pushSettings()` call after reset or account deletion, `biometricForget()` called on native, and `'lock'` posted to `lockChannel`.
-- **Proof:** Read in the code.
-- **Worker note:** `src/ui/app-core.js` (`eraseLocalVault` posts `lock` and calls `disableBiometricUnlock`; added `saveLocalSettings`), `src/extension/ui/views-vault.js` (`resetVault` signs out; `resetVault` and `openDeleteAccountModal` use `saveLocalSettings`). Guard checked in `tests/review-2026-12-24-rest.test.js`.
-- **Reviewer note:** Verified 2026-12-24: live Chromium reset stayed on Welcome without redirect; Node proof confirmed `biometricForget()` ran in `eraseLocalVault`.
-
-### N15. Settings controls lack error handling, proper event binding, and a double-click guard
-
-- [x] Marked as complete
-- [x] Verified
-- **Where:** `src/extension/ui/views-vault.js:1136-1153,1179-1187` (`renderSettings`)
-- **Problem:** `lockSeg` listens to `click` on its container instead of passing `onchange` to `segmented()`, so clicking the gap or clicking the already-selected option still calls `saveSettings()` and shows `"Auto-lock updated"`. `clipDd`, `autoFillToggle`, and `autoSubmitToggle` call `saveSettings()` with no `.catch()`, so storage failures produce unhandled rejections while the control shows the unsaved value. The Google sign-in button in Settings has no `busy`/`disabled` guard against double clicks.
-- **Fix:** Pass the save handler as the third argument (`onchange`) to `segmented()` on `lockSeg`. Add `.catch()` that toasts the error and restores the control on `clipDd`, `autoFillToggle`, and `autoSubmitToggle`. Disable the Google button while `signInGoogle()` and `connectCloud()` run.
-- **Verify with:** Test: click `lockSeg` padding and expect no save; make `saveSettings()` fail on each toggle and expect an error toast; double-click the Settings Google button and expect one `signInGoogle()` call.
-- **Proof:** Read in the code.
-- **Worker note:** `src/ui/kit.js` (`silent` option on `dropdown.set` and `segmented.set`) and `src/extension/ui/views-vault.js` (`lockSeg` uses `onchange`, `.catch()` reverts controls + toasts, Google button disables while busy). Guard checked in `tests/review-2026-12-24-rest.test.js`.
-- **Reviewer note:** Verified 2026-12-24: live Chromium confirmed `lockSeg` padding/same-option clicks do not save; Node proof confirmed revert on failed `saveSettings` for `clipDd` and both toggles; Google button disables while busy.
-
-### N16. `picker.js` drops unsaved Add-login edits, shows passwords in plain text, and leaves labels unconnected
-
-- [x] Marked as complete
-- [x] Verified
-- **Where:** `src/extension/picker/picker.js:183,237,244,322-331`
-- **Problem:** Pressing Escape or clicking Cancel in the Add-login view throws away typed fields without asking. The password box uses `type: 'text'` with no show/hide toggle. `field(label, control)` renders a `<label>` with no `for`/`id` or `aria-label` on the input, so screen readers do not announce the field name.
-- **Fix:** Give the password input `type: 'password'` with a show/hide eye button, connect each label in `field()` via `for`/`id` (or `aria-label` for wrapped controls), and ask before discarding when Add-login inputs were edited.
-- **Verify with:** Test: open Add view in `picker.js`, check password input type is `password`, every input has an accessible name, and Escape with typed text prompts before discarding.
-- **Proof:** Read in the code.
-- **Worker note:** `src/extension/picker/picker.js` (password `type="password"` with Show/Hide button, `for`/`id` labels, inline discard prompt on Cancel/Escape when dirty). Guard checked in `tests/review-2026-12-24-rest.test.js`.
-- **Reviewer note:** Verified 2026-12-24: live Chromium B6+N16 confirmed `type="password"`, Show/Hide, labels linked, Escape twice keeps draft, and ResizeObserver fits discard bar.
-
-### N17. Weak passwords with two common words or two repeats still score Fair or Strong
-
-- [x] Marked as complete
-- [x] Verified
-- **Where:** `src/core/password-generator.js:145-166` (`hardCharacters`)
-- **Problem:** `COMMON.find()` replaces only the first matching common word, and `/(.+?)\1{2,}/g` catches only 3 or more repeats. Two common words or a doubled pattern pass as Fair or Strong.
-- **Example:** `PasswordPassword1!` scores 72 (`Strong`), `PasswordWelcome1!` scores 66 (`Strong`), and `abcabc12!` scores 55 (`Fair`).
-- **Fix:** Loop through `COMMON` (replacing every occurrence) and catch 2+ repeats of length 3 or more (for example `/(.{3,}?)\1+/g`) alongside 3+ repeats of shorter chunks (`/(.{1,2}?)\1{2,}/g`).
-- **Verify with:** Test `PasswordPassword1!`, `PasswordWelcome1!`, and `abcabc12!` as weak (`level <= 2`), while generated 20-char passwords stay `Very strong`.
-- **Proof:** Ran it in Node: `PasswordPassword1!` gave `{ entropy: 72, level: 3, label: 'Strong' }`, `PasswordWelcome1!` gave `{ entropy: 66, level: 3, label: 'Strong' }`, `abcabc12!` gave `{ entropy: 55, level: 2, label: 'Fair' }`.
-- **Worker note:** `src/core/password-generator.js` (`hardCharacters` replaces every common-word hit and collapses 2+ repeats of length >= 3). Test "N17" in `tests/review-2026-12-24-rest.test.js`.
-- **Reviewer note:** Verified 2026-12-24: `rest.test.js`, extra weak-password checks (`qwertyqwerty1!`), and live Vault health (`WeakBank` flagged Weak) passed.
-
-### N18. `notExported()` misses `passwordHistory`, `nickname`, and `isPinned`, and counts deleted items
-
-- [x] Marked as complete
-- [x] Verified
-- **Where:** `src/core/import-export.js:407-424` (`LEFT_OUT`, `notExported`, `exportCsv`, `exportBitwardenJson`)
-- **Problem:** Neither `exportCsv()` nor `exportBitwardenJson()` writes `passwordHistory`, `nickname`, or `isPinned`, yet `LEFT_OUT` does not list them. `notExported()` also omits the `!e.isDeleted` filter that both exporters apply.
-- **Fix:** Filter `const live = entries.filter((e) => !e.isDeleted)` in `notExported()`, and add `password history`, `nicknames`, and `pinned state` checks to `LEFT_OUT.csv` and `LEFT_OUT.bitwarden` (or export them where the format fits).
-- **Verify with:** Test: an entry with `nickname`, `isPinned: true`, and `passwordHistory` reports all three in `notExported()` for both formats, and a deleted entry reports `items: 0`.
-- **Proof:** Ran it in Node: `notExported` returned `{ items: 0, what: [] }` for both CSV and Bitwarden on a deleted entry with `nickname`, `isPinned`, and `passwordHistory`; `exportBitwardenJson` on the live entry contained none of `Nick`, `HIST_UNIQUE_PW`, or `isPinned`.
-- **Worker note:** `src/core/import-export.js` (`notExported` filters `!isDeleted` and `LEFT_OUT` lists `password history`, `nicknames`, and `pinned state`). Test "N18" in `tests/review-2026-12-24-rest.test.js`.
-- **Reviewer note:** Verified 2026-12-24: `rest.test.js` passed (`!isDeleted` filter and `password history`, `nicknames`, `pinned state` listed).
-
-### N19. `getCachedDek()` fails open if the expiry key is missing or `NaN`
-
-- [x] Marked as complete
-- [x] Verified
-- **Where:** `src/pwa/lib/session.js:16,28`, `src/extension/lib/session.js:107`
-- **Problem:** Both files check `if (exp && now >= exp)` instead of failing closed when `exp` is `0`, missing, or `NaN`. If `okey_session_exp` is cleared or corrupted, the cached DEK never expires. In `src/pwa/lib/session.js:16`, passing `undefined` or `NaN` for `autoLockSeconds` also writes `"NaN"` into expiry.
-- **Fix:** Change both guards to `if (!Number.isFinite(exp) || exp <= 0 || now >= exp)` to clear and return `null`, and default `autoLockSeconds` in `life()` when it is not a finite positive number.
-- **Verify with:** Test: cache a DEK, remove the expiry key (or set it to `NaN`), call `getCachedDek()`, and expect `null` with the DEK cleared.
-- **Proof:** Ran the PWA helper in Node: after deleting `okey_session_exp`, `pwaGetCachedDek(60)` returned the key (`true`). Extension path read in code.
-- **Worker note:** `src/pwa/lib/session.js` and `src/extension/lib/session.js` (fail closed when expiry is missing, non-finite, or <= 0; `life()` defaults bad timeout). Test "N19" in `tests/review-2026-12-24-rest.test.js`.
-- **Reviewer note:** Verified 2026-12-24: `rest.test.js` and code check of both PWA and extension `getCachedDek` fail closed on missing/non-finite/<=0 expiry.
-
-### N20. Breach check keeps `busy = true` across Turn off and Turn on, and ignores Turn off errors
-
-- [x] Marked as complete
-- [x] Verified
-- **Where:** `src/extension/ui/views-health.js:132-212` (`buildBreachSection`)
-- **Problem:** Clicking Turn off while a request is in flight does not reset `busy` or invalidate the running request. If the user turns Breach check back on before the first request finishes, the new run is silently skipped while the old run writes into the detached card. Both Turn off handlers also call `saveSettings()` and `store.remove()` with no `catch`.
-- **Fix:** Track a run token (incremented on Turn off) so a stale response never updates the UI, allow a new run when Turn off cancelled the prior one, and wrap Turn off saves in `try/catch` with an error toast.
-- **Verify with:** Test: start a slow breach check, click Turn off, click Turn on and check, resolve the first request late, and expect only the second run's result on screen.
-- **Proof:** Read in the code.
-- **Worker note:** `src/extension/ui/views-health.js` (`runToken` cancels stale breach runs, `turnOff()` resets `busy` and catches errors). Guard checked in `tests/review-2026-12-24-rest.test.js`.
-- **Reviewer note:** Verified 2026-12-24: code check confirms `runToken` cancels stale runs and `turnOff()` resets `busy` with `try/catch`; live browser confirmed `Turn off` is hidden while running.
-
-### N21. Android `APP_LINKS` saves `${packageName}|` when the signing certificate is empty
-
-- [x] Marked as complete
-- [x] Verified
-- **Where:** `src/pwa/views-autofill.js:22,45`, `android/app/src/main/java/app/okey/vault/LoginForm.java:195-206` (`describe`, `signedBy`)
-- **Problem:** If `info.signingInfo` is `null` or `signedBy()` throws, `LoginForm.describe()` falls back to `cert = ""`. `views-autofill.js` still saves and matches `appKey = "${request.packageName}|"`, matching any app with that package name without verifying its signature.
-- **Fix:** In `views-autofill.js`, skip reading or saving `APP_LINKS` when `!request.cert`, and tell the user the choice cannot be remembered for that app. In `LoginForm.signedBy()`, guard `info.signingInfo != null`.
-- **Verify with:** Test: pass `{ packageName: 'com.example', cert: '', domain: '', fields: ['username', 'password'] }` to `autofillPicker`, pick a login, and expect `APP_LINKS` not to be written.
-- **Proof:** Read in the code.
-- **Worker note:** `src/pwa/views-autofill.js` (skips reading/saving `APP_LINKS` when `cert` is empty and warns) and `android/app/src/main/java/app/okey/vault/LoginForm.java` (guards `info.signingInfo == null`). Test "N21" in `tests/review-2026-12-24-rest.test.js`; Java compiled.
-- **Reviewer note:** Verified 2026-12-24: `rest.test.js` confirmed empty `cert` skips `APP_LINKS`; `LoginForm.java` guards `info.signingInfo == null`; APK built and passed.
-
-### N22. `restoreWithRecovery()` skips `KEY_CHECK`, and `setup()` / `restoreWithRecovery()` do not roll back RAM on failed write
-
-- [x] Marked as complete
-- [x] Verified
-- **Where:** `src/core/vault.js:108-127` (`setup`), `src/core/vault.js:160-182` (`restoreWithRecovery`)
-- **Problem:** `restoreWithRecovery()` does not write `STORAGE_KEYS.KEY_CHECK`, leaving no sealed key check until the next PIN unlock. Both `setup()` and `restoreWithRecovery()` set `this._unlocked = true`, `this._dek`, and `this._entries` before `await this.storage.set(...)`, so a failed write leaves the vault unlocked in RAM even though nothing was saved.
-- **Fix:** Include `...await this._sealedCheck()` in `restoreWithRecovery()`, and call `this.lock()` in a `catch` block if `this.storage.set(...)` throws in either method.
-- **Verify with:** Test: `restoreWithRecovery()` writes `KEY_CHECK` matching `VAULT_SALT`; failing `storage.set()` in `setup()` or `restoreWithRecovery()` leaves `vault.isUnlocked() === false`.
-- **Proof:** Ran `restoreWithRecovery()` in Node: `KEY_CHECK after restoreWithRecovery: false`. Rollback gap read in the code.
-- **Worker note:** `src/core/vault.js` (`restoreWithRecovery` writes `_sealedCheck()`; both `setup` and `restoreWithRecovery` call `this.lock()` on write failure). Test "N22 & N23" in `tests/review-2026-12-24-rest.test.js`.
-- **Reviewer note:** Verified 2026-12-24: `rest.test.js` confirmed `KEY_CHECK` written on `restoreWithRecovery` and `this.lock()` on failed `setup()` write.
-
-### N23. `pruneTombstones()` and `mergeRemoteRecords()` do not roll back RAM when `_persist()` fails
-
-- [x] Marked as complete
-- [x] Verified
-- **Where:** `src/core/vault.js:753-772` (`pruneTombstones`), `src/core/vault.js:801-822` (`mergeRemoteRecords`)
-- **Problem:** Both methods mutate `this._entries` (and `_prunedIds`, `_undecryptable`, `_payloadCache`) before calling `await this._persist()`. If the write fails, RAM and storage diverge until lock and unlock.
-- **Fix:** Keep snapshots of the changed entries and sets, and restore them in a `catch` block if `this._persist()` rejects (similar to `_persistOrUndo()`).
-- **Verify with:** Test: make `_persist()` throw during `pruneTombstones()` and `mergeRemoteRecords()`, and expect `vault.getEntries({ includeDeleted: true })` to match storage.
-- **Proof:** Read in the code.
-- **Worker note:** `src/core/vault.js` (`pruneTombstones` and `mergeRemoteRecords` snapshot entries, `_payloadCache`, `_prunedIds`, and `_undecryptable` Map and restore on `_persist()` failure). Test "N22 & N23" in `tests/review-2026-12-24-rest.test.js`.
-- **Reviewer note:** Verified 2026-12-24: `rest.test.js` confirmed RAM rollback on failed `_persist()` in `pruneTombstones` and `mergeRemoteRecords` (including `_undecryptable`).
-
-### N24. `CloudSync._syncMeta()` rolls back legitimate recovery keys after more than 10 rotations and skips compare-and-set
-
-- [x] Marked as complete
-- [x] Verified
-- **Where:** `src/core/cloud-sync.js:244-252` (`_syncMeta`)
-- **Problem:** When `remoteVersion > local.recoveryVersion + 10` (or the wrap differs in length), `_syncMeta()` bumps local `recoveryVersion` to `remoteVersion + 1` and calls `pushMeta(uid, local)` without `updateTime`. Eleven valid rotations while another device was offline let the stale device overwrite the newest recovery key with its revoked one, and a huge cloud `recoveryVersion` near `Number.MAX_SAFE_INTEGER` breaks integer incrementing.
-- **Fix:** Pass `{ updateTime: remote.updateTime }` on that `pushMeta()` call, guard `Number.isSafeInteger(remoteVersion) && remoteVersion < Number.MAX_SAFE_INTEGER`, and surface a clear conflict warning for Krishna's device instead of silently overwriting a remote key when the version jump exceeds 10.
-- **Verify with:** Test: remote meta at `recoveryVersion: 12` vs local `1` does not silently overwrite without CAS, and `Number.MAX_SAFE_INTEGER` is rejected cleanly.
-- **Proof:** Ran `_syncMeta()` in Node with remote v12 vs local v1: pushed old wrap `'AAAA'` at version `13` with `opts: undefined`.
-- **Worker note:** `src/core/cloud-sync.js` (rejects unsafe `recoveryVersion`, passes `updateTime` CAS when repairing invalid-shape wraps, throws `CONFLICT` instead of overwriting valid-shape wraps > 10 rotations ahead). Test "N24" in `tests/review-2026-12-24-rest.test.js`.
-- **Reviewer note:** Verified 2026-12-24: `rest.test.js` confirmed >10 valid-shape jump throws `CONFLICT`, invalid-shape repair uses `updateTime` CAS, and `MAX_SAFE_INTEGER` throws `REMOTE`.
-
-### N25. Favicon cache leftovers remain in diagnostics and the privacy policy (from old N15)
+### N1. A rekey right after the update drops a change made on another device
 
 - [x] Marked as complete
 - [ ] Verified
-- **Where:** `src/core/diagnostics.js:66,80`, `src/extension/ui/views-diagnostics.js:63`, `docs/privacy.md:30`
-- **Problem:** Old N15 removed `faviconsEnabled`, `FAVICON`, and `host_permissions`, but `diagnostics.js` still reads `STORAGE_KEYS.FAVICON_CACHE` and reports `faviconCacheBytes`, and `views-diagnostics.js` adds it to the displayed cache size. `docs/privacy.md:30` still says OKey requests favicons from `https://www.google.com/s2/favicons` (customer-facing text: ask Krishna before editing `docs/privacy.md`).
-- **Fix:** Remove `STORAGE_KEYS.FAVICON_CACHE` from `buildDiagnosticsSnapshot()` and drop `snap.faviconCacheBytes` from `views-diagnostics.js` (keep `FAVICON_CACHE` in `constants.js` so resets still clear old installs). Ask Krishna to approve removing line 30 from `docs/privacy.md`.
-- **Verify with:** Test: `buildDiagnosticsSnapshot()` no longer reads or returns `faviconCacheBytes`. Confirm Krishna's answer for `docs/privacy.md`.
-- **Proof:** Ran `buildDiagnosticsSnapshot()` in Node with `FAVICON_CACHE` set: returned `faviconCacheBytes: 18`.
-- **Worker note:** Done 2026-12-25. Site icons came back in a new form (`src/core/favicons.js`), so Diagnostics counts them again as part of the cache size (test "N25"), and `docs/privacy.md` describes them with the text Krishna approved.
-- **Reviewer note:** Code cleanup verified 2026-12-24: `diagnostics.js` omits `faviconCacheBytes` and live Diagnostics screenshot shows `Local cache size 0 B (vault 4.9 KB)`. Left unchecked waiting for Krishna on `docs/privacy.md:30`.
+- **Where:** `src/core/vault.js:573` (`mergePreviousKeyRecords`), `src/core/vault.js:313`
+- **Problem:** The rekey finds changes of other devices by the version number and takes away one step per rekey. The new conversion of old vaults also raises the version by one, and that step is not counted. So a real change on the other device looks old and is replaced.
+- **Example:** The password was changed on the phone and synced. The laptop updates OKey and unlocks it offline, then runs Rekey, then goes online. The laptop's old password replaces the new one in the cloud. Before this version the same steps kept the new password.
+- **Fix:** On the same or a close version compare the date too. The conversion keeps the date on purpose, so the date before the rekey says which copy is newer. Another way is to write how many steps came from the conversion.
+- **Verify with:** Test: as `tests/rekey-safety.test.js`, with an old style vault on the device that rekeys. The change of the other device must win.
+- **Proof:** Ran it in Node: with a new vault the result was `NEW-from-B`, with a converted one it was the old password and an empty history.
+- **Worker note:** `src/core/vault.js`. A rekey no longer changes the date, and `mergePreviousKeyRecords` uses the normal rule, version and then date. Test: `tests/sealed-names.test.js`.
+- **Reviewer note:**
 
-### N26. GitHub release workflow builds with placeholder Firebase config (from old N16)
+### N2. 2FA links from a file do not join their login, and links that count up vanish
 
 - [x] Marked as complete
 - [ ] Verified
-- **Where:** `.github/workflows/release.yml:23-35`, `build-config.mjs`
-- **Problem:** GitHub does not have `src/lib/firebase-config.local.js`, so the release workflow attaches an extension zip built with placeholder Firebase values (offline only).
-- **Fix:** Wait for Krishna's decision: either inject secrets to create `src/lib/firebase-config.local.js` in the workflow, or build the store zip locally. In either case, add a guard in the release workflow that fails when `configInUse()` is `'placeholder'`.
-- **Verify with:** Run the release guard without `src/lib/firebase-config.local.js`: the step exits non-zero with a clear message.
-- **Proof:** Read in the workflow.
-- **Worker note:** Done 2026-12-25. Krishna decided: the store zip is built on the personal laptop. `scripts/package-extension.mjs` stops when the build holds the placeholder key, so the workflow stops too. Test: `tests/package-extension.test.js`.
-- **Reviewer note:** Left unchecked waiting for Krishna: CI secret vs local zip build for `src/lib/firebase-config.local.js`.
+- **Where:** `src/extension/ui/views-vault.js:1528-1537`, `src/core/import-export.js:358,430`
+- **Problem:** Settings > Import 2FA codes puts a code into the saved login. Settings > Import with a text file of the same links does not use that plan, so each code becomes a separate entry that OKey never fills. Both ways ignore `otpauth://hotp/` links without a word, because the search only looks for `totp`. `HANDOFF.md:204` says that an import tells the user. The counts of skipped and broken codes are thrown away for files.
+- **Example:** The user exports 20 codes from another authenticator app as a text file and imports it. OKey says "Imported 19 items". The missing one is a counter code, and the user deletes the old app.
+- **Fix:** Use `readOtpLinks` and `planOtpImport` for files of the kind `otp` too. Let the search also find `hotp` links and count them as skipped, so that the text that exists already is shown.
+- **Verify with:** Test: a file with one `totp` link for a saved login and one `hotp` link. The code joins the login, and the message names 1 left out. Paste only a `hotp` link in the 2FA dialog: it must say why nothing is found.
+- **Proof:** Ran it in Node: the file made a second entry `GitHub (me@x.com)`, while the plan for the same text said `join`. A pasted `hotp` link gave 0 found, 0 skipped, 0 broken.
+- **Worker note:** `src/core/import-export.js` (`readOtpLinks`), `views-vault.js` (`saveOtpPlan`, `leftOut`). Tests: `tests/import-2fa-keys.test.js`, `tests/review-screens.test.js`.
+- **Reviewer note:**
 
-### N27. PWA CSP hardcodes one Firebase `authDomain` in `frame-src`
-
-- [x] Marked as complete
-- [x] Verified
-- **Where:** `src/pwa/_headers:2`, `src/pwa/index.html:14`
-- **Problem:** Both CSP headers hardcode `https://okey-manager.firebaseapp.com` inside `frame-src`. Self-hosters who use their own Firebase project (as `README.md` and `src/lib/firebase-config.js` instruct) get blocked on Google redirect sign-in.
-- **Fix:** Replace the hardcoded host in `build.mjs` when copying `index.html` and `_headers` using `FIREBASE_CONFIG.authDomain` (when configured), or document clearly that self-hosters must update both files.
-- **Verify with:** Test: build with a sample `authDomain` in config and confirm `dist/pwa/_headers` and `dist/pwa/index.html` include it in `frame-src`.
-- **Proof:** Read in both files.
-- **Worker note:** `build-config.mjs` (`firebaseAuthDomain`) and `build.mjs` (rewrites `https://okey-manager.firebaseapp.com` in built `dist/pwa/_headers` and `dist/pwa/index.html` when a real `authDomain` is configured). Test "N27" in `tests/review-2026-12-24-rest.test.js`.
-- **Reviewer note:** Verified 2026-12-24: built a temp PWA copy with custom `authDomain` and confirmed `dist/pwa/_headers` and `dist/pwa/index.html` updated.
-
-### N28. `firestore.rules` omits field checks on `/users/{uid}` update, `vault/settings`, and two `meta` fields
+### N3. An import keeps 2FA keys that can never work, without a warning
 
 - [x] Marked as complete
-- [x] Verified
-- **Where:** `firestore.rules:14,49-60`
-- **Problem:** `/users/{uid}` validates fields on `create`, but `allow update: if isOwner(uid);` allows arbitrary keys and sizes. `vault/settings` only blocks `wrappedMaster` and caps key count at 60 without type or size checks. `validMeta()` does not check the type or size of `formatVersion` or `updatedAt`.
-- **Fix:** Apply the `hasOnly` allowlist to `/users/{uid}` `update`, add `formatVersion is int` and `updatedAt is string && updatedAt.size() <= 64` to `validMeta()`, and cap string sizes on `vault/settings` fields where feasible.
-- **Verify with:** Add tests to `tests/rules/firestore-rules.test.mjs` and run `npm run test:rules`.
-- **Proof:** Read in `firestore.rules`.
-- **Worker note:** `firestore.rules` (`validUserDoc` on update, `validSettings` type/size caps, `formatVersion` and `updatedAt` checks in `validMeta`). Verified 10/10 with `npm run test:rules` (including new checks in `tests/rules/firestore-rules.test.mjs`).
-- **Reviewer note:** Verified 2026-12-24: `npm run test:rules` passed 10/10 including user update allowlist, `meta` checks, and `settings` size caps.
+- [ ] Verified
+- **Where:** `src/core/import-export.js:98` (LastPass), `src/core/import-export.js:141-149` (`readTotp`), `src/extension/ui/views-vault.js:829`
+- **Problem:** The new warning appears only when a link cannot be read. A key that is readable but useless is saved as it is: a Steam key (`steam://...`), a key with dashes, one with wrong letters, or one under 16 characters. LastPass values skip `readTotp`, so a whole `otpauth://` link is saved as the key. The login then shows no code, and it cannot be edited any more, because the form refuses the key.
+- **Example:** The user moves from Bitwarden with a Steam login. OKey says "Imported 40 items". There is no code for Steam. When they change the notes of that login, OKey says "That secret is not valid Base32".
+- **Fix:** Check the key with `isValidTotpSecret` in `readTotp`, and mark it `lostTotp` when it fails. Take dashes out first, because `ABCD-EFGH` is a normal way to write a key. Use `readTotp` for LastPass. Put the unusable text in the notes, so nothing is lost. Count only rows that were imported, and show the warning also when no row was.
+- **Verify with:** Test each of the five values above through Bitwarden, LastPass and OKey CSV. Then open and save the login in the form.
+- **Proof:** Ran it in Node: `steam://ABCDEFGH`, `JBSW-Y3DP-EHPK-3PXP`, `notakey!` and `JBSWY3DP` were all saved with `lostTotp` not set and no code shown. LastPass saved the whole link.
+- **Worker note:** `src/core/import-export.js` (`withTotp`), `src/core/totp.js`, `views-vault.js`. Tests: `tests/import-2fa-keys.test.js`, `tests/review-screens.test.js`.
+- **Reviewer note:**
 
-### N29. `tryPin()` does not serialize concurrent calls and misses the pre-wiped `fails >= 30` error
+### N4. A saved 2FA code without a password blocks "Save this login"
 
 - [x] Marked as complete
-- [x] Verified
-- **Where:** `src/ui/pin-gate.js:27-46`, `src/core/vault.js:194-196`
-- **Problem:** `tryPin()` reads `PIN_UI_FAILURES` before `await unlock(pin)` (which takes ~0.5 to 1 s for Argon2id) with no lock, so two overlapping calls read and write the same failure count. Also, when `vault.unlock()` hits `fails >= MAX_FAILED_UNLOCKS` on line 194, it throws a plain `Error` with no `code`, so `tryPin()` skips the `erased` handling.
-- **Fix:** Chain calls inside `tryPin()` through a promise queue (like `unlock-gate.js`), and throw `new DecryptionError(..., 'DECRYPTION_FAILED')` (or add a dedicated error code) on `vault.js:194` so `tryPin()` treats it cleanly.
-- **Verify with:** Test: two concurrent wrong `tryPin()` calls yield counts 1 and 2 (not 1 and 1); calling `tryPin()` when `FAILED_UNLOCK_ATTEMPTS === 30` sets `e.erased === true`.
-- **Proof:** Read in the code.
-- **Worker note:** `src/ui/pin-gate.js` (serializes `tryPin` via `pinQueue`) and `src/core/vault.js` (throws `DecryptionError` when `fails >= MAX_FAILED_UNLOCKS`). Tests "N9 & N29" and "N29" in `tests/review-2026-12-24-rest.test.js`.
-- **Reviewer note:** Verified 2026-12-24: `rest.test.js` confirmed concurrent wrong `tryPin()` calls serialize to counts 1 and 2 and `fails >= 30` throws `DECRYPTION_FAILED`.
+- [ ] Verified
+- **Where:** `src/core/vault.js:624-637` (`_checkDuplicateCredential`), `src/extension/background/service-worker.js:541-551`, `src/pwa/views-autofill.js:142`
+- **Problem:** The save offer looks for a login of the type `password`. A 2FA-only entry with the same website and user name is not found, so OKey offers to save a new login. The vault then refuses it, because its own check looks at every type. The Android save screen uses the same two steps.
+- **Example:** The user has a 2FA-only entry for `github.com` and `me@x.com`. They sign in on GitHub and press Save. OKey says "Could not save: A credential with this domain and username already exists". It says that at every sign-in.
+- **Fix:** When the only match is a 2FA-only entry, put the password into that entry and make it a normal login. The offer should then say Update.
+- **Verify with:** Add a case to `tests/save-offer.test.js` with a 2FA-only entry, and one to `tests/autofill-picker.test.js`. The result is one login with password and code.
+- **Proof:** Ran it in Node: `added: 0`, with that message.
+- **Worker note:** `src/extension/background/credentials.js` (`savedLoginFor`, `updatePassword`), used by the worker and the Android screen. Tests: `tests/save-offer.test.js`, `tests/autofill-picker.test.js`.
+- **Reviewer note:**
+
+### N5. A typed login with no readable user name replaces another account's password
+
+- [x] Marked as complete
+- [ ] Verified
+- **Where:** `src/extension/background/credentials.js:60-66` (`savedLoginFor`), `src/extension/content/content.js` (`showSaveOffer`), `src/pwa/views-autofill.js:126-132`
+- **Problem:** When OKey cannot find the user name on the page, and one login is saved for the site, it offers to update that login. This is right on a "change password" page. On a sign-in page it can be another account. The offer names only the website, so the user cannot see which account will change.
+- **Example:** One login, `alice`, is saved for a shop. A second person signs in as `bob` on a page whose name box OKey does not know. The offer says "Update the saved password for shop.com?". After Update, `alice` has the password of `bob`. The old one is in the history.
+- **Fix:** Tell the two pages apart: a change page has a new password box or two password boxes. On a plain sign-in page without a name, offer a new login instead. The page can read the offer, so do not show the saved name there. Say "your only saved login" in the text.
+- **Verify with:** Two tests in `tests/save-offer.test.js`: a sign-in page without a name must not update, and a change page still must.
+- **Proof:** Ran `savedLoginFor` in Node with an empty name: it returned `alice`. The text of the offer was read in the code.
+- **Worker note:** `credentials.js`, `content.js` (`changing`), `generated-draft.js`. The Android screen puts the name of the only saved login into the box, so the user sees whose password changes. Tests: `tests/save-offer.test.js`, `tests/autofill-picker.test.js`, `tests/local/extension.test.mjs`.
+- **Reviewer note:**
+
+### N6. Site icons can load from almost no website
+
+- [x] Marked as complete
+- [ ] Verified
+- **Where:** `src/core/favicons.js:107`, `src/extension/manifest.json` (no `host_permissions`)
+- **Problem:** The worker loads the icon with `fetch` from the address of the website. An extension may read an answer from another website only with a host permission, or when that website allows everybody. The manifest has none, and most sites do not send that header for icons. The error is caught without a word, so the switch is on and nothing happens. `docs/privacy.md` describes the feature as working.
+- **Example:** The user turns on Site icons and visits ten saved sites. The list still shows letters for all or nearly all of them.
+- **Fix:** Chrome has an own store of icons for extensions: the `favicon` permission and the `_favicon/` address. It needs no request to the website. Check first if it adds a warning at install. If it does not fit, remove the switch.
+- **Verify with:** Browser: B3. In Node only the fake `fetch` can be tested, and that is why the tests pass.
+- **Proof:** Read in the code and in [Chrome's page about network requests](https://developer.chrome.com/docs/extensions/develop/concepts/network-requests). Not tried in a browser.
+- **Worker note:** `src/core/favicons.js`, `src/extension/manifest.json` (`favicon`). Tried in a test browser: Chrome gives the icon without a content type, and the permission adds no warning at install (`chrome.management.getPermissionWarningsByManifest`). Tests: `tests/favicons.test.js`, `tests/local/extension.test.mjs`. The sentence in `docs/privacy.md` and a line for the new permission in the store text wait for Krishna.
+- **Reviewer note:**
+
+### N7. A typo in the first PIN of a new vault leaves no way back
+
+- [x] Marked as complete
+- [ ] Verified
+- **Where:** `src/extension/ui/views-auth.js:336-353` (`pinStep`)
+- **Problem:** The second screen asks for the same PIN again. If the typo was in the first one, the user cannot know what they typed, so no answer can match. The screen has one button, Create vault, and no Back.
+- **Example:** The user wants 1234 and types 1243 on the first screen. On the second screen 1234 fails for ever with "PINs do not match". In the web app only a page reload helps.
+- **Fix:** Add a Back button to the second screen, or go back to the first screen after a mismatch. Do the same in Change PIN (`views-vault.js:1449`), where the user must close the dialog.
+- **Verify with:** UI test: a wrong first PIN, a mismatch, Back, then the right PIN twice makes the vault.
+- **Proof:** Ran the real screen in the fake DOM: after the mismatch the only button was `Create vault`.
+- **Worker note:** "Choose another PIN" in `views-auth.js` and `views-vault.js`. Test: `tests/review-screens.test.js`.
+- **Reviewer note:**
+
+### N8. SECURITY.md still says that website and folder are not encrypted
+
+- [x] Marked as complete
+- [ ] Verified
+- **Where:** `SECURITY.md:23`, `SECURITY.md:60`, against `SECURITY.md:38`
+- **Problem:** The website and the folder are encrypted since 2026-12-31. Line 38 says so. Lines 23 and 60 still list both as open data in the cloud. A security text that contradicts itself is not trusted. It also does not say that old copies stay open in the cloud until one updated device has synced.
+- **Example:** A reader checks what the cloud can see, reads line 60, and believes that their list of websites is visible.
+- **Fix:** Take `domain` and `folder` out of line 23. Replace line 60 with the real limit: entries of an older version stay open until an updated device syncs them.
+- **Verify with:** Search `SECURITY.md` for `domain` and compare each line with `META_KEYS` in `src/core/vault.js`.
+- **Proof:** Read both files.
+- **Worker note:** `SECURITY.md`, compared with `META_KEYS`.
+- **Reviewer note:**
+
+### N9. 2FA links are read wrong in Chrome 110 to 129
+
+- [x] Marked as complete
+- [ ] Verified
+- **Where:** `src/core/totp.js:168-194` (`parseOtpAuthUri`), `src/extension/manifest.json:7` (`minimum_chrome_version` 110)
+- **Problem:** Before version 130 Chrome did not split addresses such as `otpauth://totp/GitHub:me` into host and path. The host is empty there, and the path starts with `//totp/`. OKey allows Chrome 110 and newer. The new `hotp` check reads the host, so it lets such a link pass, and the site name gets a wrong start.
+- **Example:** In Chrome 120 the user scans a QR code. The site name becomes `/totp/GitHub`. A counter code is accepted and shows wrong codes.
+- **Fix:** Read the kind and the label from the text with a pattern, not from `url.hostname`. `parseDeepLink` in `src/pwa/lib/native-bridge.js` handles both forms already. Or raise the minimum version to 130. An old Android WebView has the same problem.
+- **Verify with:** Test with a stand-in for `URL` that gives an empty host, as old Chrome does.
+- **Proof:** Simulated in Node with such a stand-in: issuer `/totp/GitHub`, and the `hotp` link accepted. The version comes from [the Chrome team's notice](https://groups.google.com/a/chromium.org/g/blink-dev/c/svzicLXbKjw) and [a Chrome 130 bug report](https://issues.chromium.org/373928202). No old Chrome was started.
+- **Worker note:** `src/core/totp.js` (`parseOtpAuthUri`) reads the text itself. Test: `tests/import-2fa-keys.test.js` with a stand-in for `URL`.
+- **Reviewer note:**
+
+### N10. A Bitwarden import keeps only the first website of a login
+
+- [x] Marked as complete
+- [ ] Verified
+- **Where:** `src/core/import-export.js:322`
+- **Problem:** A Bitwarden login can have several addresses. OKey takes the first and drops the others without a word. Then it does not fill on those sites. The old passwords in the file are dropped too.
+- **Example:** One company login is saved in Bitwarden for `a.com` and `b.com`. After the import OKey offers nothing on `b.com`.
+- **Fix:** Put the other websites into `matchPatterns` (`b.com/*`), which the matcher already understands. Bring over `passwordHistory` as well. If something does not fit, say it after the import.
+- **Verify with:** Test: a login with two addresses is found by `matchDomain` for both.
+- **Proof:** Ran it in Node: the result had `a.com` and no trace of `b.com`.
+- **Worker note:** `src/core/import-export.js` (`bitwardenSites`). What does not fit goes to the notes. Test: `tests/import-2fa-keys.test.js`.
+- **Reviewer note:**
 
 ---
 
 ## Worth mentioning
 
-### S1. `base64ToBytes()` accepts embedded `=` padding and returns trailing zero bytes
-
-- [x] Marked as complete
-- [x] Verified
-- **Where:** `src/core/encoding.js:51-67`
-- **Problem:** When `=` appears in the middle of a string, `base64ToBytes()` hits `break` and returns an array padded with zeros instead of throwing.
-- **Fix:** Throw `new Error('Invalid Base64 padding')` when `=` appears before the trailing padding positions.
-- **Proof:** Ran it in Node: `base64ToBytes('ab=cd')` returned `[ 105, 0, 0 ]`.
-- **Worker note:** `src/core/encoding.js` (`base64ToBytes` rejects non-trailing `=`). Test "S1, S2, S3, S11, S13, S14" in `tests/review-2026-12-24-rest.test.js`.
-- **Reviewer note:** Verified 2026-12-24: `rest.test.js` and extra Node checks rejected `ab=cd`, `ab=c=`, `a===`, and `=abc`.
-
-### S2. `importOkeyBackup()` accepts backup version `0` and negative integers
-
-- [x] Marked as complete
-- [x] Verified
-- **Where:** `src/core/import-export.js:353-365`
-- **Problem:** Line 353 checks `!Number.isInteger(data.version) || data.version > BACKUP_VERSION`, which lets `0` or `-1` pass.
-- **Fix:** Require `data.version >= 1`.
-- **Proof:** Ran it in Node: `version: 0` was accepted and returned `0`.
-- **Worker note:** `src/core/import-export.js` (`importOkeyBackup` rejects `version < 1`). Test "S1, S2, S3, S11, S13, S14" in `tests/review-2026-12-24-rest.test.js`.
-- **Reviewer note:** Verified 2026-12-24: `rest.test.js` passed (`version: 0` rejected).
-
-### S3. `tombstone()` keeps `siteName`, `nickname`, `domain`, `folder`, and `matchPatterns` for 30 days
-
-- [x] Marked as complete
-- [x] Verified
-- **Where:** `src/core/vault.js:1056-1060`
-- **Problem:** Deleted records wipe secrets, but leave site names, nicknames, domains, folders, and match patterns intact until pruned after 30 days.
-- **Fix:** Clear `siteName`, `nickname`, `folder`, and `matchPatterns` in `tombstone()` (and decide whether `domain` should also be cleared).
-- **Proof:** Ran it in Node: tombstone kept `SecretSite`, `MyBank`, `bank.com`, `Finance`, and `['bank.com/secret/*']`.
-- **Worker note:** `src/core/vault.js` (`tombstone` clears `siteName`, `nickname`, `domain`, `folder`, and `matchPatterns`). Test "S1, S2, S3, S11, S13, S14" in `tests/review-2026-12-24-rest.test.js`.
-- **Reviewer note:** Verified 2026-12-24: `rest.test.js` passed (`tombstone` clears `siteName`, `nickname`, `domain`, `folder`, `matchPatterns`).
-
-### S4. `Vault.unlock()` increments `FAILED_UNLOCK_ATTEMPTS` without a lock and keeps `_deviceIdCache` on wipe
-
-- [x] Marked as complete
-- [x] Verified
-- **Where:** `src/core/vault.js:192-215`
-- **Problem:** Two tabs running `unlock()` at the same time can read the same `fails` count and lose one increment. On wipe (line 210), `this._deviceIdCache` stays in RAM.
-- **Fix:** Guard the read-increment-write under `navigator.locks` when available, and clear `this._deviceIdCache = null` when wiping.
-- **Proof:** Read in the code.
-- **Worker note:** `src/core/vault.js` (`unlock` guards fail-count check/update under `navigator.locks` `'okey-unlock-attempts'` and resets `this._deviceIdCache = null` on wipe). Covered by `tests/vault.test.js`.
-- **Reviewer note:** Verified 2026-12-24: code check confirms `navigator.locks` wraps `unlock` fail-count update and `_deviceIdCache = null` on wipe.
-
-### S5. `_persistOrUndo()` restores an entire entry snapshot and can undo a concurrent edit
-
-- [x] Marked as complete
-- [x] Verified
-- **Where:** `src/core/vault.js:927-934`
-- **Problem:** If save A fails after save B already updated the same entry in RAM, `Object.assign(e, before.get(e.id))` rolls back save B's in-memory fields too.
-- **Fix:** Restore `before` only for entries whose current `version` still matches the version save A wrote.
-- **Proof:** Read in the code.
-- **Worker note:** `src/core/vault.js` (`_persistOrUndo` records written versions and only rolls back entries whose version still matches). Covered by `tests/vault.test.js`.
-- **Reviewer note:** Verified 2026-12-24: code check confirms `_persistOrUndo` checks written `version` before restoring snapshots.
-
-### S6. Content script attaches one document-wide `MutationObserver` per badged input
-
-- [x] Marked as complete
-- [x] Verified
-- **Where:** `src/extension/content/content.js:295-311`
-- **Problem:** Every badged `<input>` registers its own `MutationObserver` with `{ childList: true, subtree: true }` on `document` (and each ancestor root). On heavy SPAs, every DOM update runs the callback once per input.
-- **Fix:** Reuse the single `mo` observer (or one shared removal map per root) to disconnect removed inputs.
-- **Proof:** Read in the code.
-- **Worker note:** `src/extension/content/content.js` (`sharedRemovalObserver` + `removalCleanups` map, observing each root once). Built and verified via `npm run build`.
-- **Reviewer note:** Verified 2026-12-24: code check confirms one `sharedRemovalObserver` per root with `removalCleanups` map; extension built and passed live tests.
-
-### S7. TOTP-only fill skips auto-submit and `rememberGenerated()` misses shadow DOM usernames
-
-- [x] Marked as complete
-- [x] Verified
-- **Where:** `src/extension/content/content.js:354,698`
-- **Problem:** `fillAndRememberCredential()` returns without calling `submitOnce(anchorEl, 'code')` when only a TOTP box was filled, unlike `startAutofillPolling()`. `rememberGenerated()` calls `querySelectorAll('input')` instead of `deepQueryAll()`, so usernames inside open shadow roots are skipped.
-- **Fix:** Decide whether TOTP-only click-fills should submit `'code'`, and switch `rememberGenerated()` to `deepQueryAll(form || document, 'input')`.
-- **Proof:** Read in the code.
-- **Worker note:** `src/extension/content/content.js` (`rememberGenerated` now uses `deepQueryAll`; TOTP-only click-fill left without auto-submit so a stray click on a 2FA item does not submit prematurely).
-- **Reviewer note:** Verified 2026-12-24: code check confirms `rememberGenerated` uses `deepQueryAll`; shadow DOM test passed.
-
-### S8. Missing accessible labels on unlock, auth, and dropdown controls
-
-- [x] Marked as complete
-- [x] Verified
-- **Where:** `src/extension/unlock/unlock.html:55`, `src/extension/ui/views-auth.js:103-104,161,526`, `src/ui/kit.js:319-360`
-- **Problem:** `#pin` in `unlock.html`, the email and password inputs in `renderWelcome()`, and the recovery-word textareas in `renderRestore()` and `renderRecover()` have no `<label>` or `aria-label`. `dropdown()` lacks `aria-haspopup="listbox"`, `aria-expanded`, and arrow-key navigation.
-- **Fix:** Add `aria-label` to each input/textarea above, and add `aria-haspopup`, `aria-expanded`, and Up/Down key handling to `dropdown()`.
-- **Proof:** Read in the code.
-- **Worker note:** `src/extension/unlock/unlock.html`, `src/extension/ui/views-auth.js` (`aria-label` added), and `src/ui/kit.js` (`aria-haspopup`, `aria-expanded`, ArrowUp/ArrowDown in `dropdown`). Test "S8, S15, S16" in `tests/review-2026-12-24-rest.test.js`.
-- **Reviewer note:** Verified 2026-12-24: live Chromium confirmed `aria-label` on Welcome email/password and `unlock.html` `#pin`, plus `dropdown()` ARIA and ArrowUp/ArrowDown/Escape.
-
-### S9. Hidden custom fields cannot be revealed or toggled while editing
-
-- [x] Marked as complete
-- [x] Verified
-- **Where:** `src/extension/ui/views-vault.js:867-872` (`customRow`)
-- **Problem:** A field imported with `hidden: true` renders as `type="password"` in the edit form with no eye button, so the user cannot verify what they are editing.
-- **Fix:** Add a show/hide eye button to hidden rows in `customRow()`.
-- **Proof:** Read in the code.
-- **Worker note:** `src/extension/ui/views-vault.js` (`customRow` adds Show/Hide eye toggle for hidden custom fields). Verified by `npm test` and `npm run build`.
-- **Reviewer note:** Verified 2026-12-24: Node proof confirmed hidden `customRow` renders `Show value` eye button toggling password/text.
-
-### S10. Minor PIN dialog and recovery polish
-
-- [x] Marked as complete
-- [x] Verified
-- **Where:** `src/extension/ui/views-vault.js:1440,1503`, `src/extension/ui/views-auth.js:531`
-- **Problem:** `openRekeyModal()` creates `pinInput({ autoFocus: true })` with `autoSubmit: true` and no `onSubmit`. `renderChangePin()` does not reset `cur` after a wrong PIN. `renderRecover()` calls `recoverWithMnemonic()` then `changeMasterPassword()`, leaving the vault unlocked with the old forgotten PIN if the second call fails to persist.
-- **Fix:** Pass `autoSubmit: false, onSubmit: () => btn.click()` in `openRekeyModal()`, call `cur.reset()` on error in `renderChangePin()`, and call `ctx.vault.lock()` (or warn clearly) if `changeMasterPassword()` fails in `renderRecover()`.
-- **Proof:** Read in the code.
-- **Worker note:** `src/extension/ui/views-vault.js` (`openRekeyModal` passes `autoSubmit: false, onSubmit`; `renderChangePin` resets `cur` on error) and `src/extension/ui/views-auth.js` (`renderRecover` locks vault if `changeMasterPassword` fails).
-- **Reviewer note:** Verified 2026-12-24: live Chromium confirmed Change PIN resets `cur` on wrong PIN; code check confirmed `openRekeyModal` and `renderRecover` lock on failure.
-
-### S11. `formatTimeAgo()` returns `'Invalid Date'` for malformed strings
-
-- [x] Marked as complete
-- [x] Verified
-- **Where:** `src/core/util.js:28-38`
-- **Problem:** When `isoString` fails to parse, `diff` and `m` are `NaN`, every `<` branch is skipped, and `toLocaleDateString()` returns `'Invalid Date'`.
-- **Fix:** Return `'Never'` (or `''`) when `!Number.isFinite(diff)`.
-- **Proof:** Ran it in Node: `formatTimeAgo('not-a-date')` returned `'Invalid Date'`.
-- **Worker note:** `src/core/util.js` (`formatTimeAgo` returns `'Never'` when `!Number.isFinite(diff)`). Test "S1, S2, S3, S11, S13, S14" in `tests/review-2026-12-24-rest.test.js`.
-- **Reviewer note:** Verified 2026-12-24: `rest.test.js` passed (`formatTimeAgo("not-a-date")` returns `Never`).
-
-### S12. `globToRegExp()` comment contradicts its regex
-
-- [x] Marked as complete
-- [x] Verified
-- **Where:** `src/core/domain-matcher.js:103-112`
-- **Problem:** The comment claims `*` matches within a path segment and not `/`, while the code replaces `*` with `.*`.
-- **Fix:** Either update the comment to match `.*`, or replace mid-path `*` with `[^/]*`.
-- **Proof:** Read in the code.
-- **Worker note:** `src/core/domain-matcher.js` (updated `globToRegExp` comment to match `.*` behavior).
-- **Reviewer note:** Verified 2026-12-24: comment in `src/core/domain-matcher.js` now matches `.*`.
-
-### S13. `scanOtpQr()` does not close decoded `ImageBitmap` objects
-
-- [x] Marked as complete
-- [x] Verified
-- **Where:** `src/core/qr-scan.js:35`
-- **Problem:** The `ImageBitmap` created by `decodeBlob(source)` for `BarcodeDetector` is never closed after `detect()`, unlike `readQr()` in `src/pwa/lib/qr-reader.js:28`.
-- **Fix:** Store the decoded bitmap in a variable and call `bitmap?.close?.()` in a `finally` block.
-- **Proof:** Read in the code.
-- **Worker note:** `src/core/qr-scan.js` (`bitmap?.close?.()` in `finally`). Test "S1, S2, S3, S11, S13, S14" in `tests/review-2026-12-24-rest.test.js`.
-- **Reviewer note:** Verified 2026-12-24: `rest.test.js` confirmed `bitmap.close()` runs in `finally`.
-
-### S14. `base32Decode('')` returns an empty key instead of a `ValidationError`
-
-- [x] Marked as complete
-- [x] Verified
-- **Where:** `src/core/totp.js:18-32`
-- **Problem:** Calling `generateTOTP('')` passes `new Uint8Array(0)` to Web Crypto `importKey`, throwing a cryptic `Zero-length key is not supported` error.
-- **Fix:** Throw `new ValidationError('TOTP secret is empty')` when `cleaned.length === 0`.
-- **Proof:** Read in the code.
-- **Worker note:** `src/core/totp.js` (`base32Decode` throws `ValidationError` on empty input). Test "S1, S2, S3, S11, S13, S14" in `tests/review-2026-12-24-rest.test.js`.
-- **Reviewer note:** Verified 2026-12-24: `rest.test.js` passed (`base32Decode("")` throws `ValidationError`).
-
-### S15. `recoveryReveal()` Enter key does nothing and two lines are duplicated
-
-- [x] Marked as complete
-- [x] Verified
-- **Where:** `src/ui/recovery-ui.js:40,52-59`
-- **Problem:** The confirm button has `type: 'submit'`, but there is no `<form>` wrapper, so pressing Enter in the 3-word check inputs does nothing. Lines 58-59 repeat `copyBtn.disabled = true; saveBtn.disabled = true;` right after setting `disabled: true` on lines 52 and 54.
-- **Fix:** Bind Enter on `answers` to trigger `confirm.click()` (or wrap in a `<form>`), and remove the duplicate lines 58-59.
-- **Proof:** Read in the code.
-- **Worker note:** `src/ui/recovery-ui.js` (Enter key submits when enabled; removed duplicate `.disabled = true` lines) and `tests/helpers.js` (added `disabled` getter/setter on fake DOM `El`).
-- **Reviewer note:** Verified 2026-12-24: live Chromium recovery check AND Node proof confirmed Enter submits when all 3 words match; duplicate `.disabled = true` lines removed.
-
-### S16. `IndexedDbAdapter` races initial `openDb()` calls and ignores `onversionchange`
-
-- [x] Marked as complete
-- [x] Verified
-- **Where:** `src/pwa/lib/idb-adapter.js:41-44`
-- **Problem:** Two concurrent first calls both enter `if (!this._db)` and call `openDb()`. Without `onversionchange`, an open tab can block a future database schema upgrade in another tab.
-- **Fix:** Cache the `openDb()` promise (`this._opening ||= openDb()`) and set `db.onversionchange = () => { db.close(); this._db = null; }`.
-- **Proof:** Read in the code.
-- **Worker note:** `src/pwa/lib/idb-adapter.js` (caches `_opening` promise and closes on `onversionchange`). Guard checked in `tests/review-2026-12-24-rest.test.js`.
-- **Reviewer note:** Verified 2026-12-24: Node proof confirmed 3 concurrent first calls share one `openDb()` call and `onversionchange` closes and clears `_db`.
-
-### S17. Unused code and minor cleanup (see table below)
+### S1. A second message takes the focus from the Undo button
 
 - [x] Marked as complete
 - [ ] Verified
-- **Where:** `build.mjs:14`, `src/core/i18n.js:12-34`, `src/extension/content/submit-button.js:58`, `src/extension/picker/picker.js:16-17`, `src/extension/ui/views-vault.js:1463`
-- **Problem:** See the cleanup table at the bottom of this file.
-- **Fix:** Remove the unused `readdir` import in `build.mjs`. Reuse `const list = entries()` in `openExport()`. Ask Krishna whether to delete the four unused locale functions in `src/core/i18n.js`. Consider reusing `isReallyVisible` in `submit-button.js:58` and tightening `parentTarget` fallback in `picker.js:16-17`.
-- **Proof:** Searched `src/` and `tests/` by name.
-- **Worker note:** Done 2026-12-25. Krishna decided on row 4: the four locale functions are deleted, `t()` stays. Rows 1, 2, 3 and 5 were done before. The two "consider" points are not done.
-- **Reviewer note:** Rows 1, 2, 3, and 5 confirmed clean (`git grep readdir build.mjs` empty, `FAVICON_CACHE` only in `constants.js`). Left unchecked waiting for Krishna on row 4 (`src/core/i18n.js`).
+- **Where:** `src/ui/kit.js:100` (`toast`)
+- **Problem:** When another message comes, the box with Undo is taken out of the page and put back. A browser then drops the keyboard focus and plays the entrance again.
+- **Example:** The user deletes a login, presses Tab to reach Undo, and another message shows. Enter does nothing.
+- **Fix:** Remove only the old plain message and add the new one. Leave the Undo message where it is.
+- **Verify with:** UI test: the Undo element is never removed while a plain message comes and goes.
+- **Proof:** Read in the code.
+- **Worker note:** `src/ui/kit.js`. Tests: `tests/review-screens.test.js`, and the real focus in `tests/local/web-more.test.mjs`.
+- **Reviewer note:**
 
-### S18. Chrome Web Store may refuse the `key` line in `manifest.json` (from old S13)
+### S2. The Diagnostics switch can show the wrong state
+
+- [x] Marked as complete
+- [ ] Verified
+- **Where:** `src/extension/ui/views-diagnostics.js:20-27`
+- **Problem:** All other switches go back and say why when the save fails. This one does not catch the error.
+- **Example:** The disk is full. The switch turns on, nothing is saved, and no message shows.
+- **Fix:** Use the same `catch` as the switches in `views-vault.js`.
+- **Verify with:** UI test with a storage that refuses to save.
+- **Proof:** Read in the code.
+- **Worker note:** The cause was in `src/ui/app-core.js`: a setting stayed changed in memory when the save failed. `storeSettings` takes it back, for every switch. Test: `tests/review-screens.test.js`.
+- **Reviewer note:**
+
+### S3. Unused texts and constants
+
+- [x] Marked as complete
+- [ ] Verified
+- **Where:** See the cleanup table
+- **Problem:** 14 texts in `src/core/locales/en.js` and one constant have no reader.
+- **Example:** A person changes the text `settings.security` and nothing changes on the screen.
+- **Fix:** Remove what the cleanup table lists as safe.
+- **Verify with:** `npm test` and `npm run typecheck` after the removal.
+- **Proof:** Searched by name in `src/` and `tests/`.
+- **Worker note:** All three rows are removed. No text has a placeholder now, so `t()` lost that part.
+- **Reviewer note:**
+
+### S4. Notes for the next developer that are not true any more
+
+- [x] Marked as complete
+- [ ] Verified
+- **Where:** `docs/architecture.md:73`, `HANDOFF.md:18-32,89,156`, `BACKLOG.md:102,122`
+- **Problem:** Architecture says that sign-out clears the session key, but the vault stays open after a sign-out. HANDOFF line 89 says that a tag makes a release with the zip, while the workflow stops on purpose. HANDOFF line 156 says that no finding is verified. Its table shows the numbers of 2026-12-25 under a text about 2026-12-31. BACKLOG says 761 tests, there are 766. Links to numbers such as N25 or B9 in `review.md` now belong to `docs/archive/review-2026-12-24-second.md`.
+- **Example:** The next developer pushes a tag and waits for a release that cannot come.
+- **Fix:** Correct these lines and point the old numbers to the archive.
+- **Verify with:** Read each line again next to the code.
+- **Proof:** Read the files, and counted the tests.
+- **Worker note:** All lines corrected, in `HANDOFF.md`, `BACKLOG.md` and `docs/architecture.md`.
+- **Reviewer note:**
+
+### S5. The store text says that OKey fills only after a click
+
+- [ ] Marked as complete
+- [ ] Verified
+- **Where:** `docs/chrome-web-store.md:12-13,23`
+- **Problem:** With "Fill single match" on, OKey fills when the page opens. The switch is off by default, but the store compares this text with what the extension does. This text is for customers, so Krishna decides.
+- **Example:** A store reviewer turns the switch on and sees a fill without a click.
+- **Fix:** Ask Krishna to approve one more sentence, for example: "An option, off by default, fills a single exact match when the page opens."
+- **Verify with:** Compare the text with `DEFAULT_SETTINGS`.
+- **Proof:** Read the text and `triggerSingleMatchAutofill` in `content.js`.
+- **Worker note:** Waits for Krishna. The sentence above is proposed to him.
+- **Reviewer note:**
+
+### S6. The store may refuse the `key` line in the manifest (old S18)
 
 - [ ] Marked as complete
 - [ ] Verified
 - **Where:** `src/extension/manifest.json:8`, `scripts/package-extension.mjs`
-- **Problem:** A first Web Store upload may reject a static `key` field. Removing it changes the extension ID, which Google sign-in redirect URIs depend on.
-- **Fix:** Verify at the first upload. If refused, strip `key` only inside `scripts/package-extension.mjs` and update the OAuth redirect URI.
-- **Proof:** Not proven until first upload.
-- **Worker note:** Left unchecked until first Chrome Web Store upload.
-- **Reviewer note:** Left unchecked until first Chrome Web Store upload.
+- **Problem:** This shows only at the first upload. Without the line the extension gets another id, and Google sign-in depends on that id.
+- **Example:** The upload fails with a message about the `key` field.
+- **Fix:** If it is refused, take the line out only in the packaging script and add the new id to the Google sign-in address.
+- **Verify with:** The first upload.
+- **Proof:** Not proven. It waits for Krishna.
+- **Worker note:** Waits for the first upload.
+- **Reviewer note:**
 
-### S19. Stale documentation and unresolved legal placeholders
+### S7. Owner details are still missing in the legal texts (old S19)
 
 - [ ] Marked as complete
 - [ ] Verified
-- **Where:** `HANDOFF.md:9,196`, `BACKLOG.md:155,187`, `docs/architecture.md:107,111,133`, `SECURITY.md:10`, `docs/privacy.md:3-4,44`, `docs/terms.md:3-4,29`
-- **Problem:** `HANDOFF.md:9` still says `a8b6594` is the latest commit and uncommitted work is pending (HEAD is `4ac9b80`). `HANDOFF.md:196` says only `assets/okey-orb.svg` remains, although `assets/okey-app.svg` exists. `BACKLOG.md:155` describes the old single-parent `split-otp` rule and line 187 mentions `gradle-8.14.3` (versus Gradle 9.8.2 in `HANDOFF.md:27`). `docs/architecture.md:107,111,133` omits `users/{uid}/devices/{deviceId}` from §6, lists `kdfParams: map` instead of `kdfParamsRaw: string`, and cites `extension/popup` instead of `src/extension/ui/` and `src/ui/`. `SECURITY.md`, `docs/privacy.md`, and `docs/terms.md` still carry `[REPLACE_WITH_...]` placeholders.
-- **Fix:** Update the stale technical lines in `HANDOFF.md`, `BACKLOG.md`, and `docs/architecture.md`, and ask Krishna for the real values before replacing `[REPLACE_WITH_...]` in legal and security docs.
-- **Proof:** Read each file.
-- **Worker note:** Updated stale technical lines in `HANDOFF.md`, `BACKLOG.md`, and `docs/architecture.md`. Left unchecked waiting for Krishna's real values for `[REPLACE_WITH_...]` in `SECURITY.md`, `docs/privacy.md`, and `docs/terms.md`.
-- **Reviewer note:** Technical doc updates in `HANDOFF.md`, `BACKLOG.md`, and `docs/architecture.md` confirmed. Left unchecked waiting for Krishna on `[REPLACE_WITH_...]` in `SECURITY.md`, `docs/privacy.md`, `docs/terms.md`, and `docs/chrome-web-store.md`.
+- **Where:** `LICENSE:3`, `SECURITY.md:11`, `docs/privacy.md:3-4,48`, `docs/terms.md:3-4,29`, `docs/delete-account.md:3`
+- **Problem:** The texts hold `[REPLACE_WITH_...]`. The build leaves the pages out for that reason, and both stores ask for a public privacy page.
+- **Example:** The web app has no privacy page to link to.
+- **Fix:** Krishna gives the owner name, the start date, the security email and the address of the privacy page. Then the worker fills them in.
+- **Verify with:** `npm run build` no longer lists pages as not published.
+- **Proof:** Read the files. It waits for Krishna.
+- **Worker note:** Waits for Krishna: owner name, start date, security email, address of the privacy page.
+- **Reviewer note:**
 
 ---
 
 ## Browser checks for the personal laptop
 
-For the agent on the personal laptop. Use a throwaway vault and a throwaway account where sync is needed. B1 to B14 are carried over from [docs/archive/review-2026-12-24.md](docs/archive/review-2026-12-24.md) because no browser was used in this pass. For each item:
+Use a throwaway vault, and a throwaway account where sync is needed. Build and load the newest version first (`HANDOFF.md`). Tick the box only when the result matched. After "Result" write the date, the browser or phone, and what you saw.
 
-1. Build and load the newest version (`HANDOFF.md`, "Setup, Build, and Console Steps").
-2. Do the steps and compare with "Expected".
-3. Tick **Checked in browser** only when it matched. After "Result", write the date, the browser or phone, and what you saw.
-4. If it did not match, leave the box empty and write what happened.
-5. Write other problems under "New findings from the browser".
-
-### B1. The Sync button stops turning
-
-- [x] Checked in browser
-- **Setup:** Signed in, popup and web app.
-- **Do:** Press Sync now at the bottom.
-- **Expected:** The icon turns while it syncs and then stops. No error in the console.
-- **Result:** 2026-12-24, Chromium PWA (desktop + phone): Sync now stopped turning with no console errors.
-
-### B2. Sync after closing the popup
+### B1. Two tabs and a rekey (M1)
 
 - [ ] Checked in browser
-- **Setup:** Two devices with the same account.
-- **Do:** Add a login in the popup and close it within 2 seconds. Do not open it again. Sync the second device after 1 minute.
-- **Expected:** The login is on the second device.
-- **Result:** Not tested in this pass (needs 2-device wait/alarm after popup close).
+- **Setup:** Web app, throwaway vault with 3 logins, open and unlocked in two tabs. Do it after the fix of M1.
+- **Do:** Run Rekey in tab A and keep the new words. Look at tab B. Then try Change PIN there.
+- **Expected:** Tab B is locked, or refuses with a clear message. The PIN and the new words open all 3 logins.
+- **Result:** 2026-12-31, automatic test in Chromium (`tests/local/web-more.test.mjs`): tab B locked after the rekey, and the PIN opened all 3 logins there. The new words were not typed in.
 
-### B3. Half filled form
-
-- [x] Checked in browser
-- **Setup:** Web app in a wide window.
-- **Do:** Type in New item. Press Escape. Then browser Back. Then make the window narrower than 1000 px and wide again.
-- **Expected:** OKey asks before it throws anything away, and a new width keeps the text.
-- **Result:** 2026-12-24, Chromium PWA (1280px <-> 500px): browser Back prompted Discard/Cancel, Cancel kept text, resizing kept typed text. Note: Escape alone does not prompt on forms.
-
-### B4. Login page with a `new-password` box
-
-- [x] Checked in browser
-- **Setup:** A local page with an email box, `<input type="password" autocomplete="new-password">`, and a Sign in button.
-- **Do:** Click the lock icon in the email box.
-- **Expected:** The email is filled and Sign in is not pressed.
-- **Result:** 2026-12-24, Chromium extension: multi-token `section-login new-password` filled email only and did not submit.
-
-### B5. Generate on a change-password page
-
-- [x] Checked in browser
-- **Setup:** A local page with current, new, and confirm boxes.
-- **Do:** Click the icon in "new", then Generate password.
-- **Expected:** Current stays empty. New and confirm are the same. Pasting gives that password.
-- **Result:** 2026-12-24, Chromium extension: clicking `#nw` badge Generate kept `#cur` and hidden box empty, filled `#nw` and `#cf` equally, and copied to clipboard.
-
-### B6. Search in the page picker
-
-- [x] Checked in browser
-- **Setup:** At least 20 logins for other sites.
-- **Do:** Double-click the lock icon and search for the last one.
-- **Expected:** It is found, and it still asks before it fills.
-- **Result:** 2026-12-24, Chromium extension: search found `Other20` among 21 logins and asked before filling.
-
-### B7. Offline and back
+### B2. OKey open while another app saves a password (M2)
 
 - [ ] Checked in browser
-- **Setup:** Signed in, network off in developer tools.
-- **Do:** Set auto-lock to 30 seconds, add a login, then switch the network on. Press nothing.
-- **Expected:** It syncs by itself, auto-lock stays at 30 seconds, and the login reaches the second device.
-- **Result:** Partial 2026-12-24, Chromium PWA: offline auto-lock 30s stayed at 30s after reconnect and manual Sync now. Automatic background sync without pressing was not waited for.
+- **Setup:** Android phone or emulator, "Fill in other apps" on, OKey open and unlocked in the background.
+- **Do:** Change the password of a saved login in another app and save it with "Save to OKey?". Go back to OKey and open that login. Press the star.
+- **Expected:** The new password shows at once, and it is still there after the star.
+- **Result:**
 
-### B8. Clipboard at 10 seconds
-
-- [x] Checked in browser
-- **Setup:** The extension installed from a packed file (an unpacked one has no alarm limit).
-- **Do:** Set 10 seconds, copy a password, close the popup, and paste after 15 seconds.
-- **Expected:** The password is not pasted.
-- **Result:** 2026-12-24, Chromium extension (`extension.test.mjs`, unpacked): clipboard cleared within 11.4s after popup closed. Packed zip not tested separately.
-
-### B9. Breach check in the popup
+### B3. Site icons (N6)
 
 - [ ] Checked in browser
-- **Setup:** Extension popup, network on.
-- **Do:** Vault health, Turn on and check. Look at the console.
-- **Expected:** Results show with no CORS error. If blocked, add `https://api.pwnedpasswords.com/*` to `host_permissions`.
-- **Result:** Mocked API passed (`web.test.mjs` and `audit-pwa.mjs`). Real `api.pwnedpasswords.com` CORS check not run from this network.
+- **Setup:** Extension, Site icons on, logins saved for 10 well known sites.
+- **Do:** Visit each site, then open the popup. Look at the console of the service worker.
+- **Expected:** Write down how many icons show, and which errors the console has.
+- **Result:** 2026-12-31, automatic test in Chromium on a made-up site: its icon was stored, and a page without an icon kept its letter. Ten real sites are still open.
 
-### B10. Fingerprint unlock
+### B4. Samsung phones
 
 - [ ] Checked in browser
-- **Setup:** Web app over https, on a Mac, on Windows, and on an Android phone.
+- **Setup:** A Samsung phone with Samsung Internet, "Fill in other apps" on.
+- **Do:** Open a login page in Samsung Internet and tap the user name box.
+- **Expected:** "Fill with OKey" shows. OKey now ignores apps signed with the key of the phone. If Samsung signs its browser with that key, OKey does not show.
+- **Result:**
+
+### B5. Fingerprint on real devices (old B10)
+
+- [ ] Checked in browser
+- **Setup:** Web app over https on a Mac, on Windows, and on an Android phone.
 - **Do:** Turn it on, lock, and unlock with finger or face.
 - **Expected:** It works, or shows the right message for that device. Note each device.
-- **Result:** Virtual WebAuthn passed (`web.test.mjs`) and Android 17 emulator fingerprint passed (`android.test.mjs`). Real Mac/Windows/Android hardware still needed.
+- **Result:**
 
-### B11. Keyboard and screen reader
+### B6. Screen reader (old B11)
 
 - [ ] Checked in browser
-- **Setup:** Settings, edit form, picker, and unlock iframe with VoiceOver or TalkBack.
+- **Setup:** Settings, the edit form, the picker and the unlock window with VoiceOver or TalkBack.
 - **Do:** Go through every switch and box with Tab.
-- **Expected:** Each control announces its name and shows visible focus.
-- **Result:** Keyboard/ARIA partially checked (dropdown arrows, dialog focus trap, `unlock.html` and Welcome labels passed). Real VoiceOver/TalkBack not run; see R5, R6, and R14.
-
-### B12. Two tabs save together
-
-- [x] Checked in browser
-- **Setup:** Two web app tabs with the same vault.
-- **Do:** Save one new login in each at almost the same moment. Close both and open one.
-- **Expected:** Both logins are there.
-- **Result:** 2026-12-24, Chromium PWA: two tabs saved concurrently and both logins remained after reopening.
-
-### B13. A switch reaches an open page
-
-- [x] Checked in browser
-- **Setup:** A login page is open and "Fill single match" is on.
-- **Do:** Turn it off in the popup. Without reloading, let the page show a new login form.
-- **Expected:** Nothing is filled by itself.
-- **Result:** 2026-12-24, Chromium extension: turning Fill single match off stopped autofill on an open page without reload.
-
-### B14. Autofill in other Android apps
-
-- [x] Checked in browser
-- **Setup:** A phone with the debug app, and an app whose user name box uses visible password type.
-- **Do:** Choose Fill with OKey.
-- **Expected:** The user name goes into the user name box, never the password.
-- **Result:** 2026-12-24, Android 17 emulator (`Pixel_9_Pro`, `android.test.mjs` + `audit-android.mjs`): odd visible-password username box filled username first and password second.
-
-### B15. Resize while editing and lock with account menu open (M6, M7)
-
-- [x] Checked in browser
-- **Setup:** Web app signed in, window wider than 1000 px.
-- **Do:** Edit an existing login, change a field, shrink under 1000 px, widen past 1000 px, and shrink again. Then open the account menu and trigger auto-lock.
-- **Expected:** Only one footer shows at every width, Back returns to the item detail after Discard, and the account menu disappears on lock.
-- **Result:** 2026-12-24, Chromium PWA: resizing `1280 -> 500 -> 1280 -> 500` kept 1 footer and restored Back to detail after Discard; lock removed account menu overlay.
+- **Expected:** Each one says its name and shows the focus.
+- **Result:**
 
 ### New findings from the browser
 
 Number them R1, R2, and so on. For each one write what you did, what happened, what you expected, and the browser or phone.
 
-- **R1 [P1, PWA and APK] Detail header overflows on 30-character titles.** Where: `styles/nebula/screens.css:6-27`, `src/extension/ui/views-vault.js:534`. On 390 px PWA (`scrollWidth=478`) and 426 px Android 17 emulator (WebView zoomed out to `478x1068`), a 30-character title pushes Pin and Delete off the right edge. Fix: give the header title `flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap`. **Worker note:** Fixed in `src/ui/app-core.js` and `styles/nebula/screens.css` (`.ok-header-title` ellipsis + `min-width: 0`). Test in `tests/review-2026-12-24-browser-fixes.test.js`.
-- **R2 [P1, PWA, Extension, APK] Toasts sit too high and linger across screens and modals.** Where: `styles/nebula/components.css:387`, `src/ui/kit.js:73-94`. `bottom: calc(136px + var(--inset-bottom))` covers list/settings/generator rows in the 420x600 extension popup, sits over modals (Export, Devices, Change PIN), and survives route changes. On the Lock screen, inline error said `Wrong PIN. 28 tries left.` while the stale toast below still said `Wrong PIN. 29 tries left.`. Fix: clear active toast on `setView()`, `openModal()`, and `lockNow()`, and tighten bottom offset in the popup. **Worker note:** Fixed in `src/ui/kit.js` (`clearToast()` + `openModal()`), `src/ui/app-core.js` (`lockNow()`, `eraseLocalVault()`), `src/extension/ui/views-auth.js` (`renderLock` `say()`), `styles/nebula/components.css` (lower over modals), and `src/extension/popup/popup.css` (lower on popup screens without bottom CTA; default stays 136px for F105).
-- **R3 [P1, PWA] Desktop split header squishes account chip avatar.** Where: `styles/nebula/screens.css:27,46-67`. At `1280x800`, `.ok-acct-img` collapses into a thin vertical oval in the left pane because it lacks `flex-shrink: 0`. **Worker note:** Fixed in `styles/nebula/screens.css` (`flex-shrink: 0` on `.ok-acct-img`).
-- **R4 [P1, APK] Android Autofill picker shows "Show all logins" when all logins are already listed.** Where: `src/pwa/views-autofill.js:71`. `showAll.hidden = true` is overridden by `.nb-btn { display: inline-flex; }`. Fix: add `[hidden] { display: none !important; }` or omit the button when hidden. **Worker note:** Fixed in `styles/nebula/components.css` (`[hidden] { display: none !important; }`).
-- **R5 [P1, PWA, Extension, APK] Generator range sliders have no accessible label.** Where: `src/extension/ui/views-vault.js:955`. Both password and passphrase `<input type="range">` elements lack `aria-label` or `<label for>`. **Worker note:** Fixed in `src/extension/ui/views-vault.js` (`aria-label` updates between `Password length slider` and `Word count slider`).
-- **R6 [P1, Extension] Picker search input is unlabeled and Close button is 22 px tall.** Where: `src/extension/picker/picker.js`, `src/extension/picker/picker.css:86-94`. `#okey-picker-search` lacks `aria-label`, and Close (`46x22`) is under the WCAG 2.5.8 `24x24` minimum. **Worker note:** Fixed in `src/extension/picker/picker.js` (`aria-label="Search logins"`) and `src/extension/picker/picker.css` (`.close` min `44x28`).
-- **R7 [P1, PWA, Extension, APK] Primary button white text contrast is 4.13:1.** Where: `styles/nebula/components.css:53`, `styles/nebula/tokens.css:42,118`. Rendered `.nb-btn-primary` uses `#7c6ae8` (`4.13:1` against white, below `4.5:1` AA), while `check-contrast.mjs` checks `#6552d9` (`5.58:1`). **Worker note:** Fixed in `styles/nebula/components.css` (hover uses `--accent-strong`) and `src/extension/picker/picker.css` (`--brand: #6552d9`, `--brand-strong: #5a48c8`).
-- **R8 [P1, APK] Android landscape keeps portrait `insetTop: 52px`.** Observed on `Pixel_9_Pro` Android 17 emulator at `952x426` landscape: large wasted top gap and `padBot: 33px` leave only about 1.5 fields visible on Detail. **Worker note:** Fixed in `android/app/src/main/java/app/okey/vault/MainActivity.java` (`onConfigurationChanged` calls `requestApplyInsets()`) and `src/pwa/app.css` (compact landscape header/footer). Needs emulator rotation re-check.
-- **R9 [P2, PWA, APK] Empty password field shows a red strength segment.** Where: `src/ui/kit.js:463`, `styles/nebula/components.css:470`. New item shows 1 red segment even when Password is empty. Keep `data-level="0"` when empty. **Worker note:** Fixed in `src/ui/kit.js` (`strengthMeter().update` sets `0` when empty).
-- **R10 [P2, PWA] Invalid focused input shows clashing double border.** Where: `styles/nebula/screens.css:707`. Red `box-shadow` from `aria-invalid="true"` clashes with the purple focus border right inside it. **Worker note:** Fixed in `styles/nebula/screens.css` (single red border and focus halo).
-- **R11 [P2, Extension] Picker iframe follows OS dark mode while popup is always light.** Where: `src/extension/picker/picker.css:16-30`, `src/ui/app-core.js:61-63`, `src/core/constants.js`. `DEFAULT_SETTINGS.theme` is `"system"`, so dark-mode laptops get a dark picker beside the light Bloom popup. The `theme` setting is also unused in Settings. **Worker note:** Fixed in `src/core/constants.js` (`DEFAULT_SETTINGS.theme = 'light'`), `src/extension/content/content.js`, and `src/extension/picker/picker.js` (picker uses light Bloom theme).
-- **R12 [P2, Extension] Picker Add view has competing purple buttons and awkward discard wrap.** Where: `src/extension/picker/picker.js:187-197,250-262`. `Show` and `Generate` are solid purple next to `Save and fill`. `Discard unsaved login?` wraps `Discard` onto a second line as a purple pill instead of neutral `Keep editing` and danger `Discard`. **Worker note:** Fixed in `src/extension/picker/picker.js` and `picker.css` (`mini-soft` for Show/Generate/Keep editing, `mini-danger` for Discard, flex `.discard-bar`).
-- **R13 [P2, Extension] Unlock iframe repeats heading twice.** Where: `src/extension/unlock/unlock.html:50-53` plus the outer panel header from `content.js` (`OKEY IS LOCKED` above `OKey is locked`). **Worker note:** Fixed in `src/extension/content/content.js` (removed duplicate outer `OKey is locked` header).
-- **R14 [P2, PWA] Tour slide dots are 8x8 px.** Where: `src/extension/ui/views-auth.js:408`. Below the WCAG 2.5.8 `24x24` target size. **Worker note:** Fixed in `styles/nebula/screens.css` (`24x24` hit target around `::before` visual pill).
-- **R15 [P2, PWA, Extension, APK] Spacing and visual polish batch.** (a) Recovery screen `Hide words` touches `To be sure you saved them...` (`0px` gap). (b) Android autofill picker `Search logins...` touches the first login card (`0px` gap). (c) Detail `word-break: break-all` splits domains/emails mid-word (`example.co.u` / `k`) in `styles/nebula/screens.css:245,267`. (d) Recover screen Back arrow is centered above the title and textarea shows a raw resize handle. (e) Settings signed-in card repeats the full email twice when no display name exists (`src/extension/ui/views-vault.js:1264`). (f) TOTP ring, code, and icons squeeze list row titles (`"SuperLongSit..."` on 390 px, `"Acme ..."` on desktop split); filter tabs and picker `.list` clip without fade cues. (g) Extension 420x600 Generator pushes `Symbols` below the fold and slightly left-aligns the number input. (h) Vault health `Fair` badge uses a pinkish-red tint instead of amber. (i) Plain centered text actions (`More options`, `Scan QR image`, `Password history (1)`, `Clear counters`) lack chevron/button affordance. **Worker note:** Fixed (a) `recovery-ui.js` gap, (b) `views-autofill.js` gap, (c) `screens.css` `overflow-wrap: anywhere`, (d) `views-auth.js` left Back header + `resize: none`, (e) `views-vault.js` no duplicate email, (f) `screens.css` chip mask + tighter mobile row + `picker.css` scroll shadows, (g) compact Generator spacing and number box, (h) `views-health.js` amber `Fair` badge, (i) `ok-disclosure` chevrons and `nb-btn-glass` buttons. Needs live visual re-check.
-- **R16 [P3, Tooling] `cap sync android` requires Node >= 24.0.0.** On Node `22.23.4`, `npm run test:android` stops at `cap sync android` (`[fatal] The Capacitor CLI requires NodeJS >=24.0.0`). Document Node 24 in setup docs or pin Capacitor CLI. **Worker note:** Documented Node.js 24+ requirement in `docs/android-setup.md`.
-
 ---
 
 ## Break-it checklist
 
-Everything below was checked by reading code or running modules in Node memory. No real browser or phone was used in this pass.
+By code reading or by running modules in Node. No real browser or phone was used.
 
 | # | Check | Result | Note |
 |---|---|---|---|
-| 1 | Fast actions | failed | N15 (Settings Google button), N20 (breach check Turn off/on), N29 (`tryPin` serialization) |
-| 2 | Cancel twice | failed | N16 (`picker.js` drops unsaved Add-login edits on Escape/Cancel) |
-| 3 | Keyboard only | failed | S8 (`unlock.html`, `views-auth.js`, `dropdown()`), N16 (`picker.js`), S15 (`recoveryReveal`). Real browser: B11 |
-| 4 | Shown state vs real state | failed | M6 (duplicate footer), M7 (menu over lock screen), N25 (stale `faviconCacheBytes` and privacy policy line) |
-| 5 | Every reader of every saved key | failed | M1 (`SETTINGS_PENDING` lacks `uid`), N8 (`autoSubmitEnabled` default), N19 (`getCachedDek` missing expiry), N21 (`APP_LINKS` empty cert), N25 (`FAVICON_CACHE`) |
-| 6 | Reused components | passed | By code reading: modals and forms are created fresh per open |
-| 7 | Vault storage: loaded | passed | `npm test` 669 of 669 passed |
-| 8 | Vault storage: failed write | failed | M3 (rekey wipes biometric keys), N22 (`setup`/`restoreWithRecovery`), N23 (`pruneTombstones`/`mergeRemoteRecords`), S5 (`_persistOrUndo`) |
-| 9 | Vault storage: empty | passed | Tests plus code reading (`KEY_CHECK` added on setup/unlock; N22 notes `restoreWithRecovery` gap) |
-| 10 | Vault storage: slow, two windows | not tested | `navigator.locks` is in place; live browser check is B12. See also S4 |
-| 11 | Cloud sync: loaded | passed | Tests with fake Firestore |
-| 12 | Cloud sync: failed | failed | M1 (cross-account pending settings and stale `LAST_SYNC_AT`), N24 (`_syncMeta` >10 rotations without CAS) |
-| 13 | Cloud sync: empty account | passed | Tests |
-| 14 | Cloud sync: slow or no answer | failed | M4 (`cloud.js:106` `res.json()` hangs past timeout) |
-| 15 | Breach check: loaded, failed, empty | failed | N20 (Turn off/on mid-flight race and missing Turn off `.catch()`). Live CORS: B9 |
-| 16 | Breach check: slow | passed | `AbortController` timeout in `src/core/breach-check.js:85-93`; see also N20 |
-| 17 | Login pages: normal, two-step, split code | failed | N3 (multi-token autocomplete), N4 (`isUsernameField`), N11 (split OTP null secret) |
-| 18 | Login pages: new-password, change password | failed | N2 (`confirmBoxFor`), N3 (`section-* new-password`) |
-| 19 | Import files: odd and broken | failed | N12 (`tooLong` gaps), S1 (`base64ToBytes`), S2 (`importOkeyBackup` version 0) |
-| 20 | Android autofill and clipboard | failed | M2 (background clipboard clear), M5 (null/empty structure crash), N21 (empty `cert`) |
-| 21 | Firestore rules | failed | N28 (missing update/settings/meta checks). Emulator run not repeated in this pass |
+| 1 | Fast actions | passed | By code reading: the new buttons (Undo, Import, Save on Android) lock while they work |
+| 2 | Cancel twice | passed | By code reading: `guardLeaving` asks, and closing Rekey early changes nothing |
+| 3 | Keyboard only | failed | S1 (focus on Undo), N7 (no way back). Screen reader: B6 |
+| 4 | Shown state against real state | failed | M2 (old password shown), N6 (icons), N8 (security text), S2 (Diagnostics) |
+| 5 | Every reader of every saved key | failed | M1 (salt), N3 (`totpSecret`), N1 (`version`) |
+| 6 | Reused components | passed | By code reading: forms and dialogs are made new each time |
+| 7 | Vault storage: loaded | passed | Tests, and an old vault is converted (`tests/sealed-names.test.js`) |
+| 8 | Vault storage: failed write | failed | M3 |
+| 9 | Vault storage: empty | passed | Tests |
+| 10 | Vault storage: two windows | failed | M1, M2 |
+| 11 | Vault storage: slow | not tested | No test makes the storage slow |
+| 12 | Cloud sync: loaded | failed | M4 (open form), N1 (rekey after the update) |
+| 13 | Cloud sync: failed | passed | Tests. The browser tests for a broken server were not repeated here |
+| 14 | Cloud sync: empty account | passed | Tests |
+| 15 | Cloud sync: slow | passed | By code reading: each call ends after 30 seconds |
+| 16 | Breach check: all states | passed | Tests and code reading |
+| 17 | Save offer: new, changed, refused, locked | failed | N4, N5 |
+| 18 | Import files: odd and broken | failed | N2, N3, N10 |
+| 19 | 2FA links | failed | N2, N9 |
+| 20 | Android: fill and save | failed | M2, N4. Samsung: B4 |
+| 21 | Firestore rules | passed | By code reading. The rules did not change, and the emulator run was not repeated |
 
 ---
 
-## Cleanup table (S17)
+## Cleanup table (S3)
 
 | # | What | Proof that nothing uses it | Risk if removed |
 |---|---|---|---|
-| 1 | `readdir` import in `build.mjs:14` | `git grep readdir build.mjs` hits only the import line | safe: unused import |
-| 2 | Duplicate `copyBtn.disabled = true; saveBtn.disabled = true;` in `src/ui/recovery-ui.js:58-59` | Both buttons already receive `disabled: true` on lines 52 and 54 | safe: redundant lines |
-| 3 | `FAVICON_CACHE` read in `src/core/diagnostics.js:66,80` and `src/extension/ui/views-diagnostics.js:63` | Favicons feature was removed (N25). Keep the key name in `constants.js` so resets wipe old installs | safe: no writer exists |
-| 4 | `registerLocale`, `setLocale`, `getLocale`, `listLocales` in `src/core/i18n.js` | `git grep` finds hits only in `src/core/i18n.js` and `tests/i18n.test.js` | caution: ask Krishna if more languages are planned |
-| 5 | Second `entries()` call in `src/extension/ui/views-vault.js:1463` | `openExport()` calls `entries()` twice in the same click handler | safe: reuse one local `const list` |
+| 1 | `app.name`, `nav.*` (5 texts), `settings.sync`, `settings.data`, `settings.danger`, `settings.diagnostics`, `type.totp`, `qr.unsupported` in `src/core/locales/en.js` | No `t('...')` call and no test names them | safe: plain texts |
+| 2 | `settings.security`, `health.issues` in the same file | Only a test names them | caution: change that test to a text that is used |
+| 3 | `APP.SCHEMA_VERSION` in `src/core/constants.js` | No reader in `src/` | safe: `ENTRY_SCHEMA_VERSION` is the one in use |
 
-Unproven, needs your eyes (not proposed for automatic deletion): helper exports only referenced by tests or reserved for internal callers (`isWebAuthnSupported`, `OKeyError`, `toFsValue`, `fromFsValue`, `encryptBytes`, `decryptBytes`, `passwordEntropyBits`, `mnemonicWords`, `normalizeMnemonic`, `sanitizeStringArray`, `sanitizePasswordHistory`, `sanitizeCard`, `sanitizeIdentity`, `sanitizeCustomFields`, `base32Decode`).
+Keep `RECENTS`, `THEME` and `SCHEMA_MIGRATED` in `STORAGE_KEYS`. Nothing writes them, but a reset uses the names to clean old installs.
 
 ---
 
 ## What happened to the old list
 
-The 45 items from [docs/archive/review-2026-12-24.md](docs/archive/review-2026-12-24.md) were checked against commit `4ac9b80` and the 669 passing tests:
+53 of its 55 findings are verified. N25, N26 and S17 waited for the reviewer and were checked on 2026-12-31. S18 is now S6 and S19 is now S7. Both wait for Krishna.
 
-- **Fixed in code and covered by the passing suite (40 items):** M1 to M10, N1 to N14, N18 to N22, S1, S3 to S12 (with new edge cases tracked above under M1, M6, N1, N2, N12, N17, N18, and S19).
-- **Previously verified (1 item):** N17 (`AbortController` timeout in `src/core/cloud.js` and `src/core/breach-check.js`; uncommitted fix stays intact; remaining error-body timeout gap is M4 here).
-- **Still open and carried forward (4 items):** old N15 is now N25 (plus `diagnostics.js` cleanup), old N16 is now N26, old S2 row 8 (i18n functions) is in S17 and the cleanup table, and old S13 (`manifest.json` `key`) is now S18.
-- **Browser checks (14 items):** B1 to B14 were not run in a browser here and are carried forward above alongside new check B15.
+Of its open browser checks, B2 and B7 are now automatic tests in `tests/local/`, and `HANDOFF.md` says that they pass. B9 was answered by the real service on 2026-12-25, also according to `HANDOFF.md`. B10 is now B5, and B11 is now B6.

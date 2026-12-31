@@ -396,7 +396,8 @@ function showSaveOffer({ hostname: host, username, update, canStop }) {
   t.setAttribute('role', 'status');
   const label = document.createElement('span');
   const who = username ? `${username} on ${host}` : host;
-  label.textContent = update ? `Update the saved password for ${who}?` : `Save this login for ${who}?`;
+  // Without a typed name OKey changes the only login it has for this site. The page must not learn whose it is.
+  label.textContent = update ? (username ? `Update the saved password for ${who}?` : `Update the password of your only saved login for ${host}?`) : `Save this login for ${who}?`;
   const act = (text, handler) => {
     const b = document.createElement('button');
     b.type = 'button';
@@ -429,7 +430,8 @@ let lastTyped = '';
 /** The user sends a form. If it holds a login, the worker decides whether it is one to save. */
 async function noteTypedLogin(anchor) {
   const boxes = deepQueryAll(anchor.form || document, 'input');
-  const secrets = boxes.filter(isLoginPassword).map((el) => el.value);
+  const secretBoxes = boxes.filter(isLoginPassword);
+  const secrets = secretBoxes.map((el) => el.value);
   const username = guessUsername(boxes.filter((el) => el.getClientRects().length > 0)) || guessUsername(boxes);
   // Three boxes are old, new, new again. If the last two differ, the site will refuse the form.
   if (secrets.length > 2 && secrets.at(-1) !== secrets.at(-2)) return;
@@ -440,7 +442,11 @@ async function noteTypedLogin(anchor) {
   lastTyped = seen;
   setTimeout(() => { lastTyped = ''; }, 1000); // do not keep the password here
   signInSince = Date.now();
-  const res = await sendMsg({ type: MSG.REMEMBER_TYPED, username, password: secret });
+  const res = await sendMsg({
+    type: MSG.REMEMBER_TYPED, username, password: secret,
+    // A sign-in page has one password box, and it is not for a new password.
+    changing: secretBoxes.length > 1 || secretBoxes.some(isNewPasswordField),
+  });
   if (res?.remembered) offerSave(); // sites that sign in without loading a new page
 }
 

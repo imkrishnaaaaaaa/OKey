@@ -171,6 +171,29 @@ test('in a browser the website decides, and the user can correct the name first'
   assert.equal((await storage.get(STORAGE_KEYS.APP_LINKS))[STORAGE_KEYS.APP_LINKS], undefined, 'Chrome itself has no login');
 });
 
+test('without a user name the screen shows whose password would change', async () => {
+  const { vault } = await open(typedIn(BROWSER, '', 'next-pass'));
+  const box = app().find((n) => n.attrs.id === 'ok-save-name');
+  assert.equal(box.value, 'octo');
+  assert.ok(says(/Update login for github\.com/));
+  box.value = 'bob'; box.dispatch('input');
+  await flush();
+  assert.ok(says(/Save login for github\.com/));
+  press('Save login');
+  await flush();
+  assert.deepEqual(passwords(vault).filter((x) => /octo|bob/.test(x)), ['GitHub: octo gh-pass', 'github.com: bob next-pass']);
+});
+
+test('a 2FA code saved without a password gets the password', async () => {
+  const { storage, vault } = await open(BROWSER);
+  await vault.addEntry({ siteName: 'Code', domain: 'shop.test', username: 'me', totpSecret: 'JBSWY3DPEHPK3PXP', entryType: 'totp' });
+  const again = await open(typedIn({ ...BROWSER, domain: 'shop.test' }, 'me', 'typed-1'), storage);
+  press('Update password');
+  await flush();
+  const [e] = again.vault.getEntries({ type: 'password' }).filter((x) => x.siteName === 'Code');
+  assert.deepEqual([e.password, e.totpSecret], ['typed-1', 'JBSWY3DPEHPK3PXP']);
+});
+
 test('nothing to save: it is saved already, it waited too long, or the user says no', async () => {
   await open(typedIn(BROWSER, 'octo', 'gh-pass'));
   assert.ok(says(/saved in OKey already/));

@@ -70,7 +70,7 @@ States: `signedOut → authenticating → signedIn(noLocalVault? onboarding : va
   `signInWithEmailAndPassword`.
 * Auth persists via Firebase's indexedDB persistence; extension popup rehydrates
   on open.
-* Sign-out clears session DEK immediately; ciphertext at rest stays.
+* Sign-out stops the sync. The local vault stays on the device and stays open until it is locked.
 
 ## 5 · Sync protocol (`core/cloud-sync.js`, `core/cloud.js`)
 
@@ -121,7 +121,9 @@ users/{uid}/vault/settings      doc "settings"
 users/{uid}/entries/{id}
   // Own collection, not under vault/. Firestore doc paths need an even
   // segment count, so users/{uid}/vault/entries/{id} is not a valid doc path.
-  id: string · domain: string · folder: string · entryType: "password"|"totp"|"note"|"card"|"identity"
+  id: string · entryType: "password"|"totp"|"note"|"card"|"identity"
+  // domain and folder are inside payload. Documents of versions before 2026-12-31 have them in the open
+  // too. The first device with the new version that reads such a document replaces it.
   version: number · isDeleted: bool · updatedAt: ts · updatedBy: string
   displayOrder: number · isPinned: bool · payload: string  // GCM b64, ≤100KB
 

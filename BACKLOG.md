@@ -2,7 +2,7 @@
 
 This is the single list of all pending work items for OKey. The findings of the last code review are in [review.md](review.md), with their own progress.
 
-Status date: `2026-12-30`. Active branch: `krishna/new-release`.
+Status date: `2026-12-31`. Active branch: `krishna/new-release`.
 
 ---
 
@@ -15,16 +15,18 @@ Status date: `2026-12-30`. Active branch: `krishna/new-release`.
 | Work list for 2026-12-24, part 2 (web app and Android app) | `####################` | 100% | 17 | 0 |
 | Work list for 2026-12-24, part 3 (real tests, two features, new look) | `####################` | 100% | 10 | 0 |
 | Work list for 2026-12-25 | `####################` | 100% | 7 | 0 |
-| Work list for 2026-12-30 | `##################..` | 92% | 12 | 1 |
-| 1. Needs owner involvement (manual tests, console, decisions) | `##########..........` | 50% | 13 | 13 |
-| 2. Milestone 1 remaining (security and trust) | `##########..........` | 50% | 1 | 1 |
-| 3. Milestone 2 (PWA and Android / Capacitor release) | `######..............` | 33% | 3 | 6 |
+| Work list for 2026-12-30 | `####################` | 100% | 13 | 0 |
+| Work list for 2026-12-31 (full test) | `####################` | 100% | 4 | 0 |
+| Work list for 2026-12-31 (review) | `############........` | 60% | 3 | 2 |
+| 1. Needs owner involvement (manual tests, console, decisions) | `############........` | 60% | 15 | 10 |
+| 2. Milestone 1 remaining (security and trust) | `####################` | 100% | 1 | 0 |
+| 3. Milestone 2 (PWA and Android / Capacitor release) | `######..............` | 30% | 3 | 7 |
 | 5. Engineering and cleanup | `####################` | 100% | 2 | 0 |
 | Done on 2026-12-21 | `####################` | 100% | 30 | 0 |
-| **Total** | `################....` | 83% | 107 | 21 |
+| **Total** | `#################...` | 86% | 117 | 19 |
 <!-- progress:end -->
 
-The open items need a real phone, one of your accounts, or a decision by you. The exception is one run of the Android tests for the work of 2026-12-30.
+The open items need a real phone, one of your accounts, or a decision by you. All unit and browser tests pass on the newest code. The Android tests last ran before the review fixes of 2026-12-31.
 
 ---
 
@@ -98,7 +100,7 @@ Checked with unit tests at first. Part 3 then ran it in a test browser and on an
 - [x] 7. A new icon set with one line weight, icons in Settings, and calm letter tiles.
 - [x] 8. New motion: the orb is a dial that opens, screens move in the direction you go, nothing loops while idle. 60 pictures a second with the processor slowed 4 times.
 - [x] 9. A new app icon for the extension, the web app and Android, drawn by `scripts/render-icons.mjs`.
-- [x] 10. Findings of [review.md](review.md): the second review has 55, and 50 are verified. N25, N26 and S17 are done since and wait for the reviewer. S18 needs the first store upload, S19 the owner details.
+- [x] 10. Findings of [the second review](docs/archive/review-2026-12-24-second.md): 53 of 55 are verified. The other two wait for the first store upload and the owner details, and are S6 and S7 in [review.md](review.md) now.
 
 Saving a login that you type in another Android app came later. It is item 13 of the work list for 2026-12-30.
 
@@ -118,7 +120,7 @@ Saving a login that you type in another Android app came later. It is item 13 of
 
 ## Work list for 2026-12-30
 
-All 755 unit tests, the type check and all 30 browser tests pass on this work, and the Android app compiles. **The Android tests have not run on it yet.** The rules tests did not run again, because `firestore.rules` did not change.
+On 2026-12-31 all 766 unit tests, the type check and all 66 browser tests pass, this work included, and the Android app compiles. The Android and the rules tests ran on 2026-12-31.
 
 - [x] 1. An imported 2FA code joins the saved login of the same site and user name (`src/core/import-export.js`).
 - [x] 2. OKey offers to save a login typed on a web page, and to update a changed password. Switch in Settings, on by default.
@@ -131,8 +133,17 @@ All 755 unit tests, the type check and all 30 browser tests pass on this work, a
 - [x] 9. "Never" on the save offer, for sites where the user does not want it.
 - [x] 10. "Undo" for 8 seconds after deleting one or many logins (`tests/undo-delete.test.js`).
 - [x] 11. Browser tests on this work, 3 of them new. They found one bug: a very fast next page got no save offer.
-- [ ] 12. Run the Android tests on this work, with the new one for item 13. They need memory for a second emulator.
-- [x] 13. Android: save a login typed in another app (`OKeyAutofillService.java`, `PendingSave.java`, `src/pwa/views-autofill.js`). Written, compiled and unit tested, not run on Android yet.
+- [x] 12. Android tests on this work, with the new one for item 13. **Done 2026-12-31.**
+- [x] 13. Android: save a login typed in another app (`OKeyAutofillService.java`, `PendingSave.java`, `src/pwa/views-autofill.js`). Tested on an Android 16 emulator.
+
+---
+
+## Work list for 2026-12-31 (full test)
+
+- [x] 1. Try to break the web app: 36 new browser tests for bad input, keyboard, full storage, broken server, two devices and four screen sizes.
+- [x] 2. Fix what they found: 8 problems, listed in [HANDOFF.md](HANDOFF.md) under "Sixth part".
+- [x] 3. The same for the Android app: 4 new tests, 2 problems fixed. OKey stays away from Android's own PIN screen now.
+- [x] 4. Website addresses and folder names are encrypted in the cloud, on the disk and in the backup. Old vaults are converted by themselves.
 
 ---
 
@@ -153,6 +164,18 @@ All 755 unit tests, the type check and all 30 browser tests pass on this work, a
 
 ---
 
+## Work list for 2026-12-31 (review)
+
+The review of that evening has 21 findings, see [review.md](review.md). The reviewer has not checked the fixes yet.
+
+- [x] 1. The four "must do" findings: two open windows cannot destroy the vault or each other's changes, a full disk does not lock the user out, and a form saves only what was changed in it.
+- [x] 2. The ten "worth noticing" findings: imports, the save offer, site icons, PIN steps, and `SECURITY.md`.
+- [x] 3. The findings S1 to S4. S6 and S7 are in the lists below.
+- [ ] 4. Approve three texts: the store sentence of S5, the store line for the `favicon` permission, and the new privacy sentence about site icons.
+- [ ] 5. Run the Android tests again. The web part of the app changed, the Java part did not.
+
+---
+
 ## 1. Needs owner involvement (manual tests, console, decisions)
 
 ### Autofill & Brave/Chrome check (full plan in [HANDOFF.md](HANDOFF.md) > Complete Manual Test Plan)
@@ -165,7 +188,7 @@ All 755 unit tests, the type check and all 30 browser tests pass on this work, a
 - [x] **"Forgot your 24 words?" live:** Test with a throwaway account (it really deletes the cloud vault). **Done 2026-12-25** with an email account.
 - [ ] **In-app account deletion live:** Test with a throwaway account. Email/password passed on 2026-12-24 and left nothing in the cloud. Google is still open.
 - [x] **Rekey flow live:** Test with a throwaway account and confirm a second device restores with the new 24 words. **Done 2026-12-24.**
-- [ ] **Google sign-in inside extension:** Test after adding the OAuth Client ID below.
+- [x] **Google sign-in inside extension:** Works since 2026-12-25, when Krishna signed in from the extension.
 - [ ] **Autofill on ServiceNow and multi-match pages:** Check real sites with two saved logins on one host.
 - [x] **Clipboard clear after popup closes:** Verify the worker offscreen document clears the clipboard. **Done 2026-12-24:** passes in a real browser (`tests/local/extension.test.mjs`). A packed extension is still B8 in review.md.
 - [ ] **Phones and touch:** Verify long press, coarse pointer targets, and PWA install on real hardware.
@@ -179,8 +202,8 @@ All 755 unit tests, the type check and all 30 browser tests pass on this work, a
 - [ ] Add the PWA domain to Authorized domains, after the Cloudflare deploy.
 - [ ] Set the app name to OKey under Google Auth Platform > Branding, so that Google's sign-in page stops saying `project-<number>`. Brand verification comes after the Cloudflare deploy.
 - [x] Limit the browser web API key to Firebase APIs. **Done 2026-12-24:** Firebase's own list is kept, and OKey itself needs only Identity Toolkit and Token Service. Do not add a website limit without testing it: OKey sends no Referer, so the limit could block its own sign-in.
-- [ ] Optional later: enable Firebase App Check.
-- [ ] Create Google Cloud OAuth Web client for `https://fmegecgpmghgnlbjfanplfnmeoodkcpk.chromiumapp.org/`, set `GOOGLE_EXTENSION_CLIENT_ID` in `src/lib/firebase-config.local.js`, and safelist it in Firebase Console if needed.
+- Later, not needed for the release: Firebase App Check.
+- [x] Google Cloud OAuth Web client for `https://fmegecgpmghgnlbjfanplfnmeoodkcpk.chromiumapp.org/`, with its id in `src/lib/firebase-config.local.js`. **Done**, accepted by Google on 2026-12-25.
 - [ ] Before the release, delete the shared fake account of [HANDOFF.md](HANDOFF.md) and every other `@example.com` account from Authentication > Users.
 
 ### Repo and branch decisions
@@ -193,7 +216,7 @@ All 755 unit tests, the type check and all 30 browser tests pass on this work, a
 
 ## 2. Milestone 1 remaining (security and trust)
 
-- [ ] **Sticky header badge trade-off:** Revisit only if real sites trigger false covered-badge refusals under sticky headers. (On hold, decided 2026-12-24.)
+- Later, not needed for the release: the badge under sticky headers. Look at it only if a real site refuses the badge there.
 - [x] **Playwright / real-browser UI test for new flows:** Verify Vault health, breach check, password history, Rekey modal, Device list modal, Delete account modal, biometric unlock, diagnostics, item types, and PWA install/update banners in a real browser (keyboard Tab/Esc trap, focus return, double clicks). **Done 2026-12-24:** 14 web app and 8 extension tests, `npm run test:local`.
 
 ---
@@ -208,6 +231,7 @@ All 755 unit tests, the type check and all 30 browser tests pass on this work, a
 - [ ] **Store documents and assets:** Drafts written (`LICENSE`, `docs/privacy.md`, `docs/terms.md`). The pictures are in `docs/store/`. Still open: replace the placeholders.
 - [ ] **Chrome Web Store pack:** Zip script (`scripts/package-extension.mjs`) and draft (`docs/chrome-web-store.md`) done. Pictures: `docs/store/chrome-*.png`. Still open: the upload.
 - [ ] **Google Play pack:** Draft (`docs/google-play.md`) done. Still open: AAB, data safety form, content rating, privacy policy URL, and store listing upload.
+- [ ] **Google Play testers:** A personal account made after 2023-11-13 needs a closed test with 12 testers for 14 days in a row before the app can be public. Start early, see [docs/google-play.md](docs/google-play.md).
 - [ ] **Ship order:** Sideload APK first for testing, then publish to Google Play.
 
 ---

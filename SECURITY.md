@@ -20,7 +20,7 @@ You should expect an initial response after the maintainer sees the report. No b
 
 ## Threat model
 
-OKey is a zero-knowledge password and 2FA manager. The server is treated as untrusted and only ever stores encrypted payloads plus minimal routing metadata (`domain`, `folder`, `entryType`, `version`, `isDeleted`, `updatedAt`, `updatedBy`, `displayOrder`, `isPinned`).
+OKey is a zero-knowledge password and 2FA manager. The server is treated as untrusted and only ever stores encrypted payloads plus minimal routing metadata (`entryType`, `version`, `isDeleted`, `updatedAt`, `updatedBy`, `displayOrder`, `isPinned`).
 
 ### 1. Malicious page scripts (extension)
 
@@ -35,7 +35,7 @@ OKey is a zero-knowledge password and 2FA manager. The server is treated as untr
 ### 3. Cloud or database compromise
 
 - **Risk:** An attacker dumps Firestore or guesses a user's PIN from leaked cloud data.
-- **Controls:** Entry payloads are AES-256-GCM ciphertext. The PIN wrap (`wrappedMaster`) never leaves the device and Firestore rules reject it on `vault/meta`. Only the 256-bit 24-word recovery key wrap is uploaded. Each entry seals its own `id` and `domain` inside the ciphertext, so a tampered metadata copy cannot swap payloads or spoof domains. Firestore rules restrict all paths to `request.auth.uid == uid`, cap document and payload sizes, block lower `version` and lower `recoveryVersion` writes, and refuse changing `salt` in place.
+- **Controls:** Entry payloads are AES-256-GCM ciphertext. The PIN wrap (`wrappedMaster`) never leaves the device and Firestore rules reject it on `vault/meta`. Only the 256-bit 24-word recovery key wrap is uploaded. Each entry seals its own `id`, `domain` and `folder` inside the ciphertext, so a dump does not show which sites a user has, and a tampered copy cannot swap payloads or spoof domains. Firestore rules restrict all paths to `request.auth.uid == uid`, cap document and payload sizes, block lower `version` and lower `recoveryVersion` writes, and refuse changing `salt` in place.
 
 ### 4. Lost or stolen device
 
@@ -57,7 +57,7 @@ OKey is a zero-knowledge password and 2FA manager. The server is treated as untr
 - Auto-clear clipboard in the extension uses a background alarm and does not read the clipboard first (`clipboardRead` permission is not requested). Another item copied during the clear window can also be cleared.
 - On the PWA, `sessionStorage` holds the reload key for up to 2 minutes to avoid re-typing the PIN on refresh. A cross-site scripting bug on the PWA host could read it during that window.
 - On Android, a paused app clears the clipboard only when it wakes up, which can be later than the chosen time.
-- `domain` and `folder` are stored as unencrypted metadata in Firestore so search and site matching work cleanly before decrypting.
+- Entries saved by a version before 2026-12-31 keep `domain` and `folder` readable in Firestore until one updated device has unlocked and synced. Encrypted backup files made by those versions stay as they are.
 - Opt-in breach checks (off by default, device-only setting) send only the first 5 uppercase hex characters of each password's SHA-1 hash to `https://api.pwnedpasswords.com/range/` with `Add-Padding: true`. Plaintext passwords never leave the device.
 - Device list records under `users/{uid}/devices/{deviceId}` store only device ID, name, platform, and last-seen time.
 - Firebase web API key restrictions, App Check, and publishing `firestore.rules` must be applied in the Firebase and Google Cloud consoles by the project owner.

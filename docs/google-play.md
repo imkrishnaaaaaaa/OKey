@@ -24,5 +24,7 @@ Status: The texts below, the app and the pictures (`docs/store/play-*.png`) are 
 
 - [ ] Test the app on a phone, make the signing key and build the AAB ([android-setup.md](android-setup.md)).
 - [x] Phone pictures and the 1024x500 banner are in `docs/store/`.
+- [ ] Open a Play Console account. It costs 25 US dollars once, and Google checks an ID. A personal account also has to show that it has a real Android phone.
+- [ ] Find 12 testers, better 15. A personal account made after 2023-11-13 needs a closed test that 12 people stay in for 14 days in a row. Only then can the app be made public, and Google's check of that usually takes up to 7 days ([Google's rules](https://support.google.com/googleplay/android-developer/answer/14151465)). Read on 2026-12-31.
 - [ ] Publish `docs/privacy.md` at a public HTTPS URL.
 - [ ] Upload AAB and complete Data safety / Content rating forms in Google Play Console.

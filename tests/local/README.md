@@ -8,8 +8,10 @@ They found bugs that 600 other tests did not: "Delete account" did nothing when 
 
 ```bash
 npx playwright install chromium   # once, about 600 MB
-npm run test:local                # about 90 seconds, needs Java for the Firestore emulator
+npm run test:local                # about 4 minutes, needs Java for the Firestore emulator
 ```
+
+`web.test.mjs` checks that the web app works. `web-more.test.mjs` tries to break it: bad input, fast fingers, keyboard only, full storage, every screen in four sizes. `web-cloud.test.mjs` breaks the server and changes the same login on two devices. `extension.test.mjs` fills and saves logins on made up pages.
 
 A page fails its test when it reports an error in the console or calls any address outside this computer.
 

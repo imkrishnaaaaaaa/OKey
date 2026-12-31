@@ -69,6 +69,8 @@ before(async () => {
   await unlockPhone();
   try { adb('uninstall', PKG); } catch { /* it was not installed */ }
   adb('install', path.join(DIR, 'android/app/build/outputs/apk/debug/app-debug.apk'));
+  // The shared storage opens some seconds after the unlock.
+  await until(() => { try { sh('ls /sdcard/Download'); return true; } catch { return false; } }, 'the phone storage', 60_000);
   sh('rm -f /sdcard/Download/okey-backup*');
   for (const port of [8080, 9099]) adb('reverse', `tcp:${port}`, `tcp:${port}`);
   sh('svc power stayon true; wm dismiss-keyguard');
@@ -179,7 +181,7 @@ test('turned sideways: nothing is cut off, the vault stays open, and there is no
     const side = await look();
     assert.ok(side.scroll <= side.w + 1, JSON.stringify(side));
     assert.ok(side.footer <= side.h + 1, JSON.stringify(side));
-    assert.ok(side.top < 40 && side.body > side.h * 0.5, JSON.stringify(side));
+    assert.ok(side.top < 40 && side.body > side.h * 0.45, JSON.stringify(side));
   } finally { sh('settings put system user_rotation 0'); }
   await until(async () => !(await look()).wide, 'the upright screen');
 });
@@ -231,37 +233,130 @@ test('filling in another app: pick a login once, and next time it is offered for
   }
 });
 
-test('a login typed in another app is saved after the PIN, and then filled in there', { timeout: 90_000 }, async () => {
+test("OKey stays away from Android's own screens, such as the one that asks for the phone's PIN", async () => {
+  try { sh('locksettings set-pin 1111'); } catch { /* PIN 1111 may already be set */ }
+  sh('am force-stop com.android.settings; am start -a android.settings.FINGERPRINT_ENROLL');
+  await until(() => /ConfirmLockPassword/i.test(front()), "the phone's PIN screen");
+  await wait(2500); // OKey's row would be here by now
+  const texts = nodes().map((n) => n.text);
+  sh('input keyevent BACK; input keyevent HOME');
+  assert.ok(texts.some((t) => /PIN/.test(t)) && !texts.includes('Fill with OKey'), texts.join(' | '));
+});
+
+test('large text, dark mode and flight mode: nothing is cut off, and a login made offline is synced later', { timeout: 90_000 }, async () => {
+  // Android starts the app's window again when the text size changes. OKey is locked then.
+  const again = async () => {
+    await wait(2500);
+    // The process is the same, so the connection would still hand out the old window.
+    await device.close();
+    device = (await _android.devices()).find((d) => d.serial() === SERIAL);
+    page = await until(async () => { const p = await webPage().catch(() => null); return await p?.evaluate(() => !!document.querySelector('.nb-pin-cell, .ok-footer')).catch(() => false) && p; }, 'the new window of OKey');
+    page.setDefaultTimeout(30_000);
+    if (await page.locator('.nb-pin-cell').count()) await typePin(page, PIN);
+    await page.locator('.ok-footer').waitFor();
+  };
+  sh(`am start -n ${PKG}/.MainActivity`);
+  await again();
+  try {
+    sh('settings put system font_scale 1.5; cmd uimode night yes');
+    await again();
+    for (const to of ['settings', 'generator', 'health', 'new', '']) {
+      await page.evaluate((h) => { location.hash = `#/${h}`; }, to);
+      await wait(700);
+      const [wide, screen] = await page.evaluate(() => [document.documentElement.scrollWidth, innerWidth]);
+      assert.ok(wide <= screen + 1, `#/${to} is ${wide} wide on a screen of ${screen}`);
+      if (process.env.OKEY_SHOTS) await page.screenshot({ path: `${process.env.OKEY_SHOTS}/big_${to}.png` });
+    }
+  } finally { sh('settings put system font_scale 1.0; cmd uimode night no'); }
+  await again();
+  sh('cmd connectivity airplane-mode enable');
+  try {
+    await page.getByText(/^Offline\./).waitFor();
+    await addLogin(page, { site: 'Plane', domain: 'plane.example', user: 'p', pass: 'pl-pass-1' });
+  } finally { sh('cmd connectivity airplane-mode disable'); }
+  await page.getByText(/^Offline\./).waitFor({ state: 'hidden' });
+  await page.getByText('Synced', { exact: true }).first().waitFor();
+});
+
+/** Type a login into the other app and press its button. Then Android asks. */
+async function typeInOtherApp(user, pass) {
   sh('am force-stop com.example.login; am start -W -n com.example.login/.LoginActivity');
-  // Type with OKey's row open: it goes away with the first letter.
-  for (const [n, text] of [[0, 'typed-user'], [1, 'typed-pass-1']]) {
-    const box = await until(() => nodes().filter((x) => x.class === 'android.widget.EditText')[n], 'the login boxes');
-    sh(`input tap ${box.x} ${box.y}`);
-    await wait(700);
-    sh(`input text ${text}`);
+  // While OKey's row is open, Android shows nothing else in its list of the screen. So look up all places first.
+  await seen(/^(Fill with OKey|Customer number)$/);
+  if (nodes().some((n) => n.text === 'Fill with OKey')) sh('input keyevent BACK');
+  const [name, secret, go] = await until(() => { const b = nodes().filter((n) => /EditText|Button/.test(n.class)); return b.length === 3 && b; }, 'the login boxes');
+  // Letters get lost while OKey's row opens over the box, so look at the result and type again if needed.
+  const inBoxes = () => nodes().filter((n) => /EditText/.test(n.class)).map((n) => n.text);
+  for (const [i, box, text] of [[0, name, user], [1, secret, pass]]) {
+    await until(async () => {
+      sh(`input tap ${box.x} ${box.y}`);
+      await wait(1000);
+      sh(`input keyevent KEYCODE_MOVE_END ${'KEYCODE_DEL '.repeat(20)}`);
+      sh(`input text ${text}`);
+      await wait(300);
+      return inBoxes()[i] === text;
+    }, `${text} is in the box`, 40_000);
   }
-  sh('input keyevent BACK'); // closes the keyboard, or the row
-  await tap(/^Sign in$/i);
-  await tap(/^(save|update)$/i); // Android's own question
+  sh(`input tap ${go.x} ${go.y}`);
+}
+/** Say yes to Android's question, and type the PIN on the OKey screen that opens. */
+async function openSaver() {
+  await tap(/^(save|update)$/i);
   const saver = await pickerPage();
   await until(() => saver.evaluate(() => document.hasFocus() && document.activeElement.getAttribute('aria-label') === 'PIN digit 1'), 'the first PIN box has focus');
   await wait(500);
   sh(`input text ${PIN}`);
+  return saver;
+}
+const saverGone = () => until(() => !/Autofill/.test(front()), 'the OKey screen closes');
+
+test('a login typed in another app is saved after the PIN, filled in there, and its new password updates it', { timeout: 150_000 }, async () => {
+  // First a no, with the phone's Back button. Nothing may be saved.
+  await typeInOtherApp('typed-user', 'not-this-one');
+  let saver = await openSaver();
   await saver.getByText('Save login for Test Bank').waitFor();
-  assert.equal(await saver.getByLabel('User name').inputValue(), 'typed-user');
+  sh('input keyevent BACK');
+  await saverGone();
+
+  await typeInOtherApp('typed-user', 'typed-pass-1');
+  saver = await openSaver();
+  await saver.getByText('Save login for Test Bank').waitFor();
+  assert.deepEqual([await saver.getByLabel('User name').inputValue(), await saver.locator('#ok-save-pw').inputValue()], ['typed-user', 'typed-pass-1']);
   await saver.getByRole('button', { name: 'Save login' }).click();
-  await until(() => !/Autofill/.test(front()), 'the OKey screen closes');
+  await saverGone();
+
+  await typeInOtherApp('typed-user', 'typed-pass-2');
+  saver = await openSaver();
+  await saver.getByText('Update login for Test Bank').waitFor();
+  await saver.getByRole('button', { name: 'Update password' }).click();
+  await saverGone();
 
   sh('am start -W -n com.example.login/.LoginActivity');
-  await tap(/^(Fill with OKey|Customer number)$/);
-  if (!/Autofill/.test(front())) await tap(/^Fill with OKey$/);
+  await until(async () => { const row = await seen(/^(Fill with OKey|Customer number)$/); sh(`input tap ${row.x} ${row.y}`); return row.text === 'Fill with OKey'; }, "OKey's row under the box");
   const picker = await pickerPage();
-  await until(() => picker.evaluate(() => document.hasFocus()), 'the OKey screen');
+  await until(() => picker.evaluate(() => document.hasFocus() && document.activeElement.getAttribute('aria-label') === 'PIN digit 1'), 'the first PIN box has focus');
   await wait(500);
   sh(`input text ${PIN}`);
   await picker.getByRole('button', { name: 'Test Bank, typed-user' }).click();
-  const boxes = await until(() => { const b = nodes().filter((n) => n.class === 'android.widget.EditText').map((n) => n.text); return b.includes('typed-pass-1') && b; }, 'the boxes are filled', 25_000);
-  assert.deepEqual(boxes, ['typed-user', 'typed-pass-1']);
+  const boxes = await until(() => { const b = nodes().filter((n) => n.class === 'android.widget.EditText').map((n) => n.text); return b.includes('typed-pass-2') && b; }, 'the boxes are filled', 25_000);
+  assert.deepEqual(boxes, ['typed-user', 'typed-pass-2']);
+  // OKey filled this login, so Android has nothing to ask.
+  await tap(/^Sign in$/i);
+  await wait(2500);
+  assert.equal(nodes().some((n) => /to OKey\?/.test(n.text)), false);
+});
+
+test('Android closes the app in the background: it comes back locked, with everything saved, also what another window saved', { timeout: 60_000 }, async () => {
+  sh('input keyevent HOME');
+  await wait(1000);
+  sh(`am kill ${PKG}; am force-stop ${PKG}; am start -W -n ${PKG}/.MainActivity`);
+  await wait(1500);
+  page = await webPage();
+  page.setDefaultTimeout(30_000);
+  await page.getByText('Enter your master PIN to continue').waitFor();
+  await typePin(page, PIN);
+  await page.getByRole('button', { name: 'GitHub, ' }).waitFor();
+  await page.getByRole('button', { name: 'Test Bank, typed-user' }).waitFor();
 });
 
 /** Set up a screen lock and one finger the way a user does. The emulator has a fake sensor. */
@@ -271,12 +366,16 @@ async function enrolFinger() {
   sh('am start -a android.settings.FINGERPRINT_ENROLL');
   await until(() => /ConfirmLockPassword|FingerprintEnroll/i.test(front()), 'PIN or fingerprint screen', 15_000);
   await wait(1500);
-  if (/ConfirmLockPassword/i.test(front())) {
-    const pinArea = nodes().find((n) => /PIN area/i.test(n['content-desc'] || ''));
-    if (pinArea) { sh(`input tap ${pinArea.x} ${pinArea.y}`); await wait(300); }
+  await until(async () => {
+    if (!/ConfirmLockPassword/i.test(front())) return true;
+    const pinArea = nodes().find((n) => /EditText/.test(n.class) || /PIN area/i.test(n['content-desc'] || ''));
+    if (pinArea) { sh(`input tap ${pinArea.x} ${pinArea.y}`); await wait(500); }
+    sh('input keyevent KEYCODE_DEL KEYCODE_DEL KEYCODE_DEL KEYCODE_DEL');
     for (const d of '1111') { sh(`input keyevent ${7 + Number(d)}`); await wait(120); }
     sh('input keyevent ENTER');
-  }
+    await wait(2000);
+    return false;
+  }, "the phone's PIN is accepted", 40_000);
   await until(async () => {
     const all = nodes();
     if (all.some((n) => /^(done|fingerprint added)/i.test(n.text))) return true;

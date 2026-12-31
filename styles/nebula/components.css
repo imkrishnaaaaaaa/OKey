@@ -146,7 +146,8 @@ body {
 .nb-float > .nb-input { padding-top: 21px; padding-bottom: 7px; }
 .nb-float > label {
   position: absolute;
-  left: 16px; top: 14px;
+  left: 16px; right: 16px; top: 14px;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; /* large text on a phone would run out of the box */
   font-size: var(--fs-md);
   font-weight: 600;
   color: var(--text-dim);

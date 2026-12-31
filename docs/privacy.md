@@ -24,7 +24,7 @@ device before leaving it. OKey cannot read your secrets.
 
 If you sign in with Firebase Authentication (Email/Password or Google), OKey stores:
 - Your account email and display name (from Firebase Auth).
-- Your encrypted vault records (ciphertext only), entry ID, version, timestamps, and random device ID.
+- Your encrypted vault records (ciphertext only, website addresses and folder names included), entry ID, version, timestamps, and random device ID. Also the kind of item, its place in the list, and whether it is pinned or deleted.
 - Your vault salt, KDF parameters, and recovery-key wrap (sealed by your 24 recovery words).
 - Non-sensitive app settings (device-only security toggles stay local).
 - Device inventory metadata (random device ID, app/platform label, last seen time).
